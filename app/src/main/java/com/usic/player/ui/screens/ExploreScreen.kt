@@ -1,0 +1,331 @@
+package com.usic.player.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.usic.player.model.ArtistSummary
+import com.usic.player.model.MoodId
+import com.usic.player.model.Track
+import com.usic.player.ui.components.ArtworkCard
+import com.usic.player.ui.components.TrackArtwork
+import com.usic.player.ui.components.TrackRowItem
+import com.usic.player.ui.theme.LocalUsicTokens
+import com.usic.player.ui.theme.parseHexColor
+import com.usic.player.viewmodel.UsicUiState
+
+private val EXPLORE_MOODS = listOf(
+    MoodId.WORKOUT,
+    MoodId.ENERGIZE,
+    MoodId.FEEL_GOOD,
+    MoodId.RELAX,
+)
+
+@Composable
+fun ExploreScreen(
+    uiState: UsicUiState,
+    accent: Color,
+    onPlayTrack: (Track, List<Track>?) -> Unit,
+    onToggleLike: (String) -> Unit,
+    onSearchArtist: (String) -> Unit,
+    onScrollDirectionChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalUsicTokens.current
+    var selectedMood by remember { mutableStateOf<MoodId?>(null) }
+    val listState = rememberLazyListState()
+
+    val isScrolledDown by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
+        }
+    }
+    LaunchedEffect(isScrolledDown) {
+        onScrollDirectionChanged(isScrolledDown)
+    }
+
+    val filteredTracks = remember(uiState.allTracks, selectedMood) {
+        val all = uiState.allTracks
+        if (selectedMood == null) all
+        else all.filter { selectedMood in it.moods }.ifEmpty { all }
+    }
+    val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
+    val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("explore_screen"),
+        contentPadding = PaddingValues(start = 12.dp, end = 14.dp, top = 8.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    text = "Explore",
+                    color = tokens.textHeading,
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.8).sp,
+                )
+            }
+        }
+
+        // Moods & genres 2x2 left-accented tiles
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Moods & genres",
+                        color = tokens.text,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp,
+                    )
+                    if (selectedMood != null) {
+                        TextButton(
+                            onClick = { selectedMood = null },
+                            modifier = Modifier.testTag("clear_mood_filter"),
+                        ) {
+                            Text("Clear", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EXPLORE_MOODS.chunked(2).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            row.forEach { mood ->
+                                val moodColor = parseHexColor(mood.colorHex)
+                                val active = selectedMood == mood
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) moodColor.copy(alpha = 0.22f) else tokens.cardBg)
+                                        .border(
+                                            1.dp,
+                                            if (active) moodColor else tokens.cardBorder,
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable {
+                                            selectedMood = if (active) null else mood
+                                        }
+                                        .testTag("mood_tile_${mood.name.lowercase()}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(5.dp)
+                                            .height(52.dp)
+                                            .background(moodColor),
+                                    )
+                                    Text(
+                                        text = mood.label,
+                                        color = tokens.text,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // New releases horizontal shelf
+        if (filteredTracks.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (selectedMood == null) "New releases" else "${selectedMood!!.label} picks",
+                        color = tokens.text,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(filteredTracks.take(12), key = { "nr_${it.id}" }) { track ->
+                            val active = uiState.currentTrack?.id == track.id
+                            Column(
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .clickable { onPlayTrack(track, filteredTracks) }
+                                    .testTag("new_release_${track.id}"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                TrackArtwork(
+                                    track = track,
+                                    isPlaying = active && uiState.isPlaying,
+                                    showEqBadge = true,
+                                    iconSize = 28.dp,
+                                    modifier = Modifier
+                                        .size(126.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(
+                                            if (active) 2.dp else 1.dp,
+                                            if (active) accent else tokens.cardBorder,
+                                            RoundedCornerShape(12.dp),
+                                        ),
+                                )
+                                Text(
+                                    text = track.title,
+                                    color = if (active) accent else tokens.text,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = track.artist,
+                                    color = tokens.textMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top charts ranked list
+        if (filteredTracks.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Top charts",
+                    color = tokens.text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                )
+            }
+            itemsIndexed(filteredTracks.take(15), key = { _, t -> "chart_${t.id}" }) { idx, track ->
+                TrackRowItem(
+                    track = track,
+                    isActive = uiState.currentTrack?.id == track.id,
+                    isPlaying = uiState.isPlaying,
+                    isLiked = track.id in likedSet,
+                    accent = accent,
+                    rank = idx + 1,
+                    subtitleExtra = track.genre,
+                    onClick = { onPlayTrack(track, filteredTracks) },
+                    onToggleLike = { onToggleLike(track.id) },
+                )
+            }
+        }
+
+        // Artists to discover
+        if (uiState.subscribedArtists.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Artists to discover",
+                        color = tokens.text,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(uiState.subscribedArtists, key = { it.id }) { artist ->
+                            ArtistAvatarCard(
+                                artist = artist,
+                                onClick = { onSearchArtist(artist.name) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistAvatarCard(
+    artist: ArtistSummary,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalUsicTokens.current
+    Column(
+        modifier = Modifier
+            .width(86.dp)
+            .clickable { onClick() }
+            .testTag("discover_artist_${artist.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ArtworkCard(
+            artworkUrl = artist.artworkUrl,
+            accentHex = "#6366f1",
+            accentSecondaryHex = "#ec4899",
+            title = artist.name,
+            iconSize = 26.dp,
+            modifier = Modifier
+                .size(76.dp)
+                .clip(CircleShape)
+                .border(1.dp, tokens.cardBorder, CircleShape),
+        )
+        Text(
+            text = artist.name,
+            color = tokens.text,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}

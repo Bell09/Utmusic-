@@ -1,0 +1,294 @@
+package com.usic.player.model
+
+import kotlinx.serialization.Serializable
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Serializable
+enum class ThemeMode { DARK, LIGHT, VIBRANT }
+
+@Serializable
+enum class AppStyle { GLASS, FROST, SOLID }
+
+@Serializable
+enum class PlayerLayout { YT_MUSIC, APPLE_MUSIC, MATERIAL_YOU }
+
+@Serializable
+enum class ProgressBarStyle { GLOW, PLAIN, SQUIGGLE }
+
+@Serializable
+enum class MiniPlayerShape { SQUARED, CIRCULAR }
+
+@Serializable
+enum class DialTileStyle { EDGE, GLASS, NONE }
+
+@Serializable
+enum class QuickThemeId { DEFAULT, APPLE, GOOGLE, CUSTOM }
+
+@Serializable
+enum class AppFont { ALLO, CLASSIC }
+
+@Serializable
+enum class BackgroundMotion { AMBIENT, FLOWING, VIBRANT }
+
+enum class NavTab { HOME, EXPLORE, LIBRARY, SEARCH, SETTINGS }
+
+enum class RailSection { QUICK_PICKS, EXPLORE, PLAYLISTS, LIBRARY, SEARCH, SETTINGS }
+
+enum class LibTab { SONGS, PLAYLISTS, ARTISTS, ALBUMS, LIKED, LOCAL }
+
+@Serializable
+enum class MoodId(val label: String, val colorHex: String) {
+    ALL("All", "#fa2d48"),
+    WORKOUT("Workout", "#f97316"),
+    ENERGIZE("Energize", "#eab308"),
+    FEEL_GOOD("Feel good", "#10b981"),
+    RELAX("Relax", "#38bdf8"),
+    AUTOPLAY("Autoplay", "#a855f7"),
+}
+
+@Serializable
+enum class RepeatMode { OFF, ALL, ONE }
+
+@Serializable
+enum class EqualizerMode { DYNAMIC, MANUAL }
+
+@Serializable
+enum class TrackSource { YOUTUBE, AUDIUS, ITUNES, PODCAST, LOCAL }
+
+@Serializable
+data class LyricWord(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+@Serializable
+data class LyricLine(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String,
+    val words: List<LyricWord> = emptyList(),
+)
+
+@Serializable
+data class Track(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String = "Single",
+    val year: Int = 2025,
+    val durationMs: Long = 180_000L,
+    val moods: List<MoodId> = listOf(MoodId.AUTOPLAY),
+    val genre: String = "Music",
+    val accent: String = "#fa2d48",
+    val accentSecondary: String = "#8f1d4e",
+    val artworkUrl: String? = null,
+    val audioUrl: String? = null,
+    val youtubeVideoId: String? = null,
+    val source: TrackSource = TrackSource.ITUNES,
+    val isLocal: Boolean = false,
+    val isPodcastEpisode: Boolean = false,
+    val qualityLabel: String = "High Quality",
+    val sizeBytes: Long = 0L,
+)
+
+@Serializable
+data class Playlist(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val trackIds: List<String> = emptyList(),
+    val tracks: List<Track> = emptyList(),
+    val itemCount: Int? = null,
+    val artworkUrl: String? = null,
+    val accent: String = "#fa2d48",
+    val accentSecondary: String = "#8f1d4e",
+    val createdAt: Long = System.currentTimeMillis(),
+    val source: String = "local",
+)
+
+@Serializable
+data class ArtistSummary(
+    val id: String,
+    val name: String,
+    val artworkUrl: String? = null,
+)
+
+@Serializable
+data class AudioFx(
+    val speed: Float = 1f,
+    val pitchShift: Boolean = false,
+    val reverb: Int = 0,     // 0..100 step 10
+    val muffle: Int = 0,     // 0..100 step 10
+    val circle: Int = 0,     // 0..100 step 20 (8D spatial orbit)
+) {
+    fun isNormal(): Boolean =
+        abs(speed - 1f) < 0.001f && !pitchShift && reverb == 0 && muffle == 0 && circle == 0
+}
+
+@Serializable
+data class EqSettings(
+    val enabled: Boolean = false,
+    val mode: EqualizerMode = EqualizerMode.DYNAMIC,
+    val preset: String = "Flat",
+    val bands: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    val toneX: Float = 0f,
+    val toneY: Float = 0f,
+    val focused: Boolean = false,
+    val balance: Float = 0f,
+)
+
+@Serializable
+data class AppSettingsState(
+    val quickTheme: QuickThemeId = QuickThemeId.DEFAULT,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val appStyle: AppStyle = AppStyle.FROST,
+    val playerLayout: PlayerLayout = PlayerLayout.YT_MUSIC,
+    val progressBarStyle: ProgressBarStyle = ProgressBarStyle.GLOW,
+    val miniPlayerShape: MiniPlayerShape = MiniPlayerShape.SQUARED,
+    val dialTileStyle: DialTileStyle = DialTileStyle.EDGE,
+    val appFont: AppFont = AppFont.ALLO,
+    val accentColor: String = "#fa2d48",
+    val ambientBackground: Boolean = true,
+    val ambientFollowsArtwork: Boolean = true,
+    val backgroundMotion: BackgroundMotion = BackgroundMotion.FLOWING,
+    val dialColumns: Int = 3,
+    val audioFxChain: Boolean = false,
+)
+
+@Serializable
+data class AuthUser(
+    val uid: String,
+    val displayName: String? = null,
+    val email: String? = null,
+    val photoUrl: String? = null,
+    val isGuest: Boolean = false,
+)
+
+@Serializable
+data class StoredState(
+    val settings: AppSettingsState = AppSettingsState(),
+    val likedTrackIds: List<String> = emptyList(),
+    val speedDialIds: List<String> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val hiddenArtists: List<String> = emptyList(),
+    val searchHistory: List<String> = emptyList(),
+    val trackFx: Map<String, AudioFx> = emptyMap(),
+    val globalFx: AudioFx = AudioFx(),
+    val eq: EqSettings = EqSettings(),
+    val localTracks: List<Track> = emptyList(),
+)
+
+val EQ_FREQUENCIES = listOf(60, 170, 400, 1000, 2400, 6000, 14000)
+val EQ_LABELS = listOf("60Hz", "170Hz", "400Hz", "1kHz", "2.4kHz", "6kHz", "14kHz")
+
+val EQ_PRESETS: Map<String, List<Float>> = linkedMapOf(
+    "Flat" to listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
+    "Bass Boost" to listOf(6.5f, 5f, 2.5f, 0f, 0.5f, 1.5f, 2f),
+    "Vocal" to listOf(-2f, -1f, 1.5f, 4.5f, 4f, 1.5f, -1f),
+    "Treble" to listOf(-1f, -0.5f, 0f, 1f, 3.5f, 5.5f, 6.5f),
+    "Rock" to listOf(4.5f, 3f, 0.5f, -1.5f, 1f, 3.5f, 4.5f),
+    "Pop" to listOf(-1f, 1.5f, 3.5f, 4f, 2f, 0f, 1.5f),
+    "Hip-Hop" to listOf(6f, 4.5f, 1f, 0f, -1f, 1.5f, 3f),
+    "Electronic" to listOf(5f, 4f, 0f, -1.5f, 1.5f, 4f, 5f),
+    "Jazz" to listOf(3f, 2f, 0.5f, 1.5f, -1f, 1.5f, 3f),
+    "Classical" to listOf(3.5f, 2.5f, 1f, 0f, 1f, 2.5f, 3.5f),
+    "Late Night" to listOf(3f, 2f, 0.5f, -1f, 0.5f, 2f, 1.5f),
+    "Acoustic" to listOf(2.5f, 1.5f, 0.5f, 1.5f, 2.5f, 2f, 1.5f),
+)
+
+data class AccentSwatch(val name: String, val hex: String)
+
+val ACCENT_SWATCHES = listOf(
+    AccentSwatch("Utmusic Red", "#fa2d48"),
+    AccentSwatch("Sunset", "#f97316"),
+    AccentSwatch("Emerald", "#10b981"),
+    AccentSwatch("Sky", "#38bdf8"),
+    AccentSwatch("Cobalt", "#3b82f6"),
+    AccentSwatch("Violet", "#a855f7"),
+    AccentSwatch("Rose", "#ec4899"),
+    AccentSwatch("Amber", "#eab308"),
+)
+
+val TRACK_PALETTES = listOf(
+    "#fa2d48" to "#8f1d4e",
+    "#38bdf8" to "#312e81",
+    "#f97316" to "#dc2626",
+    "#10b981" to "#0f766e",
+    "#a855f7" to "#4c1d95",
+    "#2563eb" to "#1e3a8a",
+    "#eab308" to "#b45309",
+    "#ec4899" to "#6d28d9",
+)
+
+fun pickPalette(seed: String): Pair<String, String> {
+    var hash = 0
+    for (ch in seed) {
+        hash = (hash * 31 + ch.code)
+    }
+    return TRACK_PALETTES[abs(hash) % TRACK_PALETTES.size]
+}
+
+fun formatTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format("%d:%02d", min, sec)
+}
+
+fun formatSpeed(speed: Float): String {
+    val rounded = (speed * 100f).roundToInt() / 100f
+    return if (abs(rounded - rounded.roundToInt()) < 0.001f) {
+        "${rounded.roundToInt()}x"
+    } else {
+        String.format("%.1fx", rounded)
+    }
+}
+
+fun formatBytes(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format("%.1f KB", bytes / 1024.0)
+    else -> String.format("%.2f MB", bytes / (1024.0 * 1024.0))
+}
+
+fun applyQuickThemePreset(current: AppSettingsState, preset: QuickThemeId): AppSettingsState =
+    when (preset) {
+        QuickThemeId.DEFAULT -> current.copy(
+            quickTheme = QuickThemeId.DEFAULT,
+            themeMode = ThemeMode.DARK,
+            appFont = AppFont.ALLO,
+            appStyle = AppStyle.FROST,
+            ambientBackground = true,
+            ambientFollowsArtwork = true,
+            progressBarStyle = ProgressBarStyle.GLOW,
+            miniPlayerShape = MiniPlayerShape.SQUARED,
+            dialTileStyle = DialTileStyle.EDGE,
+            playerLayout = PlayerLayout.YT_MUSIC,
+        )
+        QuickThemeId.APPLE -> current.copy(
+            quickTheme = QuickThemeId.APPLE,
+            themeMode = ThemeMode.DARK,
+            appFont = AppFont.CLASSIC,
+            appStyle = AppStyle.GLASS,
+            ambientBackground = false,
+            ambientFollowsArtwork = true,
+            progressBarStyle = ProgressBarStyle.PLAIN,
+            miniPlayerShape = MiniPlayerShape.CIRCULAR,
+            dialTileStyle = DialTileStyle.GLASS,
+            playerLayout = PlayerLayout.APPLE_MUSIC,
+        )
+        QuickThemeId.GOOGLE -> current.copy(
+            quickTheme = QuickThemeId.GOOGLE,
+            themeMode = ThemeMode.VIBRANT,
+            appFont = AppFont.ALLO,
+            appStyle = AppStyle.SOLID,
+            ambientBackground = false,
+            ambientFollowsArtwork = true,
+            progressBarStyle = ProgressBarStyle.SQUIGGLE,
+            miniPlayerShape = MiniPlayerShape.CIRCULAR,
+            dialTileStyle = DialTileStyle.NONE,
+            playerLayout = PlayerLayout.MATERIAL_YOU,
+        )
+        QuickThemeId.CUSTOM -> current.copy(quickTheme = QuickThemeId.CUSTOM)
+    }

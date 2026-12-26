@@ -1,0 +1,200 @@
+package com.usic.player.ui.components
+
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.usic.player.R
+import com.usic.player.model.MiniPlayerShape
+import com.usic.player.model.Track
+import com.usic.player.ui.theme.LocalUsicTokens
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+fun MiniPlayer(
+    track: Track,
+    isPlaying: Boolean,
+    progressFraction: Float,
+    shape: MiniPlayerShape,
+    accent: Color,
+    onExpand: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalUsicTokens.current
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+
+    val pillShape = RoundedCornerShape(22.dp)
+    val artShape = if (shape == MiniPlayerShape.CIRCULAR) CircleShape else RoundedCornerShape(12.dp)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .offset { IntOffset(0, dragY.coerceIn(-48f, 0f).roundToInt()) }
+            .shadow(14.dp, pillShape, ambientColor = Color.Black.copy(alpha = 0.45f))
+            .clip(pillShape)
+            .background(tokens.glassPillBg)
+            .border(1.dp, tokens.glassPillBorder, pillShape)
+            .pointerInput(track.id) {
+                detectDragGestures(
+                    onDragEnd = {
+                        if (dragY < -42f) {
+                            onExpand()
+                        } else if (dragX < -90f) {
+                            onNext()
+                        } else if (dragX > 90f) {
+                            onPrev()
+                        }
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragCancel = {
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        if (abs(dragX + dragAmount.x) >= abs(dragY + dragAmount.y)) {
+                            dragX += dragAmount.x * 0.7f
+                        } else {
+                            dragY = (dragY + dragAmount.y * 0.7f).coerceAtMost(0f)
+                        }
+                    },
+                )
+            }
+            .clickable { onExpand() }
+            .testTag("mini_player"),
+    ) {
+        // Subtle drag handle
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 5.dp)
+                .width(28.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(tokens.text.copy(alpha = 0.22f)),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 6.dp, top = 2.dp)
+                .graphicsLayer {
+                    translationX = dragX * 0.45f
+                    alpha = (1f - abs(dragX) / 360f).coerceIn(0.45f, 1f)
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TrackArtwork(
+                track = track,
+                isPlaying = isPlaying,
+                iconSize = 18.dp,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(artShape),
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = track.title,
+                    color = tokens.text,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist,
+                    color = tokens.textMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier.testTag("mini_player_toggle_play"),
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(if (isPlaying) R.string.cd_pause else R.string.cd_play),
+                    tint = tokens.text,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+
+        // Bottom inner progress line
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 3.dp)
+                .height(2.dp),
+        ) {
+            val trackBg = if (tokens.isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.16f)
+            val fill = if (tokens.isLight) accent else Color.White.copy(alpha = 0.72f)
+            drawRoundRect(color = trackBg, size = size, cornerRadius = CornerRadius(2f, 2f))
+            drawRoundRect(
+                color = fill,
+                size = Size(size.width * progressFraction.coerceIn(0f, 1f), size.height),
+                cornerRadius = CornerRadius(2f, 2f),
+            )
+        }
+    }
+}
