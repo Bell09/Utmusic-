@@ -1,7 +1,14 @@
 package com.usic.player.ui.modals
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +77,9 @@ import com.usic.player.model.EQ_LABELS
 import com.usic.player.model.EQ_PRESETS
 import com.usic.player.model.EqSettings
 import com.usic.player.model.EqualizerMode
+import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.theme.LocalUsicTokens
 import kotlin.math.abs
 import kotlin.math.max
@@ -94,14 +104,10 @@ fun EqualizerModal(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .clip(RoundedCornerShape(24.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.94f)
+            .clip(RoundedCornerShape(24.dp))
                 .background(if (tokens.isLight) Color(0xFFF6F7FB) else Color(0xFF0E1016))
                 .border(1.dp, tokens.cardBorder, RoundedCornerShape(24.dp))
                 .verticalScroll(rememberScrollState())
@@ -179,19 +185,29 @@ fun EqualizerModal(
             ) {
                 listOf(EqualizerMode.MANUAL to "Manual", EqualizerMode.DYNAMIC to "Dynamic").forEach { (mode, label) ->
                     val active = eq.mode == mode
+                    val segBg by animateColorAsState(
+                        targetValue = if (active) accent else Color.Transparent,
+                        animationSpec = UtColorTween,
+                        label = "eq_seg_bg",
+                    )
+                    val segText by animateColorAsState(
+                        targetValue = if (active) tokens.textOnAccent else tokens.textMuted,
+                        animationSpec = UtColorTween,
+                        label = "eq_seg_text",
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (active) accent else Color.Transparent)
+                            .background(segBg)
                             .clickable { onUpdateEq(eq.copy(mode = mode)) }
                             .testTag("eq_mode_${mode.name.lowercase()}"),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = label,
-                            color = if (active) tokens.textOnAccent else tokens.textMuted,
+                            color = segText,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -208,17 +224,30 @@ fun EqualizerModal(
             ) {
                 EQ_PRESETS.forEach { (name, vals) ->
                     val active = eq.mode == EqualizerMode.MANUAL && eq.preset == name
+                    val chipBg by animateColorAsState(
+                        targetValue = if (active) accent
+                        else if (tokens.isLight) Color.Black.copy(0.06f)
+                        else Color.White.copy(0.08f),
+                        animationSpec = UtColorTween,
+                        label = "eq_chip_bg",
+                    )
+                    val chipBorder by animateColorAsState(
+                        targetValue = if (active) accent else Color.White.copy(alpha = if (tokens.isLight) 0.08f else 0.12f),
+                        animationSpec = UtColorTween,
+                        label = "eq_chip_border",
+                    )
+                    val chipText by animateColorAsState(
+                        targetValue = if (active) tokens.textOnAccent else tokens.text,
+                        animationSpec = UtColorTween,
+                        label = "eq_chip_text",
+                    )
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                if (active) accent
-                                else if (tokens.isLight) Color.Black.copy(0.06f)
-                                else Color.White.copy(0.08f),
-                            )
+                            .background(chipBg)
                             .border(
                                 1.dp,
-                                if (active) accent else Color.White.copy(alpha = if (tokens.isLight) 0.08f else 0.12f),
+                                chipBorder,
                                 RoundedCornerShape(18.dp),
                             )
                             .clickable {
@@ -236,7 +265,7 @@ fun EqualizerModal(
                     ) {
                         Text(
                             text = name,
-                            color = if (active) tokens.textOnAccent else tokens.text,
+                            color = chipText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -244,7 +273,16 @@ fun EqualizerModal(
                 }
             }
 
-            if (eq.mode == EqualizerMode.MANUAL) {
+            AnimatedContent(
+                targetState = eq.mode,
+                transitionSpec = {
+                    (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = UtEasing))) togetherWith
+                        (fadeOut(tween(150)) + scaleOut(targetScale = 0.96f))
+                },
+                label = "eq_mode_body",
+            ) { currentMode ->
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (currentMode == EqualizerMode.MANUAL) {
                 // Custom 7-band vertical faders
                 Row(
                     modifier = Modifier
@@ -353,22 +391,39 @@ fun EqualizerModal(
                 ) {
                     listOf(false to "Broad", true to "Focused").forEach { (isFocused, label) ->
                         val active = eq.focused == isFocused
+                        val curveBg by animateColorAsState(
+                            targetValue = if (active) accent.copy(0.2f) else tokens.cardBg,
+                            animationSpec = UtColorTween,
+                            label = "eq_curve_bg",
+                        )
+                        val curveBorder by animateColorAsState(
+                            targetValue = if (active) accent else tokens.cardBorder,
+                            animationSpec = UtColorTween,
+                            label = "eq_curve_border",
+                        )
+                        val curveText by animateColorAsState(
+                            targetValue = if (active) accent else tokens.text,
+                            animationSpec = UtColorTween,
+                            label = "eq_curve_text",
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (active) accent.copy(0.2f) else tokens.cardBg)
-                                .border(1.dp, if (active) accent else tokens.cardBorder, RoundedCornerShape(12.dp))
+                                .background(curveBg)
+                                .border(1.dp, curveBorder, RoundedCornerShape(12.dp))
                                 .clickable {
                                     onUpdateEq(eq.copy(focused = isFocused, bands = computeToneBands(eq.toneX, eq.toneY, isFocused)))
                                 }
                                 .testTag("eq_curve_${label.lowercase()}"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(label, color = if (active) accent else tokens.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(label, color = curveText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+            }
                 }
             }
 
@@ -395,7 +450,6 @@ fun EqualizerModal(
                 )
             }
         }
-    }
 }
 
 @Composable

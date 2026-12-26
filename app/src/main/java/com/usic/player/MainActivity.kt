@@ -8,11 +8,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,11 +66,13 @@ import com.usic.player.model.NavTab
 import com.usic.player.model.RailSection
 import com.usic.player.model.ThemeMode
 import com.usic.player.ui.components.AmbientBackdrop
-import com.usic.player.ui.components.ConnectScreen
+import com.usic.player.ui.components.AnimatedModalOverlay
 import com.usic.player.ui.components.MiniPlayer
 import com.usic.player.ui.components.NowPlayingSheet
 import com.usic.player.ui.components.OfflineIndicator
+import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.VerticalNavRail
+import com.usic.player.ui.components.utSpring
 import com.usic.player.ui.modals.AudioEffectsModal
 import com.usic.player.ui.modals.EqualizerModal
 import com.usic.player.ui.modals.PlaylistModal
@@ -243,9 +254,13 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
     }
 
     var fabHidden by remember { mutableStateOf(false) }
+    var lastSelectedPlaylist by remember { mutableStateOf<com.usic.player.model.Playlist?>(null) }
+    if (uiState.selectedPlaylist != null) {
+        lastSelectedPlaylist = uiState.selectedPlaylist
+    }
 
     // Back handling for secondary tabs
-    BackHandler(enabled = !uiState.needsAuth && !uiState.playerExpanded && !uiState.effectsOpen && !uiState.eqOpen && uiState.selectedPlaylist == null && uiState.activeTab != NavTab.HOME) {
+    BackHandler(enabled = !uiState.playerExpanded && !uiState.effectsOpen && !uiState.eqOpen && uiState.selectedPlaylist == null && uiState.activeTab != NavTab.HOME) {
         if (uiState.activeTab == NavTab.SETTINGS) {
             vm.navigateBackFromSettings()
         } else {
@@ -253,27 +268,7 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
         }
     }
 
-    UsicTheme(tokens = tokens, appFont = settings.appFont) {
-        when {
-            uiState.isCheckingAuth -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = Color(0xFFFA2D48))
-                }
-            }
-
-            uiState.needsAuth -> {
-                ConnectScreen(
-                    onContinueAsGuest = { vm.continueAsGuest() },
-                    notice = uiState.authNotice,
-                )
-            }
-
-            else -> {
+    UsicTheme(tokens = tokens, appFont = settings.appFont, fontScale = settings.fontScale) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -295,13 +290,21 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                             .fillMaxSize()
                             .statusBarsPadding(),
                     ) {
-                        if (!uiState.isOnline) {
+                        AnimatedVisibility(
+                            visible = !uiState.isOnline,
+                            enter = expandVertically(tween(240, easing = UtEasing)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(160)),
+                        ) {
                             OfflineIndicator()
                         }
 
                         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             // Collapse main rail when inside Settings (Settings has its own vertical rail)
-                            AnimatedVisibility(visible = uiState.activeTab != NavTab.SETTINGS) {
+                            AnimatedVisibility(
+                                visible = uiState.activeTab != NavTab.SETTINGS,
+                                enter = slideInHorizontally(initialOffsetX = { -it }, animationSpec = utSpring(0.88f, 380f)) + fadeIn(tween(220, easing = UtEasing)),
+                                exit = slideOutHorizontally(targetOffsetX = { -it }, animationSpec = tween(220, easing = UtEasing)) + fadeOut(tween(160)),
+                            ) {
                                 VerticalNavRail(
                                     activeSection = uiState.activeSection,
                                     onSelectSection = { section ->
@@ -317,7 +320,27 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                     .weight(1f)
                                     .fillMaxHeight(),
                             ) {
-                                when (uiState.activeTab) {
+                                AnimatedContent(
+                                    targetState = uiState.activeTab,
+                                    transitionSpec = {
+                                        val forward = targetState.ordinal >= initialState.ordinal
+                                        val enter = fadeIn(tween(260, easing = UtEasing)) +
+                                            slideInVertically(
+                                                initialOffsetY = { h -> if (forward) h / 22 else -h / 22 },
+                                                animationSpec = tween(280, easing = UtEasing),
+                                            ) +
+                                            scaleIn(initialScale = 0.98f, animationSpec = tween(280, easing = UtEasing))
+                                        val exit = fadeOut(tween(160, easing = UtEasing)) +
+                                            slideOutVertically(
+                                                targetOffsetY = { h -> if (forward) -h / 28 else h / 28 },
+                                                animationSpec = tween(180, easing = UtEasing),
+                                            ) +
+                                            scaleOut(targetScale = 0.985f, animationSpec = tween(180, easing = UtEasing))
+                                        enter togetherWith exit
+                                    },
+                                    label = "main_tab_transition",
+                                ) { tab ->
+                                when (tab) {
                                     NavTab.HOME -> HomeScreen(
                                         uiState = uiState,
                                         accent = accentColor,
@@ -326,6 +349,8 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         onTogglePin = vm::togglePin,
                                         onShuffleMix = vm::feelingLucky,
                                         onOpenPlaylist = vm::openPlaylist,
+                                        onPlayPlaylist = vm::playPlaylist,
+                                        onViewAllPlaylists = { vm.selectSection(RailSection.PLAYLISTS) },
                                         onRetryLoad = vm::loadMusicFeed,
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
                                     )
@@ -374,7 +399,6 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         uiState = uiState,
                                         accent = accentColor,
                                         onBack = vm::navigateBackFromSettings,
-                                        onSignOut = vm::signOut,
                                         onUpdateSettings = vm::updateSettings,
                                         onApplyQuickTheme = vm::applyQuickTheme,
                                         onOpenEffects = { vm.setEffectsOpen(true) },
@@ -386,6 +410,7 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         onExportBackup = { exportBackupLauncher.launch("utmusic_backup.json") },
                                         onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                                     )
+                                }
                                 }
                             }
                         }
@@ -402,8 +427,12 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                     ) {
                         AnimatedVisibility(
                             visible = !fabHidden && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
-                            enter = fadeIn() + slideInVertically { it / 2 },
-                            exit = fadeOut() + slideOutVertically { it / 2 },
+                            enter = fadeIn(tween(220, easing = UtEasing)) +
+                                scaleIn(initialScale = 0.78f, animationSpec = utSpring(0.76f, 400f)) +
+                                slideInVertically(initialOffsetY = { it / 2 }, animationSpec = utSpring(0.84f, 380f)),
+                            exit = fadeOut(tween(170, easing = UtEasing)) +
+                                scaleOut(targetScale = 0.8f, animationSpec = tween(170, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(170, easing = UtEasing)),
                             modifier = Modifier.align(Alignment.End),
                         ) {
                             Box(
@@ -426,27 +455,42 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                             }
                         }
 
-                        if (uiState.currentTrack != null && !uiState.playerExpanded) {
-                            val dur = uiState.durationMs.coerceAtLeast(1L)
-                            MiniPlayer(
-                                track = uiState.currentTrack!!,
-                                isPlaying = uiState.isPlaying,
-                                progressFraction = (uiState.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f),
-                                shape = settings.miniPlayerShape,
-                                accent = accentColor,
-                                onExpand = { vm.setPlayerExpanded(true) },
-                                onTogglePlay = vm::togglePlayPause,
-                                onNext = vm::handleNext,
-                                onPrev = vm::handlePrev,
-                            )
+                        AnimatedVisibility(
+                            visible = uiState.currentTrack != null && !uiState.playerExpanded,
+                            enter = fadeIn(tween(240, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.85f, 360f)) +
+                                scaleIn(initialScale = 0.94f, animationSpec = utSpring(0.85f, 360f)),
+                            exit = fadeOut(tween(180, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it }, animationSpec = tween(200, easing = UtEasing)) +
+                                scaleOut(targetScale = 0.94f, animationSpec = tween(200, easing = UtEasing)),
+                        ) {
+                            val track = uiState.currentTrack
+                            if (track != null) {
+                                val dur = uiState.durationMs.coerceAtLeast(1L)
+                                MiniPlayer(
+                                    track = track,
+                                    isPlaying = uiState.isPlaying,
+                                    progressFraction = (uiState.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f),
+                                    shape = settings.miniPlayerShape,
+                                    accent = accentColor,
+                                    onExpand = { vm.setPlayerExpanded(true) },
+                                    onTogglePlay = vm::togglePlayPause,
+                                    onNext = vm::handleNext,
+                                    onPrev = vm::handlePrev,
+                                )
+                            }
                         }
                     }
 
                     // Transient toast notice
                     AnimatedVisibility(
                         visible = !uiState.playerNotice.isNullOrBlank(),
-                        enter = fadeIn() + slideInVertically { -it },
-                        exit = fadeOut() + slideOutVertically { -it },
+                        enter = fadeIn(tween(220, easing = UtEasing)) +
+                            slideInVertically(initialOffsetY = { -it }, animationSpec = utSpring(0.82f, 380f)) +
+                            scaleIn(initialScale = 0.92f, animationSpec = utSpring(0.82f, 380f)),
+                        exit = fadeOut(tween(180, easing = UtEasing)) +
+                            slideOutVertically(targetOffsetY = { -it }, animationSpec = tween(180, easing = UtEasing)) +
+                            scaleOut(targetScale = 0.94f, animationSpec = tween(180, easing = UtEasing)),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .statusBarsPadding()
@@ -471,8 +515,10 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                     // Full-screen Now Playing sheet
                     AnimatedVisibility(
                         visible = uiState.playerExpanded && uiState.currentTrack != null,
-                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                        enter = slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.88f, 320f)) +
+                            fadeIn(tween(240, easing = UtEasing)),
+                        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(260, easing = UtEasing)) +
+                            fadeOut(tween(200, easing = UtEasing)),
                     ) {
                         NowPlayingSheet(
                             uiState = uiState,
@@ -496,8 +542,11 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                         )
                     }
 
-                    // Modals
-                    if (uiState.effectsOpen) {
+                    // Modals with smooth scrim fade + spring scale/slide enter & exit
+                    AnimatedModalOverlay(
+                        visible = uiState.effectsOpen,
+                        onDismiss = { vm.setEffectsOpen(false) },
+                    ) {
                         val isLocked = uiState.currentTrack?.id?.let { uiState.store.trackFx.containsKey(it) } == true
                         AudioEffectsModal(
                             fx = uiState.activeFx,
@@ -512,7 +561,10 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                         )
                     }
 
-                    if (uiState.eqOpen) {
+                    AnimatedModalOverlay(
+                        visible = uiState.eqOpen,
+                        onDismiss = { vm.setEqOpen(false) },
+                    ) {
                         EqualizerModal(
                             eq = uiState.store.eq,
                             isPlaying = uiState.isPlaying,
@@ -523,22 +575,25 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                         )
                     }
 
-                    uiState.selectedPlaylist?.let { pl ->
-                        PlaylistModal(
-                            playlist = pl,
-                            tracks = uiState.playlistModalTracks,
-                            currentTrackId = uiState.currentTrack?.id,
-                            isPlaying = uiState.isPlaying,
-                            likedTrackIds = uiState.store.likedTrackIds.toSet(),
-                            accent = accentColor,
-                            onPlayTrack = { t, q -> vm.playTrack(t, q) },
-                            onPlayAll = { vm.playPlaylist(pl) },
-                            onToggleLike = vm::toggleLike,
-                            onDismiss = vm::closePlaylist,
-                        )
+                    AnimatedModalOverlay(
+                        visible = uiState.selectedPlaylist != null,
+                        onDismiss = vm::closePlaylist,
+                    ) {
+                        lastSelectedPlaylist?.let { pl ->
+                            PlaylistModal(
+                                playlist = pl,
+                                tracks = uiState.playlistModalTracks,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                likedTrackIds = uiState.store.likedTrackIds.toSet(),
+                                accent = accentColor,
+                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                onPlayAll = { vm.playPlaylist(pl) },
+                                onToggleLike = vm::toggleLike,
+                                onDismiss = vm::closePlaylist,
+                            )
+                        }
                     }
                 }
-            }
-        }
     }
 }

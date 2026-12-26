@@ -60,14 +60,10 @@ fun PlaylistModal(
 ) {
     val tokens = LocalUsicTokens.current
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(max = 620.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.94f)
+            .heightIn(max = 620.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(if (tokens.isLight) Color(0xFFF8F8FA) else Color(0xFF14141A))
                 .border(1.dp, tokens.cardBorder, RoundedCornerShape(24.dp))
@@ -192,5 +188,4 @@ fun PlaylistModal(
                 }
             }
         }
-    }
 }

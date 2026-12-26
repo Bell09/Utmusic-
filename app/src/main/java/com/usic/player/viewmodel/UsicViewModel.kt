@@ -39,9 +39,9 @@ import java.io.File
 import java.util.UUID
 
 data class UsicUiState(
-    val isCheckingAuth: Boolean = true,
-    val needsAuth: Boolean = true,
-    val user: AuthUser? = null,
+    val isCheckingAuth: Boolean = false,
+    val needsAuth: Boolean = false,
+    val user: AuthUser? = AuthUser(uid = "guest-user", displayName = "Listener", isGuest = true),
     val authNotice: String? = null,
     val isOnline: Boolean = true,
 
@@ -166,7 +166,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val loadedStore = storage.loadState()
-            val savedUser = storage.loadAuthUser()
+            val savedUser = storage.loadAuthUser() ?: AuthUser(
+                uid = "guest-user",
+                displayName = "Listener",
+                isGuest = true,
+            )
             val bytes = storage.estimateBytes(loadedStore)
             audioEngine.applyEq(loadedStore.eq)
             audioEngine.applyFx(loadedStore.globalFx)
@@ -176,13 +180,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     activeFx = loadedStore.globalFx,
                     storageBytes = bytes,
                     user = savedUser,
-                    needsAuth = savedUser == null,
+                    needsAuth = false,
                     isCheckingAuth = false,
                 )
             }
-            if (savedUser != null) {
-                loadMusicFeed()
-            }
+            loadMusicFeed()
         }
 
         startClockLoop()

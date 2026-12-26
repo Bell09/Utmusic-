@@ -26,7 +26,18 @@ enum class DialTileStyle { EDGE, GLASS, NONE }
 enum class QuickThemeId { DEFAULT, APPLE, GOOGLE, CUSTOM }
 
 @Serializable
-enum class AppFont { ALLO, CLASSIC }
+enum class AppFont(val label: String) {
+    SAIL("Sail"),
+    SYSTEM("System font"),
+    LIBRA_SANS("Libra Sans"),
+    TAN_PEARL("Tan Pearl"),
+    DREAM_AVENUE("Dream Avenue"),
+    KUGILE("Kugile"),
+    OLEAGIE("Oleagie"),
+    AFRA("Afra"),
+    ARSENICA("Arsenica"),
+    FRUNCHY_SAGE("Frunchy Sage"),
+}
 
 @Serializable
 enum class BackgroundMotion { AMBIENT, FLOWING, VIBRANT }
@@ -148,7 +159,8 @@ data class AppSettingsState(
     val progressBarStyle: ProgressBarStyle = ProgressBarStyle.GLOW,
     val miniPlayerShape: MiniPlayerShape = MiniPlayerShape.SQUARED,
     val dialTileStyle: DialTileStyle = DialTileStyle.EDGE,
-    val appFont: AppFont = AppFont.ALLO,
+    val appFont: AppFont = AppFont.SAIL,
+    val fontScale: Float = 1.0f,
     val accentColor: String = "#fa2d48",
     val ambientBackground: Boolean = true,
     val ambientFollowsArtwork: Boolean = true,
@@ -257,7 +269,6 @@ fun applyQuickThemePreset(current: AppSettingsState, preset: QuickThemeId): AppS
         QuickThemeId.DEFAULT -> current.copy(
             quickTheme = QuickThemeId.DEFAULT,
             themeMode = ThemeMode.DARK,
-            appFont = AppFont.ALLO,
             appStyle = AppStyle.FROST,
             ambientBackground = true,
             ambientFollowsArtwork = true,
@@ -269,7 +280,6 @@ fun applyQuickThemePreset(current: AppSettingsState, preset: QuickThemeId): AppS
         QuickThemeId.APPLE -> current.copy(
             quickTheme = QuickThemeId.APPLE,
             themeMode = ThemeMode.DARK,
-            appFont = AppFont.CLASSIC,
             appStyle = AppStyle.GLASS,
             ambientBackground = false,
             ambientFollowsArtwork = true,
@@ -281,7 +291,6 @@ fun applyQuickThemePreset(current: AppSettingsState, preset: QuickThemeId): AppS
         QuickThemeId.GOOGLE -> current.copy(
             quickTheme = QuickThemeId.GOOGLE,
             themeMode = ThemeMode.VIBRANT,
-            appFont = AppFont.ALLO,
             appStyle = AppStyle.SOLID,
             ambientBackground = false,
             ambientFollowsArtwork = true,

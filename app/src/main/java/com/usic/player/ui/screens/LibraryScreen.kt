@@ -1,5 +1,17 @@
 package com.usic.player.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +71,9 @@ import com.usic.player.model.Track
 import com.usic.player.model.formatBytes
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackRowItem
+import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
 
@@ -139,18 +154,33 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.End,
             ) {
-                Text(
-                    text = if (uiState.libraryTab == LibTab.PLAYLISTS) "Playlists" else "Library",
-                    color = tokens.textHeading,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.8).sp,
-                )
-                Text(
-                    text = countSubtitle,
-                    color = tokens.textMuted,
-                    fontSize = 12.5.sp,
-                )
+                AnimatedContent(
+                    targetState = if (uiState.libraryTab == LibTab.PLAYLISTS) "Playlists" else "Library",
+                    transitionSpec = {
+                        (fadeIn(UtQuickTween) + slideInVertically { it / 3 }) togetherWith
+                            (fadeOut(tween(140)) + slideOutVertically { -it / 3 })
+                    },
+                    label = "lib_header",
+                ) { title ->
+                    Text(
+                        text = title,
+                        color = tokens.textHeading,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp,
+                    )
+                }
+                AnimatedContent(
+                    targetState = countSubtitle,
+                    transitionSpec = { fadeIn(UtQuickTween) togetherWith fadeOut(tween(140)) },
+                    label = "lib_subtitle",
+                ) { sub ->
+                    Text(
+                        text = sub,
+                        color = tokens.textMuted,
+                        fontSize = 12.5.sp,
+                    )
+                }
             }
         }
 
@@ -191,9 +221,13 @@ fun LibraryScreen(
             }
         }
 
-        // Inline Create Playlist form
-        if (showCreateForm) {
-            item {
+        // Inline Create Playlist form with smooth expand/collapse
+        item {
+            AnimatedVisibility(
+                visible = showCreateForm,
+                enter = expandVertically(tween(260, easing = UtEasing)) + fadeIn(tween(220, easing = UtEasing)),
+                exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(160, easing = UtEasing)),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -277,6 +311,21 @@ fun LibraryScreen(
             ) {
                 items(LIB_TABS) { (tab, label) ->
                     val active = uiState.libraryTab == tab
+                    val labelColor by animateColorAsState(
+                        targetValue = if (active) tokens.text else tokens.textMuted,
+                        animationSpec = UtColorTween,
+                        label = "lib_tab_color_${tab.name}",
+                    )
+                    val barColor by animateColorAsState(
+                        targetValue = if (active) accent else Color.Transparent,
+                        animationSpec = UtColorTween,
+                        label = "lib_tab_bar_${tab.name}",
+                    )
+                    val barWidth by animateDpAsState(
+                        targetValue = if (active) 28.dp else 0.dp,
+                        animationSpec = tween(220, easing = UtEasing),
+                        label = "lib_tab_w_${tab.name}",
+                    )
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -287,17 +336,17 @@ fun LibraryScreen(
                     ) {
                         Text(
                             text = label,
-                            color = if (active) tokens.text else tokens.textMuted,
+                            color = labelColor,
                             fontSize = 14.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         )
                         Spacer(Modifier.height(6.dp))
                         Box(
                             modifier = Modifier
-                                .width(28.dp)
+                                .width(barWidth)
                                 .height(2.5.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(if (active) accent else Color.Transparent),
+                                .background(barColor),
                         )
                     }
                 }
@@ -324,6 +373,7 @@ fun LibraryScreen(
                             onTogglePin = { onTogglePin(track.id) },
                             onAddToPlaylist = { plId -> onAddTrackToPlaylist(plId, track.id) },
                             onDeleteLocal = if (track.isLocal) ({ onDeleteLocalTrack(track.id) }) else null,
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }
@@ -478,6 +528,7 @@ fun LibraryScreen(
                             onToggleLike = { onToggleLike(track.id) },
                             onTogglePin = { onTogglePin(track.id) },
                             onAddToPlaylist = { plId -> onAddTrackToPlaylist(plId, track.id) },
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }
@@ -503,6 +554,7 @@ fun LibraryScreen(
                             onTogglePin = { onTogglePin(track.id) },
                             onAddToPlaylist = { plId -> onAddTrackToPlaylist(plId, track.id) },
                             onDeleteLocal = { onDeleteLocalTrack(track.id) },
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }

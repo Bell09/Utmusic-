@@ -46,6 +46,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.usic.player.R
 import com.usic.player.model.AudioFx
 import com.usic.player.model.formatSpeed
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.getValue
+import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.theme.LocalUsicTokens
 import kotlin.math.roundToInt
 
@@ -63,14 +66,10 @@ fun AudioEffectsModal(
 ) {
     val tokens = LocalUsicTokens.current
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(24.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.92f)
+            .clip(RoundedCornerShape(24.dp))
                 .background(if (tokens.isLight) Color(0xFFF8F8FA) else Color(0xFF14141A))
                 .border(1.dp, tokens.cardBorder, RoundedCornerShape(24.dp))
                 .verticalScroll(rememberScrollState())
@@ -211,7 +210,6 @@ fun AudioEffectsModal(
                 Text("Open Equalizer", fontWeight = FontWeight.Bold)
             }
         }
-    }
 }
 
 @Composable
@@ -253,12 +251,27 @@ private fun FxPillToggle(
     icon: (@Composable () -> Unit)? = null,
 ) {
     val tokens = LocalUsicTokens.current
+    val pillBg by animateColorAsState(
+        targetValue = if (active) accent.copy(alpha = 0.2f) else tokens.cardBg,
+        animationSpec = UtColorTween,
+        label = "fx_pill_bg",
+    )
+    val pillBorder by animateColorAsState(
+        targetValue = if (active) accent else tokens.cardBorder,
+        animationSpec = UtColorTween,
+        label = "fx_pill_border",
+    )
+    val pillText by animateColorAsState(
+        targetValue = if (active) accent else tokens.text,
+        animationSpec = UtColorTween,
+        label = "fx_pill_text",
+    )
     Row(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (active) accent.copy(alpha = 0.2f) else tokens.cardBg)
-            .border(1.dp, if (active) accent else tokens.cardBorder, RoundedCornerShape(12.dp))
+            .background(pillBg)
+            .border(1.dp, pillBorder, RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center,
@@ -269,7 +282,7 @@ private fun FxPillToggle(
         }
         Text(
             text = label,
-            color = if (active) accent else tokens.text,
+            color = pillText,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

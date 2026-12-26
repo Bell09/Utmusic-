@@ -1,5 +1,12 @@
 package com.usic.player.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -150,8 +157,36 @@ fun TrackRowItem(
     val tokens = LocalUsicTokens.current
     var showPlaylistMenu by remember { mutableStateOf(false) }
 
-    val rowBg = if (isActive) accent.copy(alpha = 0.14f) else Color.Transparent
-    val rowBorder = if (isActive) accent.copy(alpha = 0.35f) else Color.Transparent
+    val rowBg by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isActive) accent.copy(alpha = 0.14f) else Color.Transparent,
+        animationSpec = UtColorTween,
+        label = "row_bg",
+    )
+    val rowBorder by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isActive) accent.copy(alpha = 0.35f) else Color.Transparent,
+        animationSpec = UtColorTween,
+        label = "row_border",
+    )
+    val titleColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isActive) accent else tokens.text,
+        animationSpec = UtColorTween,
+        label = "row_title",
+    )
+    val rankColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isActive) accent else tokens.textMuted,
+        animationSpec = UtColorTween,
+        label = "row_rank",
+    )
+    val pinTint by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isPinned) accent else tokens.textMuted,
+        animationSpec = UtColorTween,
+        label = "row_pin",
+    )
+    val likeTint by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isLiked) accent else tokens.textMuted,
+        animationSpec = UtColorTween,
+        label = "row_like",
+    )
 
     Row(
         modifier = modifier
@@ -167,7 +202,7 @@ fun TrackRowItem(
         if (rank != null) {
             Text(
                 text = "$rank",
-                color = if (isActive) accent else tokens.textMuted,
+                color = rankColor,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.width(20.dp),
@@ -187,7 +222,7 @@ fun TrackRowItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
-                color = if (isActive) accent else tokens.text,
+                color = titleColor,
                 fontSize = 14.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
@@ -214,12 +249,21 @@ fun TrackRowItem(
                 onClick = onTogglePin,
                 modifier = Modifier.testTag("pin_${track.id}"),
             ) {
-                Icon(
-                    imageVector = if (isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                    contentDescription = stringResource(if (isPinned) R.string.cd_unpin else R.string.cd_pin),
-                    tint = if (isPinned) accent else tokens.textMuted,
-                    modifier = Modifier.size(18.dp),
-                )
+                AnimatedContent(
+                    targetState = isPinned,
+                    transitionSpec = {
+                        (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.7f, animationSpec = UtBounceSpring)) togetherWith
+                            (fadeOut(UtQuickTween) + scaleOut(targetScale = 0.7f))
+                    },
+                    label = "pin_icon",
+                ) { pinned ->
+                    Icon(
+                        imageVector = if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = stringResource(if (pinned) R.string.cd_unpin else R.string.cd_pin),
+                        tint = pinTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
 
@@ -271,12 +315,21 @@ fun TrackRowItem(
             onClick = onToggleLike,
             modifier = Modifier.testTag("like_${track.id}"),
         ) {
-            Icon(
-                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                contentDescription = stringResource(if (isLiked) R.string.cd_unlike else R.string.cd_like),
-                tint = if (isLiked) accent else tokens.textMuted,
-                modifier = Modifier.size(20.dp),
-            )
+            AnimatedContent(
+                targetState = isLiked,
+                transitionSpec = {
+                    (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.65f, animationSpec = UtBounceSpring)) togetherWith
+                        (fadeOut(UtQuickTween) + scaleOut(targetScale = 0.65f))
+                },
+                label = "like_icon",
+            ) { liked ->
+                Icon(
+                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = stringResource(if (liked) R.string.cd_unlike else R.string.cd_like),
+                    tint = likeTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }

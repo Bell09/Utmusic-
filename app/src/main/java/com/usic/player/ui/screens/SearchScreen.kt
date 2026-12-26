@@ -1,5 +1,10 @@
 package com.usic.player.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -124,7 +129,11 @@ fun SearchScreen(
                     placeholder = { Text("Search songs, artists, albums") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null, tint = tokens.textMuted) },
                     trailingIcon = {
-                        if (uiState.searchQuery.isNotEmpty()) {
+                        AnimatedVisibility(
+                            visible = uiState.searchQuery.isNotEmpty(),
+                            enter = fadeIn() + scaleIn(initialScale = 0.75f),
+                            exit = fadeOut() + scaleOut(targetScale = 0.75f),
+                        ) {
                             IconButton(
                                 onClick = { onQueryChange("") },
                                 modifier = Modifier.testTag("search_clear_button"),

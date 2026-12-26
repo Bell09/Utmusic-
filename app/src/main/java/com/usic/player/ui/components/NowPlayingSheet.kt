@@ -2,11 +2,21 @@ package com.usic.player.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -166,17 +176,23 @@ fun NowPlayingSheet(
             .background(Color(0xFF0A0A0E))
             .testTag("now_playing_sheet"),
     ) {
-        // Blurred artwork scrim behind animated ambient backdrop
-        if (!track.artworkUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = track.artworkUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(42.dp)
-                    .alpha(0.35f),
-            )
+        // Blurred artwork scrim smoothly crossfading between songs
+        Crossfade(
+            targetState = track.artworkUrl,
+            animationSpec = tween(550, easing = UtEasing),
+            label = "np_bg_art",
+        ) { url ->
+            if (!url.isNullOrBlank()) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(42.dp)
+                        .alpha(0.35f),
+                )
+            }
         }
 
         AmbientBackdrop(
@@ -236,12 +252,15 @@ fun NowPlayingSheet(
                         .clickable { onCollapse() },
                 )
 
-                if (innerTab != NowPlayingTab.ART) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = innerTab != NowPlayingTab.ART,
+                    enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.7f, animationSpec = UtBounceSpring),
+                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.7f),
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
                     IconButton(
                         onClick = { innerTab = NowPlayingTab.ART },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .testTag("np_close_inner_tab"),
+                        modifier = Modifier.testTag("np_close_inner_tab"),
                     ) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.cd_close), tint = Color.White)
                     }
@@ -251,7 +270,12 @@ fun NowPlayingSheet(
             // Inner tab area
             AnimatedContent(
                 targetState = innerTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = {
+                    (fadeIn(tween(240, easing = UtEasing)) +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = UtEasing)) +
+                        slideInVertically(initialOffsetY = { it / 28 }, animationSpec = tween(260, easing = UtEasing))) togetherWith
+                        (fadeOut(tween(160, easing = UtEasing)) + scaleOut(targetScale = 0.97f))
+                },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -283,21 +307,31 @@ fun NowPlayingSheet(
                                     motion = uiState.store.settings.backgroundMotion,
                                     modifier = Modifier.fillMaxSize(1.22f),
                                 )
-                                TrackArtwork(
-                                    track = track,
-                                    isPlaying = false,
-                                    iconSize = 56.dp,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = artScale
-                                            scaleY = artScale
-                                        }
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
-                                        .clickable { innerTab = NowPlayingTab.LYRICS }
-                                        .testTag("np_artwork_card"),
-                                )
+                                AnimatedContent(
+                                    targetState = track,
+                                    transitionSpec = {
+                                        (fadeIn(tween(300, easing = UtEasing)) +
+                                            scaleIn(initialScale = 0.93f, animationSpec = utSpring(0.84f, 320f))) togetherWith
+                                            (fadeOut(tween(200, easing = UtEasing)) + scaleOut(targetScale = 0.95f))
+                                    },
+                                    label = "np_art_switch",
+                                ) { currentTrack ->
+                                    TrackArtwork(
+                                        track = currentTrack,
+                                        isPlaying = false,
+                                        iconSize = 56.dp,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = artScale
+                                                scaleY = artScale
+                                            }
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                                            .clickable { innerTab = NowPlayingTab.LYRICS }
+                                            .testTag("np_artwork_card"),
+                                    )
+                                }
                             }
 
                             Column(
@@ -305,25 +339,40 @@ fun NowPlayingSheet(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = track.title,
-                                    color = Color.White,
-                                    fontSize = 23.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.4).sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Text(
-                                    text = track.artist,
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                )
+                                AnimatedContent(
+                                    targetState = track,
+                                    transitionSpec = {
+                                        (fadeIn(tween(240, easing = UtEasing)) + slideInHorizontally { it / 6 }) togetherWith
+                                            (fadeOut(tween(150)) + slideOutHorizontally { -it / 6 })
+                                    },
+                                    label = "np_meta_switch",
+                                ) { currentTrack ->
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = currentTrack.title,
+                                            color = Color.White,
+                                            fontSize = 23.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = (-0.4).sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        Text(
+                                            text = currentTrack.artist,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
 
                                 // Inline single-line word-highlighted synced lyrics strip
                                 Box(
@@ -335,22 +384,35 @@ fun NowPlayingSheet(
                                         .testTag("np_inline_lyrics_strip"),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    when {
-                                        uiState.loadingLyrics -> {
-                                            Text("Loading lyrics…", color = Color.White.copy(0.45f), fontSize = 13.sp)
-                                        }
-                                        activeLyricIndex in uiState.lyrics.indices -> {
-                                            val line = uiState.lyrics[activeLyricIndex]
-                                            WordHighlightText(
-                                                line = line,
-                                                positionMs = syncedPosMs,
-                                                accent = accent,
-                                                fontSize = 13.5f,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        else -> {
-                                            Text("Tap artwork for lyrics", color = Color.White.copy(0.42f), fontSize = 12.5.sp)
+                                    AnimatedContent(
+                                        targetState = when {
+                                            uiState.loadingLyrics -> -2
+                                            activeLyricIndex in uiState.lyrics.indices -> activeLyricIndex
+                                            else -> -1
+                                        },
+                                        transitionSpec = {
+                                            (fadeIn(tween(220, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
+                                                (fadeOut(tween(160)) + slideOutVertically { -it / 3 })
+                                        },
+                                        label = "np_inline_lyric",
+                                    ) { stateIdx ->
+                                        when {
+                                            stateIdx == -2 -> {
+                                                Text("Loading lyrics…", color = Color.White.copy(0.45f), fontSize = 13.sp)
+                                            }
+                                            stateIdx in uiState.lyrics.indices -> {
+                                                val line = uiState.lyrics[stateIdx]
+                                                WordHighlightText(
+                                                    line = line,
+                                                    positionMs = syncedPosMs,
+                                                    accent = accent,
+                                                    fontSize = 13.5f,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                            else -> {
+                                                Text("Tap artwork for lyrics", color = Color.White.copy(0.42f), fontSize = 12.5.sp)
+                                            }
                                         }
                                     }
                                 }
@@ -415,16 +477,30 @@ fun NowPlayingSheet(
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                val likeTint by animateColorAsState(
+                                    targetValue = if (isLiked) accent else Color.White.copy(0.85f),
+                                    animationSpec = UtColorTween,
+                                    label = "np_like_tint",
+                                )
                                 IconButton(
                                     onClick = { onToggleLike(track.id) },
                                     modifier = Modifier.testTag("np_like_button"),
                                 ) {
-                                    Icon(
-                                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                        contentDescription = stringResource(if (isLiked) R.string.cd_unlike else R.string.cd_like),
-                                        tint = if (isLiked) accent else Color.White.copy(0.85f),
-                                        modifier = Modifier.size(26.dp),
-                                    )
+                                    AnimatedContent(
+                                        targetState = isLiked,
+                                        transitionSpec = {
+                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.65f, animationSpec = UtBounceSpring)) togetherWith
+                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.65f))
+                                        },
+                                        label = "np_like_morph",
+                                    ) { liked ->
+                                        Icon(
+                                            imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                            contentDescription = stringResource(if (liked) R.string.cd_unlike else R.string.cd_like),
+                                            tint = likeTint,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
                                 }
 
                                 IconButton(
@@ -448,19 +524,38 @@ fun NowPlayingSheet(
                                         .testTag("np_play_pause_button"),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (uiState.isBuffering) {
-                                        CircularProgressIndicator(
-                                            color = Color.Black,
-                                            strokeWidth = 2.5.dp,
-                                            modifier = Modifier.size(28.dp),
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = stringResource(if (uiState.isPlaying) R.string.cd_pause else R.string.cd_play),
-                                            tint = Color.Black,
-                                            modifier = Modifier.size(38.dp),
-                                        )
+                                    val btnState = when {
+                                        uiState.isBuffering -> 2
+                                        uiState.isPlaying -> 1
+                                        else -> 0
+                                    }
+                                    AnimatedContent(
+                                        targetState = btnState,
+                                        transitionSpec = {
+                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.72f, animationSpec = UtBounceSpring)) togetherWith
+                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f))
+                                        },
+                                        label = "np_play_morph",
+                                    ) { state ->
+                                        when (state) {
+                                            2 -> CircularProgressIndicator(
+                                                color = Color.Black,
+                                                strokeWidth = 2.5.dp,
+                                                modifier = Modifier.size(28.dp),
+                                            )
+                                            1 -> Icon(
+                                                imageVector = Icons.Rounded.Pause,
+                                                contentDescription = stringResource(R.string.cd_pause),
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(38.dp),
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = stringResource(R.string.cd_play),
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(38.dp),
+                                            )
+                                        }
                                     }
                                 }
 
@@ -476,16 +571,30 @@ fun NowPlayingSheet(
                                     )
                                 }
 
+                                val repeatTint by animateColorAsState(
+                                    targetValue = if (uiState.repeat == RepeatMode.OFF) Color.White.copy(0.55f) else accent,
+                                    animationSpec = UtColorTween,
+                                    label = "np_repeat_tint",
+                                )
                                 IconButton(
                                     onClick = onCycleRepeat,
                                     modifier = Modifier.testTag("np_repeat_button"),
                                 ) {
-                                    Icon(
-                                        imageVector = if (uiState.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.AllInclusive,
-                                        contentDescription = stringResource(R.string.cd_repeat),
-                                        tint = if (uiState.repeat == RepeatMode.OFF) Color.White.copy(0.55f) else accent,
-                                        modifier = Modifier.size(26.dp),
-                                    )
+                                    AnimatedContent(
+                                        targetState = uiState.repeat,
+                                        transitionSpec = {
+                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.7f, animationSpec = UtBounceSpring)) togetherWith
+                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.7f))
+                                        },
+                                        label = "np_repeat_morph",
+                                    ) { mode ->
+                                        Icon(
+                                            imageVector = if (mode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.AllInclusive,
+                                            contentDescription = stringResource(R.string.cd_repeat),
+                                            tint = repeatTint,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -529,6 +638,11 @@ fun NowPlayingSheet(
                     .height(56.dp)
                     .padding(horizontal = 12.dp),
             ) {
+                val eqDockTint by animateColorAsState(
+                    targetValue = if (uiState.store.eq.enabled) accent else Color.White.copy(0.85f),
+                    animationSpec = UtColorTween,
+                    label = "np_dock_eq_tint",
+                )
                 IconButton(
                     onClick = onOpenEq,
                     modifier = Modifier
@@ -538,11 +652,16 @@ fun NowPlayingSheet(
                     Icon(
                         imageVector = Icons.Rounded.Equalizer,
                         contentDescription = "Equalizer",
-                        tint = if (uiState.store.eq.enabled) accent else Color.White.copy(0.85f),
+                        tint = eqDockTint,
                         modifier = Modifier.size(23.dp),
                     )
                 }
 
+                val queueDockTint by animateColorAsState(
+                    targetValue = if (innerTab == NowPlayingTab.QUEUE) accent else Color.White.copy(0.85f),
+                    animationSpec = UtColorTween,
+                    label = "np_dock_queue_tint",
+                )
                 IconButton(
                     onClick = { innerTab = if (innerTab == NowPlayingTab.QUEUE) NowPlayingTab.ART else NowPlayingTab.QUEUE },
                     modifier = Modifier
@@ -552,7 +671,7 @@ fun NowPlayingSheet(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = stringResource(R.string.cd_queue),
-                        tint = if (innerTab == NowPlayingTab.QUEUE) accent else Color.White.copy(0.85f),
+                        tint = queueDockTint,
                         modifier = Modifier.size(24.dp),
                     )
                 }
@@ -748,11 +867,20 @@ private fun LyricsPane(
             }
         }
 
-        if (!autoScroll && activeIndex >= 0 && lyrics.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = !autoScroll && activeIndex >= 0 && lyrics.isNotEmpty(),
+            enter = fadeIn(tween(220, easing = UtEasing)) +
+                slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.82f, 380f)) +
+                scaleIn(initialScale = 0.88f, animationSpec = utSpring(0.82f, 380f)),
+            exit = fadeOut(tween(170, easing = UtEasing)) +
+                slideOutVertically(targetOffsetY = { it }, animationSpec = tween(170, easing = UtEasing)) +
+                scaleOut(targetScale = 0.9f, animationSpec = tween(170, easing = UtEasing)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 16.dp),
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(accent)
                     .clickable {
@@ -855,11 +983,22 @@ private fun QueuePane(
         ) {
             itemsIndexed(queue, key = { idx, t -> "q_${idx}_${t.id}" }) { idx, track ->
                 val active = track.id == currentTrackId
+                val qRowBg by animateColorAsState(
+                    targetValue = if (active) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
+                    animationSpec = UtColorTween,
+                    label = "q_row_bg",
+                )
+                val qTitleColor by animateColorAsState(
+                    targetValue = if (active) accent else Color.White,
+                    animationSpec = UtColorTween,
+                    label = "q_title_color",
+                )
                 Row(
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                        .background(qRowBg)
                         .clickable { onPlayTrack(track) }
                         .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -876,7 +1015,7 @@ private fun QueuePane(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = track.title,
-                            color = if (active) accent else Color.White,
+                            color = qTitleColor,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,

@@ -1,5 +1,15 @@
 package com.usic.player.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,10 +41,13 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -43,8 +56,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +79,10 @@ import com.usic.player.model.Track
 import com.usic.player.ui.components.ApiWarningBanner
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackArtwork
+import com.usic.player.ui.components.UtBounceSpring
+import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
@@ -78,6 +97,8 @@ fun HomeScreen(
     onTogglePin: (String) -> Unit,
     onShuffleMix: () -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
+    onPlayPlaylist: (Playlist) -> Unit,
+    onViewAllPlaylists: () -> Unit,
     onRetryLoad: () -> Unit,
     onScrollDirectionChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -104,12 +125,25 @@ fun HomeScreen(
     }
     val pinnedSet = remember(uiState.store.speedDialIds) { uiState.store.speedDialIds.toSet() }
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
+    val featuredPlaylists = remember(uiState.guestPlaylists, uiState.allPlaylists) {
+        if (uiState.guestPlaylists.size >= 4) uiState.guestPlaylists.take(2)
+        else uiState.allPlaylists.take(2)
+    }
+    val communityPlaylists = remember(uiState.guestPlaylists, uiState.store.playlists) {
+        val rest = if (uiState.guestPlaylists.size >= 4) uiState.guestPlaylists.drop(2) else emptyList()
+        (rest + uiState.store.playlists).distinctBy { it.id }
+    }
 
-    val tileCorner = when (uiState.store.settings.dialTileStyle) {
+    val targetTileCorner = when (uiState.store.settings.dialTileStyle) {
         DialTileStyle.EDGE -> 8.dp
         DialTileStyle.GLASS -> 16.dp
         DialTileStyle.NONE -> 0.dp
     }
+    val tileCorner by animateDpAsState(
+        targetValue = targetTileCorner,
+        animationSpec = tween(260, easing = UtEasing),
+        label = "dial_corner",
+    )
 
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
 
@@ -138,12 +172,18 @@ fun HomeScreen(
             }
         }
 
-        if (!uiState.loadError.isNullOrBlank()) {
-            item {
-                ApiWarningBanner(
-                    message = uiState.loadError,
-                    onRetry = onRetryLoad,
-                )
+        item {
+            AnimatedVisibility(
+                visible = !uiState.loadError.isNullOrBlank(),
+                enter = expandVertically(tween(240, easing = UtEasing)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(160)),
+            ) {
+                uiState.loadError?.let { msg ->
+                    ApiWarningBanner(
+                        message = msg,
+                        onRetry = onRetryLoad,
+                    )
+                }
             }
         }
 
@@ -213,28 +253,44 @@ fun HomeScreen(
             }
         }
 
-        // Your playlists horizontal shelf
-        if (uiState.allPlaylists.isNotEmpty()) {
+        // Featured playlists for you & Community playlists (transparent showcase cards)
+        if (featuredPlaylists.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Your playlists",
-                        color = tokens.text,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp,
-                    )
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(uiState.allPlaylists, key = { it.id }) { pl ->
-                            PlaylistShelfCard(
-                                playlist = pl,
-                                onClick = { onOpenPlaylist(pl) },
-                            )
-                        }
-                    }
-                }
+                FeaturedPlaylistShowcaseShelf(
+                    title = "Featured playlists for you",
+                    playlists = featuredPlaylists,
+                    allTracks = uiState.allTracks,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onPlayPlaylist = onPlayPlaylist,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onViewAll = onViewAllPlaylists,
+                    testTagPrefix = "featured",
+                )
+            }
+        }
+
+        if (communityPlaylists.isNotEmpty()) {
+            item {
+                FeaturedPlaylistShowcaseShelf(
+                    title = "Community playlists",
+                    playlists = communityPlaylists,
+                    allTracks = uiState.allTracks,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onPlayPlaylist = onPlayPlaylist,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onViewAll = onViewAllPlaylists,
+                    testTagPrefix = "community",
+                )
             }
         }
 
@@ -415,11 +471,21 @@ private fun SpeedDialTile(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(cornerDp)
-    val borderColor = when {
+    val targetBorderColor = when {
         isCurrent -> accent
         isGlass -> Color.White.copy(alpha = 0.2f)
         else -> Color.White.copy(alpha = 0.08f)
     }
+    val borderColor by animateColorAsState(
+        targetValue = targetBorderColor,
+        animationSpec = UtColorTween,
+        label = "dial_border",
+    )
+    val pinBg by animateColorAsState(
+        targetValue = if (isPinned) accent else Color.Black.copy(alpha = 0.55f),
+        animationSpec = UtColorTween,
+        label = "dial_pin_bg",
+    )
     Box(
         modifier = modifier
             .aspectRatio(1f)
@@ -460,7 +526,7 @@ private fun SpeedDialTile(
                 modifier = Modifier
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(if (isPinned) accent else Color.Black.copy(alpha = 0.55f)),
+                    .background(pinBg),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -471,11 +537,16 @@ private fun SpeedDialTile(
                 )
             }
         }
-        if (isCurrent) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isCurrent,
+            enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.6f, animationSpec = UtBounceSpring),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.6f),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(5.dp),
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(5.dp)
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(accent),
@@ -549,44 +620,279 @@ private fun ShuffleMixTile(
 }
 
 @Composable
-private fun PlaylistShelfCard(
-    playlist: Playlist,
-    onClick: () -> Unit,
+private fun FeaturedPlaylistShowcaseShelf(
+    title: String,
+    playlists: List<Playlist>,
+    allTracks: List<Track>,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    likedSet: Set<String>,
+    accent: Color,
+    onOpenPlaylist: (Playlist) -> Unit,
+    onPlayPlaylist: (Playlist) -> Unit,
+    onPlayTrack: (Track, List<Track>?) -> Unit,
+    onToggleLike: (String) -> Unit,
+    onViewAll: () -> Unit,
+    testTagPrefix: String,
 ) {
     val tokens = LocalUsicTokens.current
+    val rowState = rememberLazyListState()
+    val trackById = remember(allTracks) { allTracks.associateBy { it.id } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { onViewAll() }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                color = tokens.text,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.3).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onViewAll,
+                modifier = Modifier.testTag("${testTagPrefix}_view_all"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "See all $title",
+                    tint = tokens.text,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+
+        LazyRow(
+            state = rowState,
+            flingBehavior = rememberSnapFlingBehavior(lazyListState = rowState),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(playlists, key = { "${testTagPrefix}_${it.id}" }) { pl ->
+                val resolvedTracks = remember(pl.tracks, pl.trackIds, trackById) {
+                    if (pl.tracks.isNotEmpty()) pl.tracks
+                    else pl.trackIds.mapNotNull { id -> trackById[id] }
+                }
+                TransparentPlaylistCard(
+                    playlist = pl,
+                    previewTracks = resolvedTracks,
+                    currentTrackId = currentTrackId,
+                    isPlaying = isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onOpen = { onOpenPlaylist(pl) },
+                    onPlayAll = { onPlayPlaylist(pl) },
+                    onPlayTrack = { t -> onPlayTrack(t, resolvedTracks.ifEmpty { null }) },
+                    onToggleLike = onToggleLike,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransparentPlaylistCard(
+    playlist: Playlist,
+    previewTracks: List<Track>,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    likedSet: Set<String>,
+    accent: Color,
+    onOpen: () -> Unit,
+    onPlayAll: () -> Unit,
+    onPlayTrack: (Track) -> Unit,
+    onToggleLike: (String) -> Unit,
+) {
+    val tokens = LocalUsicTokens.current
+    val countLabel = playlist.itemCount ?: previewTracks.size.takeIf { it > 0 } ?: playlist.trackIds.size
+    val sourceLabel = if (playlist.source.equals("local", ignoreCase = true) && !playlist.id.startsWith("guest-")) {
+        "Your Playlist"
+    } else {
+        "Utmusic"
+    }
+    val hasActiveTrack = previewTracks.any { it.id == currentTrackId }
+
     Column(
         modifier = Modifier
-            .width(124.dp)
-            .clickable { onClick() }
+            .width(288.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.Transparent)
+            .clickable { onOpen() }
+            .padding(horizontal = 4.dp, vertical = 10.dp)
             .testTag("playlist_card_${playlist.id}"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ArtworkCard(
-            artworkUrl = playlist.artworkUrl,
-            accentHex = playlist.accent,
-            accentSecondaryHex = playlist.accentSecondary,
-            title = playlist.name,
-            iconSize = 32.dp,
-            modifier = Modifier
-                .size(124.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp)),
-        )
-        Text(
-            text = playlist.name,
-            color = tokens.text,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val countLabel = playlist.itemCount ?: playlist.tracks.size.takeIf { it > 0 } ?: playlist.trackIds.size
-        Text(
-            text = if (countLabel > 0) "$countLabel songs" else "Playlist",
-            color = tokens.textMuted,
-            fontSize = 11.sp,
-            maxLines = 1,
-        )
+        // Centered square rounded artwork
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            ArtworkCard(
+                artworkUrl = playlist.artworkUrl ?: previewTracks.firstOrNull()?.artworkUrl,
+                accentHex = playlist.accent,
+                accentSecondaryHex = playlist.accentSecondary,
+                title = playlist.name,
+                iconSize = 42.dp,
+                modifier = Modifier
+                    .size(148.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+            )
+        }
+
+        // Playlist title + subtitle + circular play button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = playlist.name,
+                    color = tokens.text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (countLabel > 0) "$sourceLabel · $countLabel songs" else sourceLabel,
+                    color = tokens.textMuted,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onPlayAll,
+                modifier = Modifier.testTag("play_featured_pl_${playlist.id}"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (hasActiveTrack && isPlaying) accent
+                            else tokens.text.copy(alpha = 0.14f),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (hasActiveTrack && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = "Play ${playlist.name}",
+                        tint = if (hasActiveTrack && isPlaying) tokens.textOnAccent else tokens.text,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+        }
+
+        // 3 compact preview tracks
+        if (previewTracks.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                previewTracks.take(3).forEach { track ->
+                    val active = track.id == currentTrackId
+                    val liked = track.id in likedSet
+                    var menuOpen by remember { mutableStateOf(false) }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onPlayTrack(track) }
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TrackArtwork(
+                            track = track,
+                            isPlaying = active && isPlaying,
+                            showEqBadge = true,
+                            iconSize = 18.dp,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = track.title,
+                                color = if (active) accent else tokens.text,
+                                fontSize = 14.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (track.album.isNotBlank() && track.album != "Single") {
+                                    "${track.artist} · ${track.album}"
+                                } else {
+                                    track.artist
+                                },
+                                color = tokens.textMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { menuOpen = true },
+                                modifier = Modifier.testTag("pl_preview_more_${playlist.id}_${track.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Track options",
+                                    tint = tokens.textMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuOpen,
+                                onDismissRequest = { menuOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Play now") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onPlayTrack(track)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (liked) "Remove from liked" else "Add to liked") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onToggleLike(track.id)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Open playlist") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpen()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

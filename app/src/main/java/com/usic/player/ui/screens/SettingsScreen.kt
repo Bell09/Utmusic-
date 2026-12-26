@@ -2,6 +2,17 @@ package com.usic.player.ui.screens
 
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +51,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -62,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
 import com.usic.player.model.ACCENT_SWATCHES
+import com.usic.player.model.AppFont
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.AppStyle
 import com.usic.player.model.BackgroundMotion
@@ -70,10 +83,15 @@ import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.QuickThemeId
 import com.usic.player.model.ThemeMode
 import com.usic.player.model.formatBytes
+import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.VerticalLabel
 import com.usic.player.ui.theme.LocalUsicTokens
+import com.usic.player.ui.theme.fontFamilyFor
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
+import kotlin.math.roundToInt
 
 enum class SettingsSection(val label: String) {
     ACCOUNT("Account"),
@@ -89,7 +107,6 @@ fun SettingsScreen(
     uiState: UsicUiState,
     accent: Color,
     onBack: () -> Unit,
-    onSignOut: () -> Unit,
     onUpdateSettings: ((AppSettingsState) -> AppSettingsState) -> Unit,
     onApplyQuickTheme: (QuickThemeId) -> Unit,
     onOpenEffects: () -> Unit,
@@ -106,6 +123,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var section by remember { mutableStateOf(SettingsSection.APPEARANCE) }
     var showSwatches by remember { mutableStateOf(false) }
+    var showFontPicker by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
 
     val settings = uiState.store.settings
@@ -149,6 +167,11 @@ fun SettingsScreen(
             ) {
                 SettingsSection.entries.forEach { sec ->
                     val active = section == sec
+                    val secColor by animateColorAsState(
+                        targetValue = if (active) tokens.textHeading else tokens.textMuted.copy(alpha = 0.78f),
+                        animationSpec = UtColorTween,
+                        label = "sec_color_${sec.name}",
+                    )
                     Box(
                         modifier = Modifier
                             .width(34.dp)
@@ -158,20 +181,9 @@ fun SettingsScreen(
                             .testTag("settings_sec_${sec.name.lowercase()}"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (active) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .offset(x = 1.dp)
-                                    .width(2.5.dp)
-                                    .height(14.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(accent),
-                            )
-                        }
                         VerticalLabel(
                             text = sec.label,
-                            color = if (active) tokens.textHeading else tokens.textMuted.copy(alpha = 0.78f),
+                            color = secColor,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     }
@@ -192,27 +204,42 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    Text(
-                        text = section.label,
-                        color = tokens.textHeading,
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.8).sp,
-                    )
+                    AnimatedContent(
+                        targetState = section.label,
+                        transitionSpec = {
+                            (fadeIn(UtQuickTween) + slideInVertically { it / 3 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutVertically { -it / 3 })
+                        },
+                        label = "settings_heading",
+                    ) { heading ->
+                        Text(
+                            text = heading,
+                            color = tokens.textHeading,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.8).sp,
+                        )
+                    }
                 }
             }
 
-            if (!toast.isNullOrBlank()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(accent.copy(alpha = 0.16f))
-                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(toast!!, color = tokens.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+            item {
+                AnimatedVisibility(
+                    visible = !toast.isNullOrBlank(),
+                    enter = expandVertically(tween(220, easing = UtEasing)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = UtEasing)) + fadeOut(tween(140)),
+                ) {
+                    toast?.let { msg ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent.copy(alpha = 0.16f))
+                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(msg, color = tokens.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }
@@ -236,7 +263,7 @@ fun SettingsScreen(
                                 }
                                 Column {
                                     Text(
-                                        text = uiState.user?.displayName ?: "Guest Listener",
+                                        text = uiState.user?.displayName ?: "Listener",
                                         color = tokens.text,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
@@ -266,23 +293,6 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text("Open YouTube Music", color = tokens.text, fontWeight = FontWeight.SemiBold)
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = onSignOut,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0x33EF4444),
-                                    contentColor = Color(0xFFFCA5A5),
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_sign_out"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (uiState.user?.isGuest == true) "Exit guest" else "Sign out", fontWeight = FontWeight.SemiBold)
-                            }
                         }
                     }
                 }
@@ -299,20 +309,35 @@ fun SettingsScreen(
                                     QuickThemeId.GOOGLE to "Vibrant",
                                 ).forEach { (preset, label) ->
                                     val active = settings.quickTheme == preset
+                                    val presetBg by animateColorAsState(
+                                        targetValue = if (active) accent.copy(alpha = 0.2f) else tokens.surfaceVariant.copy(alpha = 0.5f),
+                                        animationSpec = UtColorTween,
+                                        label = "preset_bg_${preset.name}",
+                                    )
+                                    val presetBorder by animateColorAsState(
+                                        targetValue = if (active) accent else tokens.outline,
+                                        animationSpec = UtColorTween,
+                                        label = "preset_border_${preset.name}",
+                                    )
+                                    val presetText by animateColorAsState(
+                                        targetValue = if (active) accent else tokens.text,
+                                        animationSpec = UtColorTween,
+                                        label = "preset_text_${preset.name}",
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (active) accent.copy(alpha = 0.2f) else tokens.surfaceVariant.copy(alpha = 0.5f))
-                                            .border(1.dp, if (active) accent else tokens.outline, RoundedCornerShape(12.dp))
+                                            .background(presetBg)
+                                            .border(1.dp, presetBorder, RoundedCornerShape(12.dp))
                                             .clickable { onApplyQuickTheme(preset) }
                                             .testTag("preset_${preset.name.lowercase()}"),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             text = label,
-                                            color = if (active) accent else tokens.text,
+                                            color = presetText,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -340,32 +365,183 @@ fun SettingsScreen(
                         )
                     }
 
-                    if (showSwatches) {
+                    if (section == SettingsSection.APPEARANCE) {
                         item {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(horizontal = 4.dp),
+                            AnimatedVisibility(
+                                visible = showSwatches,
+                                enter = expandVertically(tween(240, easing = UtEasing)) + fadeIn(tween(200)),
+                                exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(150)),
                             ) {
-                                ACCENT_SWATCHES.forEach { sw ->
-                                    val selected = settings.accentColor.equals(sw.hex, true)
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(parseHexColor(sw.hex))
-                                            .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(0.25f), CircleShape)
-                                            .clickable {
-                                                onUpdateSettings { it.copy(accentColor = sw.hex, quickTheme = QuickThemeId.CUSTOM) }
-                                            }
-                                            .testTag("swatch_${sw.name.lowercase().replace(' ', '_')}"),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (selected) Icon(Icons.Rounded.Check, sw.name, tint = Color.White, modifier = Modifier.size(18.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                ) {
+                                    ACCENT_SWATCHES.forEach { sw ->
+                                        val selected = settings.accentColor.equals(sw.hex, true)
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(parseHexColor(sw.hex))
+                                                .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(0.25f), CircleShape)
+                                                .clickable {
+                                                    onUpdateSettings { it.copy(accentColor = sw.hex, quickTheme = QuickThemeId.CUSTOM) }
+                                                }
+                                                .testTag("swatch_${sw.name.lowercase().replace(' ', '_')}"),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (selected) Icon(Icons.Rounded.Check, sw.name, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    item {
+                        SettingsActionRow(
+                            title = "Font",
+                            subtitle = "Tap to choose typeface",
+                            trailing = {
+                                AnimatedContent(
+                                    targetState = settings.appFont,
+                                    transitionSpec = {
+                                        (fadeIn(UtQuickTween) + slideInVertically { it / 2 }) togetherWith
+                                            (fadeOut(tween(120)) + slideOutVertically { -it / 2 })
+                                    },
+                                    label = "settings_font_label",
+                                ) { font ->
+                                    Text(
+                                        text = font.label,
+                                        color = accent,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = fontFamilyFor(font),
+                                    )
+                                }
+                            },
+                            onClick = { showFontPicker = !showFontPicker },
+                            testTag = "settings_font_picker",
+                        )
+                    }
+
+                    item {
+                        AnimatedVisibility(
+                            visible = showFontPicker,
+                            enter = expandVertically(tween(260, easing = UtEasing)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(150)),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                AppFont.entries.forEach { font ->
+                                    val selected = settings.appFont == font
+                                    val itemColor by animateColorAsState(
+                                        targetValue = if (selected) accent else tokens.text,
+                                        animationSpec = UtColorTween,
+                                        label = "font_opt_${font.name}",
+                                    )
+                                    val sampleFamily = fontFamilyFor(font)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                onUpdateSettings { it.copy(appFont = font) }
+                                            }
+                                            .padding(horizontal = 8.dp)
+                                            .testTag("font_option_${font.name.lowercase()}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Text(
+                                            text = "Aa",
+                                            color = if (selected) accent else tokens.textMuted,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = sampleFamily,
+                                            modifier = Modifier.width(30.dp),
+                                        )
+                                        Text(
+                                            text = font.label,
+                                            color = itemColor,
+                                            fontSize = 15.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            fontFamily = sampleFamily,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Selected font",
+                                                tint = accent,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        val scalePct = (settings.fontScale * 100f).roundToInt()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Text("Font size", color = tokens.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (scalePct == 100) "Default size" else "Tap percentage to reset",
+                                        color = tokens.textMuted,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                Text(
+                                    text = "$scalePct%",
+                                    color = accent,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onUpdateSettings { it.copy(fontScale = 1.0f) }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .testTag("settings_font_size_reset"),
+                                )
+                            }
+                            Slider(
+                                value = settings.fontScale.coerceIn(0.75f, 1.35f),
+                                onValueChange = { raw ->
+                                    val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.75f, 1.35f)
+                                    if (snapped != settings.fontScale) {
+                                        onUpdateSettings { it.copy(fontScale = snapped) }
+                                    }
+                                },
+                                valueRange = 0.75f..1.35f,
+                                steps = 11,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accent,
+                                    activeTrackColor = accent,
+                                    inactiveTrackColor = tokens.outline,
+                                ),
+                                modifier = Modifier.testTag("settings_font_size_slider"),
+                            )
                         }
                     }
 
@@ -659,12 +835,21 @@ private fun SettingsCycleRow(
         title = title,
         subtitle = "Tap to cycle",
         trailing = {
-            Text(
-                text = value,
-                color = accent,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = {
+                    (fadeIn(UtQuickTween) + slideInVertically { it / 2 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically { -it / 2 })
+                },
+                label = "cycle_value_$testTag",
+            ) { v ->
+                Text(
+                    text = v,
+                    color = accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         },
         onClick = onClick,
         testTag = testTag,

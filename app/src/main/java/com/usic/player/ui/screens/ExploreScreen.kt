@@ -1,5 +1,16 @@
 package com.usic.player.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.model.ArtistSummary
 import com.usic.player.model.MoodId
+import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackArtwork
@@ -127,7 +141,11 @@ fun ExploreScreen(
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.3).sp,
                     )
-                    if (selectedMood != null) {
+                    AnimatedVisibility(
+                        visible = selectedMood != null,
+                        enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.85f),
+                        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
+                    ) {
                         TextButton(
                             onClick = { selectedMood = null },
                             modifier = Modifier.testTag("clear_mood_filter"),
@@ -146,15 +164,25 @@ fun ExploreScreen(
                             row.forEach { mood ->
                                 val moodColor = parseHexColor(mood.colorHex)
                                 val active = selectedMood == mood
+                                val tileBg by animateColorAsState(
+                                    targetValue = if (active) moodColor.copy(alpha = 0.14f) else Color.Transparent,
+                                    animationSpec = UtColorTween,
+                                    label = "mood_bg_${mood.name}",
+                                )
+                                val tileBorder by animateColorAsState(
+                                    targetValue = if (active) moodColor.copy(alpha = 0.6f) else Color.Transparent,
+                                    animationSpec = UtColorTween,
+                                    label = "mood_border_${mood.name}",
+                                )
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) moodColor.copy(alpha = 0.22f) else tokens.cardBg)
+                                        .background(tileBg)
                                         .border(
                                             1.dp,
-                                            if (active) moodColor else tokens.cardBorder,
+                                            tileBorder,
                                             RoundedCornerShape(10.dp),
                                         )
                                         .clickable {
@@ -189,13 +217,22 @@ fun ExploreScreen(
         if (filteredTracks.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = if (selectedMood == null) "New releases" else "${selectedMood!!.label} picks",
-                        color = tokens.text,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp,
-                    )
+                    AnimatedContent(
+                        targetState = if (selectedMood == null) "New releases" else "${selectedMood!!.label} picks",
+                        transitionSpec = {
+                            (fadeIn(UtQuickTween) + slideInVertically { it / 3 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutVertically { -it / 3 })
+                        },
+                        label = "explore_releases_heading",
+                    ) { heading ->
+                        Text(
+                            text = heading,
+                            color = tokens.text,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp,
+                        )
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(filteredTracks.take(12), key = { "nr_${it.id}" }) { track ->
                             val active = uiState.currentTrack?.id == track.id

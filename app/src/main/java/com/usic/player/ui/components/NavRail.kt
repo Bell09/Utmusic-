@@ -1,9 +1,7 @@
 package com.usic.player.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -98,11 +95,6 @@ fun VerticalNavRail(
                     animationSpec = tween(220),
                     label = "rail_color_$label",
                 )
-                val indicatorHeight by animateDpAsState(
-                    targetValue = if (active) 14.dp else 0.dp,
-                    animationSpec = tween(240),
-                    label = "rail_ind_$label",
-                )
 
                 Box(
                     modifier = Modifier
@@ -113,17 +105,6 @@ fun VerticalNavRail(
                         .testTag("nav_${section.name.lowercase()}"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (indicatorHeight > 0.dp) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .offset(x = 1.dp)
-                                .width(2.5.dp)
-                                .height(indicatorHeight)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(accent),
-                        )
-                    }
                     VerticalLabel(
                         text = label,
                         color = textColor,
