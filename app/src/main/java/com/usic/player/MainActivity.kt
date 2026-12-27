@@ -1,5 +1,8 @@
 package com.usic.player
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -8,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -73,9 +77,12 @@ import com.usic.player.ui.components.OfflineIndicator
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.VerticalNavRail
 import com.usic.player.ui.components.utSpring
+import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.ui.modals.AudioEffectsModal
 import com.usic.player.ui.modals.EqualizerModal
 import com.usic.player.ui.modals.PlaylistModal
+import com.usic.player.ui.modals.YtmBrowseModal
+import com.usic.player.ui.modals.YtmSignInDialog
 import com.usic.player.ui.screens.ExploreScreen
 import com.usic.player.ui.screens.HomeScreen
 import com.usic.player.ui.screens.LibraryScreen
@@ -258,6 +265,24 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
         }
     }
 
+    // Android 13+ notification permission request for MediaSessionService playback controls
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* Gracefully continue playback even if notifications are denied */ }
+    var askedNotifPerm by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(uiState.isPlaying) {
+        if (uiState.isPlaying && !askedNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askedNotifPerm = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     var fabHidden by remember { mutableStateOf(false) }
     var lastSelectedPlaylist by remember { mutableStateOf<com.usic.player.model.Playlist?>(null) }
     if (uiState.selectedPlaylist != null) {
@@ -266,7 +291,11 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
     val hazeState = rememberHazeState()
 
     // Back handling for secondary tabs
-    BackHandler(enabled = !uiState.playerExpanded && !uiState.effectsOpen && !uiState.eqOpen && uiState.selectedPlaylist == null && uiState.activeTab != NavTab.HOME) {
+    BackHandler(
+        enabled = !uiState.ytmSignInOpen && !uiState.ytmBrowseOpen &&
+            !uiState.playerExpanded && !uiState.effectsOpen && !uiState.eqOpen &&
+            uiState.selectedPlaylist == null && uiState.activeTab != NavTab.HOME,
+    ) {
         if (uiState.activeTab == NavTab.SETTINGS) {
             vm.navigateBackFromSettings()
         } else {
@@ -394,6 +423,9 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         onTogglePin = vm::togglePin,
                                         onAddTrackToPlaylist = vm::addTrackToPlaylist,
                                         onDeleteLocalTrack = vm::deleteLocalTrack,
+                                        onSignInYtm = vm::openYtmSignIn,
+                                        onSyncYtmLibrary = vm::syncYtmLibrary,
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
                                     )
 
@@ -402,10 +434,12 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         accent = accentColor,
                                         onQueryChange = vm::updateSearchQuery,
                                         onRunSearch = vm::runSearch,
+                                        onSelectYtmFilter = vm::setYtmSearchFilter,
                                         onClearHistory = vm::clearSearchHistory,
                                         onPlayTrack = { t, q -> vm.playTrack(t, q) },
                                         onToggleLike = vm::toggleLike,
                                         onOpenPlaylist = vm::openPlaylist,
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
                                     )
 
                                     NavTab.SETTINGS -> SettingsScreen(
@@ -417,11 +451,16 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         onOpenEffects = { vm.setEffectsOpen(true) },
                                         onOpenEq = { vm.setEqOpen(true) },
                                         onClearLyricsCache = vm::clearLyricsCache,
+                                        onClearStreamCache = vm::clearStreamCache,
                                         onClearLocalAudio = vm::clearAllLocalAudio,
                                         onResetSpeedDial = vm::resetSpeedDial,
                                         onClearSearchHistory = vm::clearSearchHistory,
                                         onExportBackup = { exportBackupLauncher.launch("utmusic_backup.json") },
                                         onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                                        onSignInYtm = vm::openYtmSignIn,
+                                        onVerifyYtmSession = vm::verifyYtmSession,
+                                        onSyncYtmLibrary = vm::syncYtmLibrary,
+                                        onSignOutYtm = vm::signOutYtm,
                                     )
                                 }
                                 }
@@ -489,12 +528,21 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                             val track = uiState.currentTrack
                             if (track != null) {
                                 val dur = uiState.durationMs.coerceAtLeast(1L)
+                                val miniGlowColors = remember(activePalette, accentColor, dynAccentSoft) {
+                                    listOf(
+                                        activePalette.primary,
+                                        activePalette.secondary,
+                                        activePalette.highlight,
+                                        activePalette.primary,
+                                    )
+                                }
                                 MiniPlayer(
                                     track = track,
                                     isPlaying = uiState.isPlaying,
                                     progressFraction = (uiState.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f),
                                     shape = settings.miniPlayerShape,
                                     accent = accentColor,
+                                    glowColors = miniGlowColors,
                                     hazeState = hazeState,
                                     onExpand = { vm.setPlayerExpanded(true) },
                                     onTogglePlay = vm::togglePlayPause,
@@ -618,6 +666,39 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                 onDismiss = vm::closePlaylist,
                             )
                         }
+                    }
+
+                    AnimatedModalOverlay(
+                        visible = uiState.ytmBrowseOpen,
+                        onDismiss = vm::closeYtmBrowse,
+                    ) {
+                        YtmBrowseModal(
+                            detail = uiState.ytmBrowseDetail,
+                            isLoading = uiState.ytmBrowseLoading,
+                            errorMessage = uiState.ytmBrowseError,
+                            currentTrackId = uiState.currentTrack?.id,
+                            isPlaying = uiState.isPlaying,
+                            likedTrackIds = uiState.store.likedTrackIds.toSet(),
+                            accent = accentColor,
+                            onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                            onOpenAlbum = vm::openYtmBrowse,
+                            onToggleLike = vm::toggleLike,
+                            onDismiss = vm::closeYtmBrowse,
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = uiState.ytmSignInOpen,
+                        enter = slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.88f, 320f)) + fadeIn(tween(220)),
+                        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220)) + fadeOut(tween(180)),
+                    ) {
+                        YtmSignInDialog(
+                            accent = accentColor,
+                            isVerifying = uiState.ytmAuthStatus is YtmAuthStatus.Checking,
+                            errorMessage = uiState.ytmSignInError,
+                            onCaptureSession = vm::completeYtmSignIn,
+                            onDismiss = vm::closeYtmSignIn,
+                        )
                     }
                 }
     }

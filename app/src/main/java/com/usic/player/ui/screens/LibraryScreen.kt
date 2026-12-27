@@ -36,10 +36,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.model.LibTab
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
@@ -101,6 +105,9 @@ fun LibraryScreen(
     onTogglePin: (String) -> Unit,
     onAddTrackToPlaylist: (String, String) -> Unit,
     onDeleteLocalTrack: (String) -> Unit,
+    onSignInYtm: () -> Unit,
+    onSyncYtmLibrary: () -> Unit,
+    onOpenYtmBrowse: (String) -> Unit,
     onScrollDirectionChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -219,6 +226,91 @@ fun LibraryScreen(
                     Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("New playlist", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Compact YouTube Music sync / connect strip
+        item {
+            when (val status = uiState.ytmAuthStatus) {
+                is YtmAuthStatus.Authenticated -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF10B981).copy(alpha = 0.12f))
+                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                            .clickable(enabled = !uiState.ytmLibrarySyncing) { onSyncYtmLibrary() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("library_ytm_sync"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "YouTube Music · ${status.account.displayName}",
+                                color = tokens.text,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (uiState.ytmLibrarySyncing) "Syncing library…"
+                                else "${uiState.ytmLibrary.playlists.size} playlists · ${uiState.ytmLibrary.likedSongs.size} liked · Tap to sync",
+                                color = tokens.textMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Icon(Icons.Rounded.Sync, "Sync YouTube Music", tint = accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+                is YtmAuthStatus.Expired -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .clickable { onSignInYtm() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("library_ytm_reauth"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.WarningAmber, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "YouTube Music session expired · Tap to sign in again",
+                            color = tokens.text,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                else -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.cardBg)
+                            .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                            .clickable { onSignInYtm() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("library_ytm_connect"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Connect YouTube Music to sync playlists & liked songs",
+                            color = tokens.text,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -407,9 +499,63 @@ fun LibraryScreen(
             }
 
             LibTab.ARTISTS -> {
-                if (artistGroups.isEmpty()) {
+                if (uiState.ytmLibrary.artists.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "YouTube Music Artists",
+                            color = tokens.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    items(uiState.ytmLibrary.artists.chunked(2)) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            row.forEach { artist ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(tokens.cardBg)
+                                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                                        .clickable { onOpenYtmBrowse(artist.browseId) }
+                                        .padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ArtworkCard(
+                                        artworkUrl = artist.artworkUrl,
+                                        accentHex = "#fa2d48",
+                                        accentSecondaryHex = "#6366f1",
+                                        title = artist.name,
+                                        modifier = Modifier.size(84.dp).clip(CircleShape),
+                                    )
+                                    Text(
+                                        text = artist.name,
+                                        color = tokens.text,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = artist.subtitle.ifBlank { "YouTube Music" },
+                                        color = tokens.textMuted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (artistGroups.isEmpty() && uiState.ytmLibrary.artists.isEmpty()) {
                     item { EmptyLibState("No artists in your library yet.") }
-                } else {
+                } else if (artistGroups.isNotEmpty()) {
                     items(artistGroups.chunked(2)) { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -459,9 +605,62 @@ fun LibraryScreen(
             }
 
             LibTab.ALBUMS -> {
-                if (albumGroups.isEmpty()) {
+                if (uiState.ytmLibrary.albums.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "YouTube Music Albums",
+                            color = tokens.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    items(uiState.ytmLibrary.albums.chunked(2)) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            row.forEach { album ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(tokens.cardBg)
+                                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                                        .clickable { onOpenYtmBrowse(album.browseId) }
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ArtworkCard(
+                                        artworkUrl = album.artworkUrl,
+                                        accentHex = "#38bdf8",
+                                        accentSecondaryHex = "#6366f1",
+                                        title = album.title,
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
+                                    )
+                                    Text(
+                                        text = album.title,
+                                        color = tokens.text,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = album.artist.ifBlank { "YouTube Music" },
+                                        color = tokens.textMuted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (albumGroups.isEmpty() && uiState.ytmLibrary.albums.isEmpty()) {
                     item { EmptyLibState("No albums in your library yet.") }
-                } else {
+                } else if (albumGroups.isNotEmpty()) {
                     items(albumGroups.chunked(2)) { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),

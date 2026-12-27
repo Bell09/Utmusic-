@@ -23,10 +23,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 data class GuestMusicFeed(
@@ -42,10 +40,7 @@ object MusicApi {
     private const val AUDIUS_APP = "UsicMusic"
     private const val MAX_LYRICS_CACHE = 25
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client get() = AppHttpClient.client
 
     private val json = Json { ignoreUnknownKeys = true }
 

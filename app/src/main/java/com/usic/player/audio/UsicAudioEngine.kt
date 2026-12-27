@@ -9,22 +9,34 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.usic.player.model.AudioFx
 import com.usic.player.model.EQ_FREQUENCIES
 import com.usic.player.model.EqSettings
 import com.usic.player.model.EqualizerMode
 import com.usic.player.model.Track
+import com.usic.player.model.TrackSource
 import kotlin.math.abs
 import kotlin.math.min
 
+/**
+ * Shared ExoPlayer + DSP audio engine backing both in-app playback and
+ * [UtmusicPlaybackService] background MediaSessionService controls.
+ */
 class UsicAudioEngine(context: Context) {
     private val appContext = context.applicationContext
 
@@ -38,20 +50,36 @@ class UsicAudioEngine(context: Context) {
     private var currentFx = AudioFx()
     private var currentEq = EqSettings()
     private var masterVolume = 0.85f
+    private var activeTrack: Track? = null
+    private var refreshAttempts = 0
 
     var onEnded: (() -> Unit)? = null
     var onPlayStateChange: ((Boolean) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
     var onBufferingChange: ((Boolean) -> Unit)? = null
+    var onStreamRefreshNeeded: ((track: Track, resumePositionMs: Long) -> Unit)? = null
+    var onNextCommand: (() -> Unit)? = null
+    var onPrevCommand: (() -> Unit)? = null
 
     fun getSpectrumLevels(): FloatArray = spectrumProcessor.getSpectrumSnapshot()
 
     @OptIn(UnstableApi::class)
-    private fun ensurePlayer(): ExoPlayer {
+    fun getOrCreatePlayer(): ExoPlayer {
         player?.let { return it }
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 45_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_500,
+            )
+            .setBackBuffer(/* backBufferDurationMs = */ 10_000, /* retainBackBufferFromKeyframe = */ false)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val renderersFactory = object : DefaultRenderersFactory(appContext) {
@@ -68,13 +96,28 @@ class UsicAudioEngine(context: Context) {
             }
         }
 
+        val defaultHttpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("UtmusicAndroid/1.0")
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(18_000)
+            .setAllowCrossProtocolRedirects(true)
+
+        val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, defaultHttpFactory)
+
         return ExoPlayer.Builder(appContext, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
+            .setLoadControl(loadControl)
             .setAudioAttributes(attrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .also { exo ->
                 exo.volume = masterVolume
                 exo.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        if (isPlaying) {
+                            refreshAttempts = 0
+                        }
                         onPlayStateChange?.invoke(isPlaying)
                     }
 
@@ -93,8 +136,34 @@ class UsicAudioEngine(context: Context) {
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        val track = activeTrack
+                        val shouldRefresh = track?.source == TrackSource.YOUTUBE &&
+                            !track.youtubeVideoId.isNullOrBlank() &&
+                            refreshAttempts < MAX_STREAM_REFRESH_ATTEMPTS &&
+                            (
+                                error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                                    error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+                                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                                )
+                        if (shouldRefresh && track != null) {
+                            refreshAttempts++
+                            val pos = exo.currentPosition.coerceAtLeast(0L)
+                            onStreamRefreshNeeded?.invoke(track, pos)
+                            return
+                        }
                         onPlayStateChange?.invoke(false)
-                        onError?.invoke("Unable to stream this track right now.")
+                        val friendly = when (error.errorCode) {
+                            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                                "Stream URL was rejected or expired. Tap play to retry."
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                            -> "Network interrupted while streaming."
+                            PlaybackException.ERROR_CODE_DECODING_FAILED ->
+                                "This audio format could not be decoded on this device."
+                            else -> "Unable to stream this track right now."
+                        }
+                        onError?.invoke(friendly)
                     }
                 })
                 player = exo
@@ -129,23 +198,64 @@ class UsicAudioEngine(context: Context) {
         virtualizer = null
     }
 
-    fun loadTrack(track: Track, autoPlay: Boolean, startMs: Long = 0L) {
-        val url = track.audioUrl
+    @OptIn(UnstableApi::class)
+    fun loadTrack(
+        track: Track,
+        autoPlay: Boolean,
+        startMs: Long = 0L,
+        overrideUrl: String? = null,
+        requestHeaders: Map<String, String> = emptyMap(),
+        isRefresh: Boolean = false,
+    ) {
+        val url = overrideUrl ?: track.audioUrl
         if (url.isNullOrBlank()) {
             onError?.invoke("No playable stream URL for this track.")
             return
         }
-        val exo = ensurePlayer()
+        activeTrack = track
+        if (!isRefresh) {
+            refreshAttempts = 0
+        }
+
+        val exo = getOrCreatePlayer()
         val uri = if (url.startsWith("file://") || url.startsWith("content://") || url.startsWith("http")) {
             Uri.parse(url)
         } else {
             Uri.parse("file://$url")
         }
-        exo.setMediaItem(MediaItem.fromUri(uri))
-        exo.prepare()
-        if (startMs > 0L) {
-            exo.seekTo(startMs)
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            .apply {
+                track.artworkUrl?.takeIf { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }?.let {
+                    setArtworkUri(Uri.parse(it))
+                }
+            }
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(uri)
+            .setMediaMetadata(metadata)
+            .build()
+
+        if (requestHeaders.isNotEmpty() && url.startsWith("http")) {
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(requestHeaders["User-Agent"] ?: "UtmusicAndroid/1.0")
+                .setDefaultRequestProperties(requestHeaders)
+                .setConnectTimeoutMs(12_000)
+                .setReadTimeoutMs(18_000)
+                .setAllowCrossProtocolRedirects(true)
+            val source: MediaSource = ProgressiveMediaSource.Factory(httpFactory)
+                .createMediaSource(mediaItem)
+            exo.setMediaSource(source, startMs.coerceAtLeast(0L))
+        } else {
+            exo.setMediaItem(mediaItem, startMs.coerceAtLeast(0L))
         }
+
+        exo.prepare()
         applyPlaybackParams(exo, currentFx)
         exo.playWhenReady = autoPlay
         if (!autoPlay) {
@@ -225,7 +335,6 @@ class UsicAudioEngine(context: Context) {
             }
         }
 
-        // Apply muffle low-pass approximation via EQ high bands when active
         applyEq(currentEq)
     }
 
@@ -261,7 +370,6 @@ class UsicAudioEngine(context: Context) {
             val muffleNorm = currentFx.muffle / 100f
             for (b in 0 until numBands) {
                 val centerHz = eqUnit.getCenterFreq(b.toShort()) / 1000
-                // Map device band frequency to closest virtual 7-band index
                 var bestIdx = 0
                 var bestDist = Int.MAX_VALUE
                 EQ_FREQUENCIES.forEachIndexed { idx, freq ->
@@ -287,5 +395,10 @@ class UsicAudioEngine(context: Context) {
         releaseEffects()
         player?.release()
         player = null
+        activeTrack = null
+    }
+
+    private companion object {
+        const val MAX_STREAM_REFRESH_ATTEMPTS = 2
     }
 }

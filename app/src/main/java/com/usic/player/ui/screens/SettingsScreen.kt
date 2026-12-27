@@ -1,7 +1,5 @@
 package com.usic.player.ui.screens
 
-import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -39,19 +37,24 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -71,14 +74,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.usic.player.R
+import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.model.ACCENT_SWATCHES
 import com.usic.player.model.AppFont
 import com.usic.player.model.AppSettingsState
@@ -118,15 +122,19 @@ fun SettingsScreen(
     onOpenEffects: () -> Unit,
     onOpenEq: () -> Unit,
     onClearLyricsCache: () -> Unit,
+    onClearStreamCache: () -> Unit,
     onClearLocalAudio: () -> Unit,
     onResetSpeedDial: () -> Unit,
     onClearSearchHistory: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onSignInYtm: () -> Unit,
+    onVerifyYtmSession: () -> Unit,
+    onSyncYtmLibrary: () -> Unit,
+    onSignOutYtm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
-    val context = LocalContext.current
     var section by remember { mutableStateOf(SettingsSection.APPEARANCE) }
     var showSwatches by remember { mutableStateOf(false) }
     var showFontPicker by remember { mutableStateOf(false) }
@@ -256,6 +264,12 @@ fun SettingsScreen(
             when (section) {
                 SettingsSection.ACCOUNT -> {
                     item {
+                        val status = uiState.ytmAuthStatus
+                        val profile = when (status) {
+                            is YtmAuthStatus.Authenticated -> status.account
+                            is YtmAuthStatus.Expired -> status.account
+                            else -> null
+                        }
                         SettingsCard {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -263,44 +277,184 @@ fun SettingsScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(50.dp)
                                         .clip(CircleShape)
                                         .background(accent.copy(alpha = 0.18f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.Person, null, tint = accent, modifier = Modifier.size(24.dp))
+                                    if (!profile?.avatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = profile?.avatarUrl,
+                                            contentDescription = "Account avatar",
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Person, null, tint = accent, modifier = Modifier.size(26.dp))
+                                    }
                                 }
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = uiState.user?.displayName ?: "Listener",
+                                        text = profile?.displayName ?: uiState.user?.displayName ?: "Listener",
                                         color = tokens.text,
-                                        fontSize = 16.sp,
+                                        fontSize = 16.5.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
                                     Text(
-                                        text = "Live charts, Audius streams & local audio",
+                                        text = profile?.email ?: profile?.handle
+                                            ?: "Audius, iTunes previews, LRCLIB & local audio",
                                         color = tokens.textMuted,
                                         fontSize = 12.sp,
                                     )
                                 }
                             }
+
                             Spacer(Modifier.height(14.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching {
-                                        CustomTabsIntent.Builder().build()
-                                            .launchUrl(context, Uri.parse("https://music.youtube.com/"))
+
+                            when (status) {
+                                is YtmAuthStatus.Checking -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                    ) {
+                                        CircularProgressIndicator(color = accent, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Text("Checking YouTube Music session…", color = tokens.textMuted, fontSize = 13.sp)
                                     }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_open_ytm"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = accent, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Open YouTube Music", color = tokens.text, fontWeight = FontWeight.SemiBold)
+                                }
+
+                                is YtmAuthStatus.Authenticated -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = "Connected to YouTube Music",
+                                            color = tokens.text,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Button(
+                                            onClick = onSyncYtmLibrary,
+                                            enabled = !uiState.ytmLibrarySyncing,
+                                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tokens.textOnAccent),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("settings_ytm_sync"),
+                                        ) {
+                                            Icon(Icons.Rounded.Sync, null, modifier = Modifier.size(17.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (uiState.ytmLibrarySyncing) "Syncing…" else "Sync library", fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onVerifyYtmSession,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("settings_ytm_verify"),
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, null, tint = tokens.text, modifier = Modifier.size(17.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Verify", color = tokens.text, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = onSignOutYtm,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("settings_ytm_signout"),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.Logout, null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Sign out of YouTube Music", color = Color(0xFFFCA5A5), fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                is YtmAuthStatus.Expired -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.WarningAmber, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
+                                        Text(status.reason, color = tokens.text, fontSize = 12.5.sp, lineHeight = 16.sp)
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = onSignInYtm,
+                                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tokens.textOnAccent),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("settings_ytm_reauth"),
+                                    ) {
+                                        Icon(Icons.Rounded.MusicNote, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Sign in again", fontWeight = FontWeight.Bold)
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = onSignOutYtm,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    ) {
+                                        Text("Clear saved session", color = Color(0xFFFCA5A5), fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                is YtmAuthStatus.Error, YtmAuthStatus.SignedOut -> {
+                                    if (status is YtmAuthStatus.Error) {
+                                        Text(
+                                            text = status.message,
+                                            color = Color(0xFFFCA5A5),
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(bottom = 10.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "Sign in with your Google account directly inside Utmusic to sync your YouTube Music playlists, liked songs, artists, and albums. Session credentials stay encrypted on this device.",
+                                        color = tokens.textMuted,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.sp,
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = onSignInYtm,
+                                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tokens.textOnAccent),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("settings_ytm_signin"),
+                                    ) {
+                                        Icon(Icons.Rounded.MusicNote, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Sign in to YouTube Music", fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -760,6 +914,11 @@ fun SettingsScreen(
                                 color = tokens.textMuted,
                                 fontSize = 13.sp,
                             )
+                            Text(
+                                text = "Cached stream URLs: ${uiState.streamCacheCount} entries",
+                                color = tokens.textMuted,
+                                fontSize = 13.sp,
+                            )
                         }
                     }
                     item {
@@ -772,6 +931,18 @@ fun SettingsScreen(
                                 toast = "Cleared cached lyrics."
                             },
                             testTag = "settings_clear_lyrics",
+                        )
+                    }
+                    item {
+                        SettingsActionRow(
+                            title = "Clear cached stream URLs",
+                            subtitle = "${uiState.streamCacheCount} resolved YouTube Music streams",
+                            trailing = { Icon(Icons.Rounded.Refresh, null, tint = tokens.textMuted, modifier = Modifier.size(20.dp)) },
+                            onClick = {
+                                onClearStreamCache()
+                                toast = "Cleared cached stream URLs."
+                            },
+                            testTag = "settings_clear_streams",
                         )
                     }
                     item {

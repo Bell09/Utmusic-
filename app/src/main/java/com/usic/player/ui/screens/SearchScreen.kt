@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.usic.player.data.ytm.YtmSearchFilter
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ApiWarningBanner
@@ -73,10 +76,12 @@ fun SearchScreen(
     accent: Color,
     onQueryChange: (String) -> Unit,
     onRunSearch: (String) -> Unit,
+    onSelectYtmFilter: (YtmSearchFilter) -> Unit,
     onClearHistory: () -> Unit,
     onPlayTrack: (Track, List<Track>?) -> Unit,
     onToggleLike: (String) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
+    onOpenYtmBrowse: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
@@ -91,7 +96,11 @@ fun SearchScreen(
     val suggestions = remember(uiState.store.searchHistory) {
         if (uiState.store.searchHistory.isNotEmpty()) uiState.store.searchHistory else DEFAULT_SUGGESTIONS
     }
-    val hasResults = uiState.searchAudiusResults.isNotEmpty() || uiState.searchItunesResults.isNotEmpty() || matchingPlaylists.isNotEmpty()
+    val ytmResults = uiState.searchYtmResults
+    val hasResults = !ytmResults.isEmpty() ||
+        uiState.searchAudiusResults.isNotEmpty() ||
+        uiState.searchItunesResults.isNotEmpty() ||
+        matchingPlaylists.isNotEmpty()
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
 
     LazyColumn(
@@ -174,6 +183,31 @@ fun SearchScreen(
             }
         }
 
+        // YouTube Music filter chips
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(YtmSearchFilter.entries) { filter ->
+                    val selected = uiState.searchYtmFilter == filter
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) accent else tokens.cardBg)
+                            .border(1.dp, if (selected) accent else tokens.cardBorder, RoundedCornerShape(18.dp))
+                            .clickable { onSelectYtmFilter(filter) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("ytm_filter_${filter.name.lowercase()}"),
+                    ) {
+                        Text(
+                            text = filter.label,
+                            color = if (selected) tokens.textOnAccent else tokens.text,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+
         // Suggestions / Recent chips
         if (uiState.searchQuery.isBlank() || (!hasResults && !uiState.searchLoading)) {
             item {
@@ -245,6 +279,160 @@ fun SearchScreen(
                     message = uiState.searchError,
                     onRetry = { onRunSearch(uiState.searchQuery) },
                 )
+            }
+        }
+
+        // YouTube Music Songs
+        if (ytmResults.songs.isNotEmpty()) {
+            item {
+                Text(
+                    text = "YouTube Music",
+                    color = tokens.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            items(ytmResults.songs.take(12), key = { "ytms_${it.id}" }) { track ->
+                TrackRowItem(
+                    track = track,
+                    isActive = uiState.currentTrack?.id == track.id,
+                    isPlaying = uiState.isPlaying,
+                    isLiked = track.id in likedSet,
+                    accent = accent,
+                    subtitleExtra = "YouTube Music",
+                    onClick = { onPlayTrack(track, ytmResults.songs) },
+                    onToggleLike = { onToggleLike(track.id) },
+                )
+            }
+        }
+
+        // YouTube Music Artists
+        if (ytmResults.artists.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Artists",
+                    color = tokens.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(ytmResults.artists, key = { "ytma_${it.browseId}" }) { artist ->
+                        Column(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenYtmBrowse(artist.browseId) }
+                                .padding(4.dp)
+                                .testTag("ytm_artist_${artist.browseId}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ArtworkCard(
+                                artworkUrl = artist.artworkUrl,
+                                accentHex = "#fa2d48",
+                                accentSecondaryHex = "#6366f1",
+                                title = artist.name,
+                                modifier = Modifier.size(88.dp).clip(CircleShape),
+                            )
+                            Text(
+                                text = artist.name,
+                                color = tokens.text,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // YouTube Music Albums
+        if (ytmResults.albums.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Albums",
+                    color = tokens.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(ytmResults.albums, key = { "ytmal_${it.browseId}" }) { album ->
+                        Column(
+                            modifier = Modifier
+                                .width(132.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenYtmBrowse(album.browseId) }
+                                .padding(4.dp)
+                                .testTag("ytm_album_${album.browseId}"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            ArtworkCard(
+                                artworkUrl = album.artworkUrl,
+                                accentHex = "#38bdf8",
+                                accentSecondaryHex = "#4f46e5",
+                                title = album.title,
+                                modifier = Modifier.size(124.dp).clip(RoundedCornerShape(12.dp)),
+                            )
+                            Text(
+                                text = album.title,
+                                color = tokens.text,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                            if (album.artist.isNotBlank()) {
+                                Text(
+                                    text = album.artist,
+                                    color = tokens.textMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // YouTube Music Playlists
+        if (ytmResults.playlists.isNotEmpty()) {
+            item {
+                Text(
+                    text = "YouTube Music Playlists",
+                    color = tokens.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            items(ytmResults.playlists, key = { "ytmpl_${it.id}" }) { pl ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tokens.cardBg)
+                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(12.dp))
+                        .clickable { onOpenPlaylist(pl) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ArtworkCard(
+                        artworkUrl = pl.artworkUrl,
+                        accentHex = pl.accent,
+                        accentSecondaryHex = pl.accentSecondary,
+                        title = pl.name,
+                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(pl.name, color = tokens.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(pl.description, color = tokens.textMuted, fontSize = 12.sp, maxLines = 1)
+                    }
+                }
             }
         }
 

@@ -1,13 +1,21 @@
 package com.usic.player.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.usic.player.audio.UsicAudioEngine
+import com.usic.player.UtmusicApplication
 import com.usic.player.data.MusicApi
 import com.usic.player.data.UsicStorage
+import com.usic.player.data.ytm.StreamResolutionResult
+import com.usic.player.data.ytm.YtmAuthStatus
+import com.usic.player.data.ytm.YtmBrowseDetail
+import com.usic.player.data.ytm.YtmLibraryData
+import com.usic.player.data.ytm.YtmSearchFilter
+import com.usic.player.data.ytm.YtmSearchResults
+import com.usic.player.audio.UtmusicPlaybackService
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.ArtistSummary
 import com.usic.player.model.AudioFx
@@ -28,6 +36,7 @@ import com.usic.player.model.pickPalette
 import com.usic.player.util.observeOnlineStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,11 +92,25 @@ data class UsicUiState(
 
     val searchQuery: String = "",
     val searchLoading: Boolean = false,
+    val searchYtmFilter: YtmSearchFilter = YtmSearchFilter.ALL,
+    val searchYtmResults: YtmSearchResults = YtmSearchResults(),
     val searchAudiusResults: List<Track> = emptyList(),
     val searchItunesResults: List<Track> = emptyList(),
     val searchError: String? = null,
 
+    val ytmAuthStatus: YtmAuthStatus = YtmAuthStatus.SignedOut,
+    val ytmSignInOpen: Boolean = false,
+    val ytmSignInError: String? = null,
+    val ytmLibrary: YtmLibraryData = YtmLibraryData(),
+    val ytmLibrarySyncing: Boolean = false,
+
+    val ytmBrowseOpen: Boolean = false,
+    val ytmBrowseLoading: Boolean = false,
+    val ytmBrowseDetail: YtmBrowseDetail? = null,
+    val ytmBrowseError: String? = null,
+
     val lyricsCacheCount: Int = 0,
+    val streamCacheCount: Int = 0,
     val storageBytes: Long = 0L,
 ) {
     val activeSection: RailSection
@@ -100,10 +123,10 @@ data class UsicUiState(
         }
 
     val allTracks: List<Track>
-        get() = (store.localTracks + feedTracks).distinctBy { it.id }
+        get() = (store.localTracks + ytmLibrary.likedSongs + feedTracks).distinctBy { it.id }
 
     val allPlaylists: List<Playlist>
-        get() = guestPlaylists + store.playlists
+        get() = (ytmLibrary.playlists + guestPlaylists + store.playlists).distinctBy { it.id }
 
     val quickPickTracks: List<Track>
         get() {
@@ -135,9 +158,12 @@ data class UsicUiState(
 }
 
 class UsicViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as UtmusicApplication
     private val appContext = application.applicationContext
     private val storage = UsicStorage(appContext)
-    val audioEngine = UsicAudioEngine(appContext)
+    val ytmAuthManager = app.ytmAuthManager
+    private val ytmClient = ytmAuthManager.client
+    val audioEngine = app.audioEngine
 
     private val _uiState = MutableStateFlow(UsicUiState())
     val uiState: StateFlow<UsicUiState> = _uiState.asStateFlow()
@@ -145,9 +171,15 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var clockJob: Job? = null
     private var noticeJob: Job? = null
     private var lyricsJob: Job? = null
+    private var streamResolveJob: Job? = null
+    private var searchJob: Job? = null
+    private var browseJob: Job? = null
+    private var playbackServiceStarted = false
 
     init {
         audioEngine.onEnded = { handleNext() }
+        audioEngine.onNextCommand = { handleNext() }
+        audioEngine.onPrevCommand = { handlePrev() }
         audioEngine.onPlayStateChange = { playing ->
             _uiState.update { it.copy(isPlaying = playing) }
         }
@@ -157,10 +189,23 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.onError = { msg ->
             showNotice(msg)
         }
+        audioEngine.onStreamRefreshNeeded = { track, resumePosMs ->
+            showNotice("Refreshing stream URL…")
+            resolveAndPlayYouTubeTrack(track, nextQueue = null, startMs = resumePosMs, forceRefresh = true, isRefresh = true)
+        }
 
         viewModelScope.launch {
             observeOnlineStatus(appContext).collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
+            }
+        }
+
+        viewModelScope.launch {
+            ytmAuthManager.authStatus.collect { status ->
+                _uiState.update { it.copy(ytmAuthStatus = status) }
+                if (status is YtmAuthStatus.Authenticated && _uiState.value.ytmLibrary.lastSyncedMs == 0L) {
+                    syncYtmLibrary()
+                }
             }
         }
 
@@ -182,12 +227,23 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     user = savedUser,
                     needsAuth = false,
                     isCheckingAuth = false,
+                    streamCacheCount = ytmClient.getStreamCacheSize(),
                 )
             }
+            launch { ytmAuthManager.restoreSession() }
             loadMusicFeed()
         }
 
         startClockLoop()
+    }
+
+    private fun ensurePlaybackService() {
+        if (playbackServiceStarted) return
+        playbackServiceStarted = true
+        runCatching {
+            val intent = Intent(appContext, UtmusicPlaybackService::class.java)
+            appContext.startService(intent)
+        }
     }
 
     private fun startClockLoop() {
@@ -273,6 +329,127 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(authNotice = message) }
     }
 
+    // ---------- YouTube Music Authentication & Library Sync ----------
+
+    fun openYtmSignIn() {
+        _uiState.update { it.copy(ytmSignInOpen = true, ytmSignInError = null) }
+    }
+
+    fun closeYtmSignIn() {
+        _uiState.update { it.copy(ytmSignInOpen = false, ytmSignInError = null) }
+    }
+
+    fun completeYtmSignIn(cookies: String, visitorData: String?, dataSyncId: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(ytmSignInError = null) }
+            val result = ytmAuthManager.completeWebViewSignIn(cookies, visitorData, dataSyncId)
+            result.fold(
+                onSuccess = { profile ->
+                    _uiState.update {
+                        it.copy(
+                            ytmSignInOpen = false,
+                            ytmSignInError = null,
+                            user = AuthUser(
+                                uid = profile.handle ?: profile.email ?: "ytm-user",
+                                displayName = profile.displayName,
+                                email = profile.email,
+                                photoUrl = profile.avatarUrl,
+                                isGuest = false,
+                            ),
+                        )
+                    }
+                    showNotice("Signed in as ${profile.displayName}")
+                    syncYtmLibrary()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(ytmSignInError = err.message ?: "Could not verify YouTube Music sign-in.")
+                    }
+                },
+            )
+        }
+    }
+
+    fun verifyYtmSession() {
+        viewModelScope.launch {
+            val ok = ytmAuthManager.verifySession()
+            if (ok) {
+                showNotice("YouTube Music session verified.")
+                syncYtmLibrary()
+            } else {
+                showNotice("Session expired or unreachable. Sign in again if needed.")
+            }
+        }
+    }
+
+    fun signOutYtm() {
+        viewModelScope.launch {
+            ytmAuthManager.signOut()
+            _uiState.update {
+                it.copy(
+                    ytmLibrary = YtmLibraryData(),
+                    user = AuthUser(uid = "guest-user", displayName = "Listener", isGuest = true),
+                    streamCacheCount = 0,
+                )
+            }
+            showNotice("Signed out of YouTube Music.")
+        }
+    }
+
+    fun syncYtmLibrary() {
+        if (!ytmAuthManager.isAuthenticated()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(ytmLibrarySyncing = true) }
+            val data = ytmClient.fetchLibrary()
+            _uiState.update { it.copy(ytmLibrary = data, ytmLibrarySyncing = false) }
+            if (data.authExpired) {
+                ytmAuthManager.markExpired(data.error ?: "Your YouTube Music session expired.")
+                showNotice("YouTube Music session expired. Sign in again.")
+            } else if (!data.error.isNullOrBlank()) {
+                showNotice(data.error)
+            } else {
+                showNotice("Synced YouTube Music library.")
+            }
+        }
+    }
+
+    // ---------- YouTube Music Browse (Artists / Albums / Playlists) ----------
+
+    fun openYtmBrowse(browseId: String) {
+        browseJob?.cancel()
+        _uiState.update {
+            it.copy(
+                ytmBrowseOpen = true,
+                ytmBrowseLoading = true,
+                ytmBrowseDetail = null,
+                ytmBrowseError = null,
+            )
+        }
+        browseJob = viewModelScope.launch {
+            val res = ytmClient.fetchBrowseDetail(browseId)
+            res.fold(
+                onSuccess = { detail ->
+                    _uiState.update {
+                        it.copy(ytmBrowseLoading = false, ytmBrowseDetail = detail)
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            ytmBrowseLoading = false,
+                            ytmBrowseError = err.message ?: "Could not load YouTube Music details.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun closeYtmBrowse() {
+        browseJob?.cancel()
+        _uiState.update { it.copy(ytmBrowseOpen = false, ytmBrowseDetail = null, ytmBrowseError = null) }
+    }
+
     fun loadMusicFeed() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMusic = true, loadError = null) }
@@ -348,16 +525,25 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playTrack(track: Track, nextQueue: List<Track>? = null) {
+        ensurePlaybackService()
         val st = _uiState.value
         val resolvedFx = st.store.trackFx[track.id]
             ?: if (st.store.settings.audioFxChain) st.store.globalFx else AudioFx()
         audioEngine.applyFx(resolvedFx)
+
+        if (track.source == TrackSource.YOUTUBE && !track.youtubeVideoId.isNullOrBlank()) {
+            resolveAndPlayYouTubeTrack(track, nextQueue = nextQueue, startMs = 0L, forceRefresh = false, isRefresh = false)
+            return
+        }
+
+        streamResolveJob?.cancel()
         audioEngine.loadTrack(track, autoPlay = true, startMs = 0L)
         _uiState.update {
             it.copy(
                 currentTrack = track,
                 queue = if (!nextQueue.isNullOrEmpty()) nextQueue else it.queue,
                 isPlaying = true,
+                isBuffering = false,
                 activeFx = resolvedFx,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -365,6 +551,77 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         fetchLyricsFor(track)
+    }
+
+    private fun resolveAndPlayYouTubeTrack(
+        track: Track,
+        nextQueue: List<Track>?,
+        startMs: Long,
+        forceRefresh: Boolean,
+        isRefresh: Boolean,
+    ) {
+        val videoId = track.youtubeVideoId ?: return
+        streamResolveJob?.cancel()
+        val st = _uiState.value
+        val resolvedFx = st.store.trackFx[track.id]
+            ?: if (st.store.settings.audioFxChain) st.store.globalFx else AudioFx()
+
+        _uiState.update {
+            it.copy(
+                currentTrack = track,
+                queue = if (!nextQueue.isNullOrEmpty()) nextQueue else it.queue,
+                isBuffering = true,
+                isPlaying = false,
+                activeFx = resolvedFx,
+                positionMs = startMs,
+                durationMs = track.durationMs,
+                playerNotice = null,
+            )
+        }
+        if (!isRefresh) {
+            fetchLyricsFor(track)
+        }
+
+        streamResolveJob = viewModelScope.launch {
+            when (val res = ytmClient.resolveAudioStream(videoId, forceRefresh = forceRefresh)) {
+                is StreamResolutionResult.Success -> {
+                    val stream = res.stream
+                    val updatedTrack = track.copy(
+                        durationMs = if (stream.durationMs > 0L) stream.durationMs else track.durationMs,
+                        qualityLabel = stream.qualityLabel,
+                    )
+                    audioEngine.loadTrack(
+                        track = updatedTrack,
+                        autoPlay = true,
+                        startMs = startMs,
+                        overrideUrl = stream.audioUrl,
+                        requestHeaders = stream.requestHeaders,
+                        isRefresh = isRefresh,
+                    )
+                    _uiState.update { state ->
+                        if (state.currentTrack?.id == track.id) {
+                            state.copy(
+                                currentTrack = updatedTrack,
+                                durationMs = updatedTrack.durationMs,
+                                isPlaying = true,
+                                streamCacheCount = ytmClient.getStreamCacheSize(),
+                            )
+                        } else state
+                    }
+                }
+                is StreamResolutionResult.Error -> {
+                    _uiState.update { state ->
+                        if (state.currentTrack?.id == track.id) {
+                            state.copy(isBuffering = false, isPlaying = false)
+                        } else state
+                    }
+                    showNotice(res.userMessage)
+                    if (res.requiresAuth) {
+                        ytmAuthManager.markExpired(res.userMessage)
+                    }
+                }
+            }
+        }
     }
 
     fun togglePlayPause() {
@@ -494,6 +751,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPlaylist(playlist: Playlist) {
+        if (playlist.source.startsWith("youtube:")) {
+            val browseId = playlist.source.removePrefix("youtube:")
+            openYtmBrowse(browseId)
+            return
+        }
         val all = _uiState.value.allTracks
         val resolved = if (playlist.tracks.isNotEmpty()) {
             playlist.tracks
@@ -508,6 +770,22 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playPlaylist(playlist: Playlist) {
+        if (playlist.source.startsWith("youtube:") && playlist.tracks.isEmpty()) {
+            val browseId = playlist.source.removePrefix("youtube:")
+            viewModelScope.launch {
+                val res = ytmClient.fetchBrowseDetail(browseId)
+                res.onSuccess { detail ->
+                    if (detail.tracks.isNotEmpty()) {
+                        playTrack(detail.tracks.first(), detail.tracks)
+                    } else {
+                        showNotice("No playable tracks found in this YouTube Music playlist.")
+                    }
+                }.onFailure {
+                    showNotice("Could not load YouTube Music playlist.")
+                }
+            }
+            return
+        }
         val all = _uiState.value.allTracks
         val resolved = if (playlist.tracks.isNotEmpty()) {
             playlist.tracks
@@ -650,32 +928,60 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         showNotice(if (count > 0) "Cleared $count cached lyric entries." else "Lyrics cache is already empty.")
     }
 
+    fun clearStreamCache() {
+        val count = ytmClient.clearStreamCache()
+        _uiState.update { it.copy(streamCacheCount = 0) }
+        showNotice(if (count > 0) "Cleared $count cached stream URLs." else "Stream URL cache is already empty.")
+    }
+
     fun updateSearchQuery(query: String) {
         _uiState.update {
             if (query.isBlank()) {
-                it.copy(searchQuery = query, searchAudiusResults = emptyList(), searchItunesResults = emptyList(), searchError = null)
+                it.copy(
+                    searchQuery = query,
+                    searchYtmResults = YtmSearchResults(),
+                    searchAudiusResults = emptyList(),
+                    searchItunesResults = emptyList(),
+                    searchError = null,
+                )
             } else {
                 it.copy(searchQuery = query)
             }
         }
     }
 
+    fun setYtmSearchFilter(filter: YtmSearchFilter) {
+        _uiState.update { it.copy(searchYtmFilter = filter) }
+        val q = _uiState.value.searchQuery.trim()
+        if (q.isNotEmpty()) {
+            runSearch(q)
+        }
+    }
+
     fun runSearch(term: String) {
         val clean = term.trim()
         if (clean.isEmpty()) return
+        searchJob?.cancel()
         persistStore { st ->
             st.copy(searchHistory = (listOf(clean) + st.searchHistory.filterNot { it == clean }).take(8))
         }
-        viewModelScope.launch {
+        val activeFilter = _uiState.value.searchYtmFilter
+        searchJob = viewModelScope.launch {
             _uiState.update { it.copy(searchQuery = clean, searchLoading = true, searchError = null) }
             try {
-                val aud = MusicApi.searchAudiusTracks(clean)
-                val itn = MusicApi.searchItunesTracks(clean)
+                val ytmDef = async { ytmClient.search(clean, activeFilter) }
+                val audDef = async { MusicApi.searchAudiusTracks(clean) }
+                val itnDef = async { MusicApi.searchItunesTracks(clean) }
+                val ytm = ytmDef.await()
+                val aud = audDef.await()
+                val itn = itnDef.await()
                 _uiState.update {
                     it.copy(
+                        searchYtmResults = ytm,
                         searchAudiusResults = aud,
                         searchItunesResults = itn,
                         searchLoading = false,
+                        searchError = if (ytm.isEmpty() && aud.isEmpty() && itn.isEmpty()) ytm.error else null,
                     )
                 }
             } catch (_: Exception) {
@@ -798,6 +1104,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         clockJob?.cancel()
         lyricsJob?.cancel()
-        audioEngine.release()
+        streamResolveJob?.cancel()
+        searchJob?.cancel()
+        browseJob?.cancel()
+        // Shared audioEngine stays alive inside UtmusicApplication / UtmusicPlaybackService for background playback.
     }
 }

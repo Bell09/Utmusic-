@@ -383,6 +383,48 @@ fun HomeScreen(
             }
         }
 
+        // Featured playlists for you
+        if (featuredPlaylists.isNotEmpty()) {
+            item {
+                FeaturedPlaylistShowcaseShelf(
+                    title = "Featured playlists for you",
+                    playlists = featuredPlaylists,
+                    allTracks = uiState.allTracks,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onPlayPlaylist = onPlayPlaylist,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onViewAll = onViewAllPlaylists,
+                    testTagPrefix = "featured_pl",
+                )
+            }
+        }
+
+        // Community playlists
+        if (communityPlaylists.isNotEmpty()) {
+            item {
+                FeaturedPlaylistShowcaseShelf(
+                    title = "Community playlists",
+                    playlists = communityPlaylists,
+                    allTracks = uiState.allTracks,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onPlayPlaylist = onPlayPlaylist,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onViewAll = onViewAllPlaylists,
+                    testTagPrefix = "community_pl",
+                )
+            }
+        }
+
         // Trending horizontal cover shelf
         if (uiState.trendingTracks.isNotEmpty()) {
             item {

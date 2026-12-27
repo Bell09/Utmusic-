@@ -280,6 +280,23 @@ fun computeDynamicTextPalette(
     )
 }
 
+fun boostVibrantGlowColor(
+    color: Color,
+    isDarkSurface: Boolean,
+    minSat: Float = 0.78f,
+    maxSat: Float = 1.0f,
+    lightnessBoost: Float = 0f,
+): Color {
+    val hsl = colorToHsl(color)
+    val boostedS = if (hsl.s < 0.08f) hsl.s else max(hsl.s * 1.22f, minSat).coerceIn(minSat, maxSat)
+    val targetL = if (isDarkSurface) {
+        (hsl.l.coerceIn(0.56f, 0.72f) + lightnessBoost).coerceIn(0.52f, 0.90f)
+    } else {
+        (hsl.l.coerceIn(0.42f, 0.56f) + lightnessBoost * 0.5f).coerceIn(0.38f, 0.72f)
+    }
+    return hslToColor(hsl.h, boostedS, targetL, alpha = 1f)
+}
+
 fun fastOutSlowIn(t: Float): Float {
     val c = t.coerceIn(0f, 1f)
     return if (c < 0.5f) 4f * c * c * c else 1f - (-2f * c + 2f).pow(3) / 2f
