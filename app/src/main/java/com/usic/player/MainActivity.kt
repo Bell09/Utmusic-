@@ -601,6 +601,7 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                         NowPlayingSheet(
                             uiState = uiState,
                             accent = accentColor,
+                            activePalette = activePalette,
                             onCollapse = { vm.setPlayerExpanded(false) },
                             onTogglePlay = vm::togglePlayPause,
                             onNext = vm::handleNext,

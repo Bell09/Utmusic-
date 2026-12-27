@@ -3,7 +3,6 @@ package com.usic.player.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -94,8 +93,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -103,7 +100,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -115,12 +111,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.usic.player.R
 import com.usic.player.model.LyricLine
 import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
 import com.usic.player.model.formatTime
+import com.usic.player.ui.theme.GradientPalette
+import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
 import kotlinx.coroutines.launch
@@ -131,6 +128,7 @@ private enum class NowPlayingTab { ART, LYRICS, QUEUE }
 fun NowPlayingSheet(
     uiState: UsicUiState,
     accent: Color,
+    activePalette: GradientPalette? = null,
     onCollapse: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -187,54 +185,30 @@ fun NowPlayingSheet(
         label = "np_art_scale",
     )
 
-    val primaryColor = remember(track.accent) { parseHexColor(track.accent) }
-    val secondaryColor = remember(track.accentSecondary) { parseHexColor(track.accentSecondary, Color(0xFF4F46E5)) }
+    val tokens = LocalUsicTokens.current
+    val isDark = !tokens.isLight
+    val settings = uiState.store.settings
+    val fallbackPrimary = remember(track.accent) { parseHexColor(track.accent) }
+    val fallbackSecondary = remember(track.accentSecondary) { parseHexColor(track.accentSecondary, Color(0xFF4F46E5)) }
+    val primaryColor = activePalette?.primary ?: fallbackPrimary
+    val secondaryColor = activePalette?.secondary ?: fallbackSecondary
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0A0E))
+            .background(tokens.bg)
             .testTag("now_playing_sheet"),
     ) {
-        // Blurred artwork scrim smoothly crossfading between songs
-        Crossfade(
-            targetState = track.artworkUrl,
-            animationSpec = tween(550, easing = UtEasing),
-            label = "np_bg_art",
-        ) { url ->
-            if (!url.isNullOrBlank()) {
-                AsyncImage(
-                    model = url,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(42.dp)
-                        .alpha(0.35f),
-                )
-            }
-        }
-
+        // Exact same dynamic vibrant backdrop & palette as the main app background
         AmbientBackdrop(
-            enabled = true,
-            artworkUrl = track.artworkUrl,
-            primaryColorHex = track.accent,
-            secondaryColorHex = track.accentSecondary,
-            isDark = true,
-            motion = uiState.store.settings.backgroundMotion,
-            emphasize = true,
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.25f),
-                        0.55f to Color.Black.copy(alpha = 0.45f),
-                        1.0f to Color.Black.copy(alpha = 0.78f),
-                    ),
-                ),
+            enabled = settings.ambientBackground,
+            artworkUrl = if (settings.ambientFollowsArtwork) track.artworkUrl else null,
+            primaryColorHex = uiState.effectiveAccentHex,
+            secondaryColorHex = if (settings.ambientFollowsArtwork) track.accentSecondary else "#6366f1",
+            isDark = isDark,
+            motion = settings.backgroundMotion,
+            emphasize = false,
+            initialPalette = activePalette,
         )
 
         Column(
@@ -1362,7 +1336,7 @@ private fun QueuePane(
             itemsIndexed(queue, key = { idx, t -> "q_${idx}_${t.id}" }) { idx, track ->
                 val active = track.id == currentTrackId
                 val qRowBg by animateColorAsState(
-                    targetValue = if (active) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
+                    targetValue = if (active) accent.copy(alpha = 0.16f) else Color.Transparent,
                     animationSpec = UtColorTween,
                     label = "q_row_bg",
                 )

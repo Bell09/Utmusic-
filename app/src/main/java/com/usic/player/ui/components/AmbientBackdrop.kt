@@ -46,6 +46,7 @@ fun AmbientBackdrop(
     isDark: Boolean,
     motion: BackgroundMotion = BackgroundMotion.FLOWING,
     emphasize: Boolean = false,
+    initialPalette: GradientPalette? = null,
     onPaletteChange: ((GradientPalette) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -58,11 +59,18 @@ fun AmbientBackdrop(
         }
     }
 
-    var startPalette by remember { mutableStateOf(fallback) }
-    var targetPalette by remember { mutableStateOf(fallback) }
+    var startPalette by remember { mutableStateOf(initialPalette ?: fallback) }
+    var targetPalette by remember { mutableStateOf(initialPalette ?: fallback) }
     var transitionStartMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(enabled, artworkUrl, fallback, isDark) {
+    LaunchedEffect(enabled, artworkUrl, fallback, isDark, initialPalette) {
+        if (initialPalette != null) {
+            startPalette = targetPalette
+            targetPalette = initialPalette
+            transitionStartMs = System.currentTimeMillis()
+            onPaletteChange?.invoke(initialPalette)
+            return@LaunchedEffect
+        }
         if (!enabled) {
             startPalette = fallback
             targetPalette = fallback
