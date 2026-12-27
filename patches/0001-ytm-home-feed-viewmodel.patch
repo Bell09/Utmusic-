@@ -1,1 +1,19 @@
-PLACEHOLDER_PATCH
+--- a/app/src/main/java/com/usic/player/viewmodel/UsicViewModel.kt
++++ b/app/src/main/java/com/usic/player/viewmodel/UsicViewModel.kt
+@@ -12,6 +12,7 @@
+ import com.usic.player.data.ytm.StreamResolutionResult
+ import com.usic.player.data.ytm.YtmAuthStatus
+ import com.usic.player.data.ytm.YtmBrowseDetail
++import com.usic.player.data.ytm.YtmHomeData
+ import com.usic.player.data.ytm.YtmLibraryData
+ import com.usic.player.data.ytm.YtmSearchFilter
+ import com.usic.player.data.ytm.YtmSearchResults
+@@ -60,6 +61,8 @@
+     val guestTrending: List<Track> = emptyList(),
+     val guestPlaylists: List<Playlist> = emptyList(),
+     val subscribedArtists: List<ArtistSummary> = emptyList(),
++    /** Authenticated YouTube Music home feed (Quick Picks, recommendations, mixes, etc.). */
++    val ytmHome: YtmHomeData = YtmHomeData(),
+     val isLoadingMusic: Boolean = false,
+     val loadError: String? = null,
+     val playerNotice: String? = null,
