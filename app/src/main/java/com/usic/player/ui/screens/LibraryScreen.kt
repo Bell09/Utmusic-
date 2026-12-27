@@ -294,8 +294,8 @@ fun LibraryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(tokens.cardBg)
-                            .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                            .background(Color.Transparent)
+                            .border(1.dp, tokens.text.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                             .clickable { onSignInYtm() }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("library_ytm_connect"),
@@ -326,8 +326,8 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(tokens.cardBg)
-                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(16.dp))
+                        .background(tokens.text.copy(alpha = 0.05f))
+                        .border(1.dp, tokens.text.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -518,10 +518,9 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(tokens.cardBg)
-                                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                                        .background(Color.Transparent)
                                         .clickable { onOpenYtmBrowse(artist.browseId) }
-                                        .padding(12.dp),
+                                        .padding(horizontal = 6.dp, vertical = 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -567,10 +566,9 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(tokens.cardBg)
-                                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                                        .background(Color.Transparent)
                                         .clickable { onPlayTrack(rep, tracks) }
-                                        .padding(12.dp),
+                                        .padding(horizontal = 6.dp, vertical = 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -624,10 +622,9 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(tokens.cardBg)
-                                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                                        .background(Color.Transparent)
                                         .clickable { onOpenYtmBrowse(album.browseId) }
-                                        .padding(10.dp),
+                                        .padding(horizontal = 2.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     ArtworkCard(
@@ -672,10 +669,9 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(tokens.cardBg)
-                                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                                        .background(Color.Transparent)
                                         .clickable { onPlayTrack(rep, tracks) }
-                                        .padding(10.dp),
+                                        .padding(horizontal = 2.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     ArtworkCard(
@@ -777,10 +773,9 @@ private fun LibraryPlaylistCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(tokens.cardBg)
-            .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+            .background(Color.Transparent)
             .clickable { onOpen() }
-            .padding(10.dp),
+            .padding(horizontal = 2.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(

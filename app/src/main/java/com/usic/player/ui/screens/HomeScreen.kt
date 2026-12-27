@@ -83,6 +83,7 @@ import com.usic.player.ui.components.UtBounceSpring
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
@@ -99,7 +100,9 @@ fun HomeScreen(
     onOpenPlaylist: (Playlist) -> Unit,
     onPlayPlaylist: (Playlist) -> Unit,
     onViewAllPlaylists: () -> Unit,
+    onOpenYtmBrowse: (String) -> Unit,
     onRetryLoad: () -> Unit,
+    onRetryYtmShelves: () -> Unit,
     onScrollDirectionChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -202,8 +205,54 @@ fun HomeScreen(
             }
         }
 
-        // Quick picks 4-row horizontal snapping grid
-        if (uiState.quickPickTracks.isNotEmpty()) {
+        // Real YouTube Music Home shelves (from live FEmusic_home)
+        if (uiState.ytmHomeLoading && uiState.ytmHome.shelves.isEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        color = accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Loading YouTube Music shelves…",
+                        color = tokens.textMuted,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        } else if (!uiState.ytmHome.error.isNullOrBlank() && uiState.ytmHome.shelves.isEmpty()) {
+            item {
+                ApiWarningBanner(
+                    message = uiState.ytmHome.error,
+                    onRetry = onRetryYtmShelves,
+                )
+            }
+        } else if (uiState.ytmHome.shelves.isNotEmpty()) {
+            items(uiState.ytmHome.shelves, key = { "h_ytm_${it.id}" }) { shelf ->
+                YtmShelfSection(
+                    shelf = shelf,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onOpenYtmBrowse = onOpenYtmBrowse,
+                )
+            }
+        }
+
+        val hasYtmQuickPicks = uiState.ytmHome.shelves.any { it.title.contains("quick pick", true) && it.tracks.isNotEmpty() }
+        // Existing Quick picks 4-row horizontal snapping grid (kept when YTM Quick picks shelf isn't present)
+        if (!hasYtmQuickPicks && uiState.quickPickTracks.isNotEmpty()) {
             item {
                 val pages = remember(uiState.quickPickTracks) {
                     uiState.quickPickTracks.chunked(4)
@@ -274,10 +323,10 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (active) accent.copy(alpha = 0.14f) else tokens.cardBg.copy(alpha = 0.45f))
+                                            .background(if (active) accent.copy(alpha = 0.12f) else Color.Transparent)
                                             .border(
                                                 1.dp,
-                                                if (active) accent.copy(alpha = 0.35f) else Color.Transparent,
+                                                if (active) accent.copy(alpha = 0.28f) else Color.Transparent,
                                                 RoundedCornerShape(12.dp),
                                             )
                                             .clickable { onPlayTrack(track, uiState.quickPickTracks) }

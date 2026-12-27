@@ -217,4 +217,129 @@ class YouTubeMusicCoreTest {
         assertEquals(1, parsed.artists.size)
         assertEquals("UCartist123", parsed.artists[0].browseId)
     }
+
+    @Test
+    fun parseHomeFeedParsesTitledShelvesAndCollections() {
+        val raw = """
+            {
+              "contents": {
+                "sections": [
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {
+                        "musicCarouselShelfBasicHeaderRenderer": {
+                          "strapline": {"runs": [{"text": "START RADIO FROM A SONG"}]},
+                          "title": {"runs": [{"text": "Quick picks"}]}
+                        }
+                      },
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "playlistItemData": {"videoId": "qp1"},
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Starboy"}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "The Weeknd • Starboy • 3:50"}]}}}
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {
+                        "musicCarouselShelfBasicHeaderRenderer": {
+                          "title": {"runs": [{"text": "Recommended albums"}]}
+                        }
+                      },
+                      "contents": [
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "After Hours"}]},
+                            "subtitle": {"runs": [{"text": "Album • The Weeknd • 2020"}]},
+                            "navigationEndpoint": {
+                              "browseEndpoint": {
+                                "browseId": "MPREb_12345",
+                                "browseEndpointContextSupportedConfigs": {
+                                  "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val home = InnerTubeParser.parseHomeFeed(raw)
+        assertEquals(2, home.shelves.size)
+        assertEquals("Quick picks", home.shelves[0].title)
+        assertEquals("START RADIO FROM A SONG", home.shelves[0].subtitle)
+        assertEquals(1, home.shelves[0].tracks.size)
+        assertEquals("qp1", home.shelves[0].tracks[0].youtubeVideoId)
+        assertEquals("Recommended albums", home.shelves[1].title)
+        assertEquals(1, home.shelves[1].albums.size)
+        assertEquals("MPREb_12345", home.shelves[1].albums[0].browseId)
+        assertEquals(1, home.quickPicks.size)
+    }
+
+    @Test
+    fun parseExploreFeedParsesMoodsAndShelves() {
+        val raw = """
+            {
+              "contents": {
+                "sections": [
+                  {
+                    "musicNavigationButtonRenderer": {
+                      "buttonText": {"runs": [{"text": "Chill"}]},
+                      "solid": {"leftStripeColor": 4281572596},
+                      "clickCommand": {
+                        "browseEndpoint": {
+                          "browseId": "FEmusic_moods_and_genres_category",
+                          "params": "ggMPOg1uX1JOQWZFeDByc2Jm"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {
+                        "musicCarouselShelfBasicHeaderRenderer": {
+                          "title": {"runs": [{"text": "Trending"}]}
+                        }
+                      },
+                      "contents": [
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": {"runs": [{"text": "Today's Top Hits"}]},
+                            "subtitle": {"runs": [{"text": "Playlist • YouTube Music"}]},
+                            "navigationEndpoint": {
+                              "browseEndpoint": {
+                                "browseId": "VLPL123456",
+                                "browseEndpointContextSupportedConfigs": {
+                                  "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val explore = InnerTubeParser.parseExploreFeed(raw)
+        assertEquals(1, explore.moodCategories.size)
+        assertEquals("Chill", explore.moodCategories[0].label)
+        assertEquals("ggMPOg1uX1JOQWZFeDByc2Jm", explore.moodCategories[0].params)
+        assertEquals("#339CF4", explore.moodCategories[0].colorHex)
+        assertEquals(1, explore.shelves.size)
+        assertEquals("Trending", explore.shelves[0].title)
+        assertEquals(1, explore.shelves[0].playlists.size)
+    }
 }

@@ -252,24 +252,54 @@ class YouTubeMusicClient(
     }
 
     suspend fun fetchHome(): YtmHomeData {
-        val creds = credentialsProvider()
-        val requireAuth = creds != null && creds.hasRequiredCookies()
         val res = postInnerTube(
             endpoint = "browse",
             bodyPayload = mapOf("browseId" to "FEmusic_home"),
             profile = webRemixProfile,
-            requireAuth = requireAuth,
+            requireAuth = false,
         )
-        if (res.code == 401 || res.code == 403) {
-            return YtmHomeData(
-                authExpired = true,
-                error = "Your YouTube Music session expired. Please sign in again.",
-            )
-        }
         val body = res.body ?: return YtmHomeData(
-            error = res.errorMessage ?: "Could not load YouTube Music home feed.",
+            error = res.errorMessage ?: "Could not load YouTube Music home shelves.",
         )
-        return InnerTubeParser.parseHomeFeed(body)
+        val parsed = InnerTubeParser.parseHomeFeed(body)
+        return if (parsed.shelves.isEmpty() && parsed.quickPicks.isEmpty() && parsed.playlists.isEmpty()) {
+            parsed.copy(error = "YouTube Music returned no home shelves right now.")
+        } else parsed
+    }
+
+    suspend fun fetchExplore(): YtmExploreData {
+        val res = postInnerTube(
+            endpoint = "browse",
+            bodyPayload = mapOf("browseId" to "FEmusic_explore"),
+            profile = webRemixProfile,
+            requireAuth = false,
+        )
+        val body = res.body ?: return YtmExploreData(
+            error = res.errorMessage ?: "Could not load YouTube Music explore shelves.",
+        )
+        val parsed = InnerTubeParser.parseExploreFeed(body)
+        return if (parsed.shelves.isEmpty() && parsed.moodCategories.isEmpty()) {
+            parsed.copy(error = "YouTube Music returned no explore shelves right now.")
+        } else parsed
+    }
+
+    suspend fun fetchMoodShelves(browseId: String, params: String): Result<List<YtmShelf>> {
+        val res = postInnerTube(
+            endpoint = "browse",
+            bodyPayload = mapOf(
+                "browseId" to browseId.ifBlank { "FEmusic_moods_and_genres_category" },
+                "params" to params,
+            ),
+            profile = webRemixProfile,
+            requireAuth = false,
+        )
+        val body = res.body
+            ?: return Result.failure(IOException(res.errorMessage ?: "Could not load YouTube Music mood shelves."))
+        return runCatching {
+            val root = InnerTubeParser.json.parseToJsonElement(body).let { it as? kotlinx.serialization.json.JsonObject }
+                ?: return@runCatching emptyList()
+            InnerTubeParser.parseShelves(root, prefix = "mood")
+        }
     }
 
     suspend fun fetchBrowseDetail(browseId: String): Result<YtmBrowseDetail> {
@@ -394,6 +424,7 @@ class YouTubeMusicClient(
                 }
                 is StreamResolutionResult.Error -> {
                     lastError = parsed
+                    // If the video explicitly requires sign-in and we haven't tried WEB_REMIX yet, keep going.
                     if (!parsed.retryable && profile == webRemixProfile) {
                         return parsed
                     }

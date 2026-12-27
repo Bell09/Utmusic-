@@ -393,7 +393,9 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         onOpenPlaylist = vm::openPlaylist,
                                         onPlayPlaylist = vm::playPlaylist,
                                         onViewAllPlaylists = { vm.selectSection(RailSection.PLAYLISTS) },
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
                                         onRetryLoad = vm::loadMusicFeed,
+                                        onRetryYtmShelves = vm::loadYtmShelves,
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
                                     )
 
@@ -402,6 +404,11 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         accent = accentColor,
                                         onPlayTrack = { t, q -> vm.playTrack(t, q) },
                                         onToggleLike = vm::toggleLike,
+                                        onOpenPlaylist = vm::openPlaylist,
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
+                                        onSelectYtmMood = vm::selectYtmMood,
+                                        onClearYtmMood = vm::clearYtmMood,
+                                        onRetryYtmShelves = vm::loadYtmShelves,
                                         onSearchArtist = { name ->
                                             vm.selectSection(RailSection.SEARCH)
                                             vm.runSearch(name)

@@ -1,6 +1,9 @@
 package com.usic.player.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -8,11 +11,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,29 +30,34 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.data.ytm.YtmSearchFilter
@@ -58,6 +66,8 @@ import com.usic.player.model.Track
 import com.usic.player.ui.components.ApiWarningBanner
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackRowItem
+import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
 
@@ -69,7 +79,6 @@ private val DEFAULT_SUGGESTIONS = listOf(
     "Tame Impala",
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     uiState: UsicUiState,
@@ -93,8 +102,9 @@ fun SearchScreen(
             it.name.lowercase().contains(q) || it.description.lowercase().contains(q)
         }
     }
+    val hasHistory = uiState.store.searchHistory.isNotEmpty()
     val suggestions = remember(uiState.store.searchHistory) {
-        if (uiState.store.searchHistory.isNotEmpty()) uiState.store.searchHistory else DEFAULT_SUGGESTIONS
+        if (hasHistory) uiState.store.searchHistory else DEFAULT_SUGGESTIONS
     }
     val ytmResults = uiState.searchYtmResults
     val hasResults = !ytmResults.isEmpty() ||
@@ -103,18 +113,31 @@ fun SearchScreen(
         matchingPlaylists.isNotEmpty()
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
 
+    val inputInteractionSource = remember { MutableInteractionSource() }
+    val isInputFocused by inputInteractionSource.collectIsFocusedAsState()
+    val searchBorderColor by animateColorAsState(
+        targetValue = if (isInputFocused) accent.copy(alpha = 0.6f) else tokens.text.copy(alpha = 0.16f),
+        animationSpec = UtColorTween,
+        label = "search_border",
+    )
+    val searchBgColor by animateColorAsState(
+        targetValue = if (isInputFocused) tokens.text.copy(alpha = 0.08f) else tokens.text.copy(alpha = 0.04f),
+        animationSpec = UtColorTween,
+        label = "search_bg",
+    )
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("search_screen"),
-        contentPadding = PaddingValues(start = 12.dp, end = 14.dp, top = 8.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 16.dp, top = 8.dp),
+                    .padding(start = 4.dp, end = 4.dp, top = 8.dp),
                 horizontalArrangement = Arrangement.End,
             ) {
                 Text(
@@ -127,103 +150,169 @@ fun SearchScreen(
             }
         }
 
-        // Tonal search bar + button
+        // Minimal transparent glass search pill
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(searchBgColor)
+                    .border(1.dp, searchBorderColor, RoundedCornerShape(26.dp))
+                    .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onQueryChange,
-                    placeholder = { Text("Search songs, artists, albums") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = tokens.textMuted) },
-                    trailingIcon = {
-                        AnimatedVisibility(
-                            visible = uiState.searchQuery.isNotEmpty(),
-                            enter = fadeIn() + scaleIn(initialScale = 0.75f),
-                            exit = fadeOut() + scaleOut(targetScale = 0.75f),
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = if (isInputFocused) accent else tokens.textMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (uiState.searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search music",
+                            color = tokens.textMuted.copy(alpha = 0.78f),
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        interactionSource = inputInteractionSource,
+                        cursorBrush = SolidColor(accent),
+                        textStyle = LocalTextStyle.current.copy(
+                            color = tokens.text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onRunSearch(uiState.searchQuery) }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_input"),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = uiState.searchQuery.isNotEmpty(),
+                    enter = fadeIn() + scaleIn(initialScale = 0.75f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.75f),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.testTag("search_clear_button"),
                         ) {
-                            IconButton(
-                                onClick = { onQueryChange("") },
-                                modifier = Modifier.testTag("search_clear_button"),
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = tokens.textMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRunSearch(uiState.searchQuery) },
+                            modifier = Modifier.testTag("search_submit_button"),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.18f))
+                                    .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.Close, "Clear search", tint = tokens.textMuted)
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = "Search",
+                                    tint = accent,
+                                    modifier = Modifier.size(17.dp),
+                                )
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onRunSearch(uiState.searchQuery) }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accent,
-                        unfocusedBorderColor = tokens.outline,
-                        focusedContainerColor = tokens.cardBg,
-                        unfocusedContainerColor = tokens.cardBg,
-                        focusedTextColor = tokens.text,
-                        unfocusedTextColor = tokens.text,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("search_input"),
-                )
-                Button(
-                    onClick = { onRunSearch(uiState.searchQuery) },
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tokens.textOnAccent),
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier
-                        .height(54.dp)
-                        .testTag("search_submit_button"),
-                ) {
-                    Text("Go", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
 
-        // YouTube Music filter chips
+        // Minimal underline filter tabs (transparent, no boxy pills)
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 items(YtmSearchFilter.entries) { filter ->
                     val selected = uiState.searchYtmFilter == filter
-                    Box(
+                    val labelColor by animateColorAsState(
+                        targetValue = if (selected) tokens.text else tokens.textMuted,
+                        animationSpec = UtColorTween,
+                        label = "ytm_filter_color_${filter.name}",
+                    )
+                    val barColor by animateColorAsState(
+                        targetValue = if (selected) accent else Color.Transparent,
+                        animationSpec = UtColorTween,
+                        label = "ytm_filter_bar_${filter.name}",
+                    )
+                    val barWidth by animateDpAsState(
+                        targetValue = if (selected) 24.dp else 0.dp,
+                        animationSpec = tween(220, easing = UtEasing),
+                        label = "ytm_filter_w_${filter.name}",
+                    )
+                    Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) accent else tokens.cardBg)
-                            .border(1.dp, if (selected) accent else tokens.cardBorder, RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable { onSelectYtmFilter(filter) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(vertical = 8.dp, horizontal = 2.dp)
                             .testTag("ytm_filter_${filter.name.lowercase()}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
                             text = filter.label,
-                            color = if (selected) tokens.textOnAccent else tokens.text,
-                            fontSize = 12.5.sp,
+                            color = labelColor,
+                            fontSize = 14.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(barWidth)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(barColor),
                         )
                     }
                 }
             }
         }
 
-        // Suggestions / Recent chips
+        // Minimal transparent suggestions / recent searches list
         if (uiState.searchQuery.isBlank() || (!hasResults && !uiState.searchLoading)) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = if (uiState.store.searchHistory.isNotEmpty()) "Recent searches" else "Suggestions",
-                            color = tokens.text,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = if (hasHistory) "Recent searches" else "Suggestions",
+                            color = tokens.textMuted,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.4.sp,
                         )
-                        if (uiState.store.searchHistory.isNotEmpty()) {
+                        if (hasHistory) {
                             TextButton(
                                 onClick = onClearHistory,
                                 modifier = Modifier.testTag("clear_search_history_button"),
@@ -233,27 +322,46 @@ fun SearchScreen(
                         }
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        suggestions.forEach { term ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(tokens.cardBg)
-                                    .border(1.dp, tokens.cardBorder, RoundedCornerShape(20.dp))
-                                    .clickable { onRunSearch(term) }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                                    .testTag("suggestion_${term.lowercase().replace(' ', '_')}"),
-                            ) {
-                                Text(
-                                    text = term,
-                                    color = tokens.text,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
+                    suggestions.forEachIndexed { idx, term ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onRunSearch(term) }
+                                .padding(horizontal = 4.dp)
+                                .testTag("suggestion_${term.lowercase().replace(' ', '_')}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (hasHistory) Icons.Rounded.History else Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = tokens.textMuted.copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = term,
+                                color = tokens.text,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.NorthWest,
+                                contentDescription = "Search $term",
+                                tint = tokens.textMuted.copy(alpha = 0.48f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        if (idx < suggestions.lastIndex) {
+                            HorizontalDivider(
+                                color = tokens.text.copy(alpha = 0.08f),
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(start = 36.dp),
+                            )
                         }
                     }
                 }
@@ -342,6 +450,7 @@ fun SearchScreen(
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -384,6 +493,7 @@ fun SearchScreen(
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             if (album.artist.isNotBlank()) {
                                 Text(
@@ -391,6 +501,7 @@ fun SearchScreen(
                                     color = tokens.textMuted,
                                     fontSize = 11.sp,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -399,7 +510,7 @@ fun SearchScreen(
             }
         }
 
-        // YouTube Music Playlists
+        // YouTube Music Playlists (transparent rows)
         if (ytmResults.playlists.isNotEmpty()) {
             item {
                 Text(
@@ -414,10 +525,9 @@ fun SearchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(tokens.cardBg)
-                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(12.dp))
+                        .background(Color.Transparent)
                         .clickable { onOpenPlaylist(pl) }
-                        .padding(8.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -429,8 +539,21 @@ fun SearchScreen(
                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(pl.name, color = tokens.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(pl.description, color = tokens.textMuted, fontSize = 12.sp, maxLines = 1)
+                        Text(
+                            text = pl.name,
+                            color = tokens.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = pl.description,
+                            color = tokens.textMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -496,10 +619,9 @@ fun SearchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(tokens.cardBg)
-                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(12.dp))
+                        .background(Color.Transparent)
                         .clickable { onOpenPlaylist(pl) }
-                        .padding(8.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -513,12 +635,20 @@ fun SearchScreen(
                             .clip(RoundedCornerShape(10.dp)),
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(pl.name, color = tokens.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = pl.name,
+                            color = tokens.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = pl.description.ifBlank { "Playlist" },
                             color = tokens.textMuted,
                             fontSize = 12.sp,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

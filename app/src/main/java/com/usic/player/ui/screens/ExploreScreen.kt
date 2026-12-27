@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +32,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,15 +52,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.usic.player.data.ytm.YtmMoodCategory
 import com.usic.player.model.ArtistSummary
 import com.usic.player.model.MoodId
-import com.usic.player.ui.components.UtColorTween
-import com.usic.player.ui.components.UtEasing
-import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.model.Playlist
 import com.usic.player.model.Track
+import com.usic.player.ui.components.ApiWarningBanner
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.TrackRowItem
+import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
@@ -78,12 +81,17 @@ fun ExploreScreen(
     accent: Color,
     onPlayTrack: (Track, List<Track>?) -> Unit,
     onToggleLike: (String) -> Unit,
+    onOpenPlaylist: (Playlist) -> Unit,
+    onOpenYtmBrowse: (String) -> Unit,
+    onSelectYtmMood: (YtmMoodCategory) -> Unit,
+    onClearYtmMood: () -> Unit,
+    onRetryYtmShelves: () -> Unit,
     onSearchArtist: (String) -> Unit,
     onScrollDirectionChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
-    var selectedMood by remember { mutableStateOf<MoodId?>(null) }
+    var selectedLocalMood by remember { mutableStateOf<MoodId?>(null) }
     val listState = rememberLazyListState()
 
     val isScrolledDown by remember {
@@ -95,13 +103,14 @@ fun ExploreScreen(
         onScrollDirectionChanged(isScrolledDown)
     }
 
-    val filteredTracks = remember(uiState.allTracks, selectedMood) {
+    val filteredTracks = remember(uiState.allTracks, selectedLocalMood) {
         val all = uiState.allTracks
-        if (selectedMood == null) all
-        else all.filter { selectedMood in it.moods }.ifEmpty { all }
+        if (selectedLocalMood == null) all
+        else all.filter { selectedLocalMood in it.moods }.ifEmpty { all }
     }
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
+    val hasYtmMoods = uiState.ytmExplore.moodCategories.isNotEmpty()
 
     LazyColumn(
         state = listState,
@@ -128,85 +137,199 @@ fun ExploreScreen(
             }
         }
 
-        // Moods & genres 2x2 left-accented tiles
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Real YouTube Music loading / error feedback
+        if (uiState.ytmExploreLoading && uiState.ytmExplore.shelves.isEmpty() && !hasYtmMoods) {
+            item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = "Moods & genres",
-                        color = tokens.text,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp,
+                    CircularProgressIndicator(
+                        color = accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
                     )
-                    AnimatedVisibility(
-                        visible = selectedMood != null,
-                        enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.85f),
-                        exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
+                    Text(
+                        text = "Loading YouTube Music Explore…",
+                        color = tokens.textMuted,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        } else if (!uiState.ytmExplore.error.isNullOrBlank() && uiState.ytmExplore.shelves.isEmpty() && !hasYtmMoods) {
+            item {
+                ApiWarningBanner(
+                    message = uiState.ytmExplore.error,
+                    onRetry = onRetryYtmShelves,
+                )
+            }
+        }
+
+        // Real YouTube Music Moods & genres (from live FEmusic_explore)
+        if (hasYtmMoods) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        TextButton(
-                            onClick = { selectedMood = null },
-                            modifier = Modifier.testTag("clear_mood_filter"),
+                        Text(
+                            text = "Moods & genres",
+                            color = tokens.text,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp,
+                        )
+                        AnimatedVisibility(
+                            visible = uiState.ytmSelectedMood != null,
+                            enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.85f),
+                            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
                         ) {
-                            Text("Clear", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            TextButton(
+                                onClick = onClearYtmMood,
+                                modifier = Modifier.testTag("clear_mood_filter"),
+                            ) {
+                                Text("Clear", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    val columns = remember(uiState.ytmExplore.moodCategories) {
+                        uiState.ytmExplore.moodCategories.chunked(3)
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(columns, key = { idx, _ -> "ytm_mood_col_$idx" }) { _, col ->
+                            Column(
+                                modifier = Modifier.width(164.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                col.forEach { category ->
+                                    val moodColor = parseHexColor(category.colorHex)
+                                    val active = uiState.ytmSelectedMood?.label == category.label
+                                    val tileBg by animateColorAsState(
+                                        targetValue = if (active) moodColor.copy(alpha = 0.16f) else Color.Transparent,
+                                        animationSpec = UtColorTween,
+                                        label = "ytm_mood_bg_${category.label}",
+                                    )
+                                    val tileBorder by animateColorAsState(
+                                        targetValue = if (active) moodColor.copy(alpha = 0.65f) else tokens.text.copy(alpha = 0.10f),
+                                        animationSpec = UtColorTween,
+                                        label = "ytm_mood_border_${category.label}",
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(tileBg)
+                                            .border(1.dp, tileBorder, RoundedCornerShape(10.dp))
+                                            .clickable { onSelectYtmMood(category) }
+                                            .testTag("ytm_mood_${category.label.lowercase().replace(' ', '_')}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(5.dp)
+                                                .height(48.dp)
+                                                .background(moodColor),
+                                        )
+                                        Text(
+                                            text = category.label,
+                                            color = tokens.text,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EXPLORE_MOODS.chunked(2).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            }
+        } else {
+            // Existing local filter tiles (honestly filtered against loaded catalog tracks)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Filter charts by mood",
+                            color = tokens.text,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp,
+                        )
+                        AnimatedVisibility(
+                            visible = selectedLocalMood != null,
+                            enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.85f),
+                            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
                         ) {
-                            row.forEach { mood ->
-                                val moodColor = parseHexColor(mood.colorHex)
-                                val active = selectedMood == mood
-                                val tileBg by animateColorAsState(
-                                    targetValue = if (active) moodColor.copy(alpha = 0.14f) else Color.Transparent,
-                                    animationSpec = UtColorTween,
-                                    label = "mood_bg_${mood.name}",
-                                )
-                                val tileBorder by animateColorAsState(
-                                    targetValue = if (active) moodColor.copy(alpha = 0.6f) else Color.Transparent,
-                                    animationSpec = UtColorTween,
-                                    label = "mood_border_${mood.name}",
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(tileBg)
-                                        .border(
-                                            1.dp,
-                                            tileBorder,
-                                            RoundedCornerShape(10.dp),
-                                        )
-                                        .clickable {
-                                            selectedMood = if (active) null else mood
-                                        }
-                                        .testTag("mood_tile_${mood.name.lowercase()}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
+                            TextButton(
+                                onClick = { selectedLocalMood = null },
+                                modifier = Modifier.testTag("clear_mood_filter"),
+                            ) {
+                                Text("Clear", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EXPLORE_MOODS.chunked(2).forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                row.forEach { mood ->
+                                    val moodColor = parseHexColor(mood.colorHex)
+                                    val active = selectedLocalMood == mood
+                                    val tileBg by animateColorAsState(
+                                        targetValue = if (active) moodColor.copy(alpha = 0.14f) else Color.Transparent,
+                                        animationSpec = UtColorTween,
+                                        label = "mood_bg_${mood.name}",
+                                    )
+                                    val tileBorder by animateColorAsState(
+                                        targetValue = if (active) moodColor.copy(alpha = 0.6f) else tokens.text.copy(alpha = 0.10f),
+                                        animationSpec = UtColorTween,
+                                        label = "mood_border_${mood.name}",
+                                    )
+                                    Row(
                                         modifier = Modifier
-                                            .width(5.dp)
+                                            .weight(1f)
                                             .height(52.dp)
-                                            .background(moodColor),
-                                    )
-                                    Text(
-                                        text = mood.label,
-                                        color = tokens.text,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp),
-                                        maxLines = 1,
-                                    )
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(tileBg)
+                                            .border(1.dp, tileBorder, RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                selectedLocalMood = if (active) null else mood
+                                            }
+                                            .testTag("mood_tile_${mood.name.lowercase()}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(5.dp)
+                                                .height(52.dp)
+                                                .background(moodColor),
+                                        )
+                                        Text(
+                                            text = mood.label,
+                                            color = tokens.text,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -215,12 +338,66 @@ fun ExploreScreen(
             }
         }
 
-        // New releases horizontal shelf
+        // Selected YouTube Music Mood Shelves
+        if (uiState.ytmSelectedMood != null) {
+            if (uiState.ytmMoodLoading) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(80.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = accent)
+                    }
+                }
+            } else if (!uiState.ytmMoodError.isNullOrBlank()) {
+                item {
+                    ApiWarningBanner(
+                        message = uiState.ytmMoodError,
+                        onRetry = { onSelectYtmMood(uiState.ytmSelectedMood) },
+                    )
+                }
+            } else {
+                items(uiState.ytmMoodShelves, key = { "m_ytm_${it.id}" }) { shelf ->
+                    YtmShelfSection(
+                        shelf = shelf,
+                        currentTrackId = uiState.currentTrack?.id,
+                        isPlaying = uiState.isPlaying,
+                        likedSet = likedSet,
+                        accent = accent,
+                        onPlayTrack = onPlayTrack,
+                        onToggleLike = onToggleLike,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onOpenYtmBrowse = onOpenYtmBrowse,
+                    )
+                }
+            }
+        }
+
+        // Real YouTube Music Explore shelves (from live FEmusic_explore)
+        if (uiState.ytmExplore.shelves.isNotEmpty() && uiState.ytmSelectedMood == null) {
+            items(uiState.ytmExplore.shelves, key = { "e_ytm_${it.id}" }) { shelf ->
+                YtmShelfSection(
+                    shelf = shelf,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onOpenYtmBrowse = onOpenYtmBrowse,
+                )
+            }
+        }
+
+        // Existing New releases horizontal shelf (from live Audius/iTunes catalog)
         if (filteredTracks.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AnimatedContent(
-                        targetState = if (selectedMood == null) "New releases" else "${selectedMood!!.label} picks",
+                        targetState = if (selectedLocalMood == null) "New releases" else "${selectedLocalMood!!.label} picks",
                         transitionSpec = {
                             (fadeIn(UtQuickTween) + slideInVertically { it / 3 }) togetherWith
                                 (fadeOut(tween(140)) + slideOutVertically { -it / 3 })

@@ -47,21 +47,42 @@ data class YtmBrowseDetail(
     val kind: String = "collection", // "artist", "album", "playlist"
 )
 
-/**
- * Home feed shelves from YouTube Music (authenticated or guest InnerTube).
- * quickPicks / recommendations map to the primary song shelves;
- * mixes are radio/mix playlists (RD*); albums and artists are browse targets.
- */
+data class YtmShelf(
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val albums: List<YtmAlbumItem> = emptyList(),
+    val artists: List<YtmArtistItem> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty() && artists.isEmpty()
+}
+
+data class YtmMoodCategory(
+    val label: String,
+    val params: String,
+    val browseId: String = "FEmusic_moods_and_genres_category",
+    val colorHex: String = "#fa2d48",
+)
+
 data class YtmHomeData(
     val quickPicks: List<Track> = emptyList(),
-    val recommendations: List<Track> = emptyList(),
     val trending: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
-    val mixes: List<Playlist> = emptyList(),
+    val shelves: List<YtmShelf> = emptyList(),
+    val error: String? = null,
+)
+
+data class YtmExploreData(
+    val shelves: List<YtmShelf> = emptyList(),
+    val moodCategories: List<YtmMoodCategory> = emptyList(),
+    val tracks: List<Track> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
     val albums: List<YtmAlbumItem> = emptyList(),
     val artists: List<YtmArtistItem> = emptyList(),
     val error: String? = null,
-    val authExpired: Boolean = false,
 )
 
 data class YtmLibraryData(
