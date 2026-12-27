@@ -1,1 +1,105 @@
-PLACEHOLDER
+package com.usic.player.data.ytm
+
+import com.usic.player.model.Playlist
+import com.usic.player.model.Track
+
+enum class YtmSearchFilter(val label: String, val innerTubeParams: String?) {
+    ALL("All", null),
+    SONGS("Songs", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"),
+    ARTISTS("Artists", "EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D"),
+    ALBUMS("Albums", "EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D"),
+    PLAYLISTS("Playlists", "EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D"),
+}
+
+data class YtmArtistItem(
+    val browseId: String,
+    val name: String,
+    val subtitle: String = "",
+    val artworkUrl: String? = null,
+)
+
+data class YtmAlbumItem(
+    val browseId: String,
+    val title: String,
+    val artist: String = "",
+    val year: String = "",
+    val artworkUrl: String? = null,
+)
+
+data class YtmSearchResults(
+    val songs: List<Track> = emptyList(),
+    val artists: List<YtmArtistItem> = emptyList(),
+    val albums: List<YtmAlbumItem> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val error: String? = null,
+) {
+    fun isEmpty(): Boolean = songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
+}
+
+data class YtmBrowseDetail(
+    val browseId: String,
+    val title: String,
+    val subtitle: String = "",
+    val description: String = "",
+    val artworkUrl: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val albums: List<YtmAlbumItem> = emptyList(),
+    val kind: String = "collection", // "artist", "album", "playlist"
+)
+
+/**
+ * Home feed shelves from YouTube Music (authenticated or guest InnerTube).
+ * quickPicks / recommendations map to the primary song shelves;
+ * mixes are radio/mix playlists (RD*); albums and artists are browse targets.
+ */
+data class YtmHomeData(
+    val quickPicks: List<Track> = emptyList(),
+    val recommendations: List<Track> = emptyList(),
+    val trending: List<Track> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val mixes: List<Playlist> = emptyList(),
+    val albums: List<YtmAlbumItem> = emptyList(),
+    val artists: List<YtmArtistItem> = emptyList(),
+    val error: String? = null,
+    val authExpired: Boolean = false,
+)
+
+data class YtmLibraryData(
+    val playlists: List<Playlist> = emptyList(),
+    val likedSongs: List<Track> = emptyList(),
+    val artists: List<YtmArtistItem> = emptyList(),
+    val albums: List<YtmAlbumItem> = emptyList(),
+    val lastSyncedMs: Long = 0L,
+    val authExpired: Boolean = false,
+    val error: String? = null,
+)
+
+data class ResolvedStream(
+    val videoId: String,
+    val audioUrl: String,
+    val mimeType: String,
+    val bitrateBps: Int,
+    val durationMs: Long,
+    val expiresAtMs: Long,
+    val clientUsed: String,
+    val qualityLabel: String,
+    val requestHeaders: Map<String, String> = emptyMap(),
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis(), safetyMarginMs: Long = 5 * 60_000L): Boolean =
+        expiresAtMs > 0L && nowMs >= (expiresAtMs - safetyMarginMs)
+
+    /** Redacted to avoid logging signed googlevideo URLs containing session parameters. */
+    override fun toString(): String =
+        "ResolvedStream(videoId=$videoId, mimeType=$mimeType, bitrateBps=$bitrateBps, " +
+            "clientUsed=$clientUsed, expiresAtMs=$expiresAtMs)"
+}
+
+sealed interface StreamResolutionResult {
+    data class Success(val stream: ResolvedStream) : StreamResolutionResult
+    data class Error(
+        val reason: String,
+        val userMessage: String,
+        val requiresAuth: Boolean = false,
+        val retryable: Boolean = false,
+    ) : StreamResolutionResult
+}
