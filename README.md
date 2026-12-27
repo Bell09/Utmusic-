@@ -22,6 +22,10 @@ Open the project in Android Studio or build from the command line:
 
 Requires JDK 21 and Android SDK 36.
 
+### GitHub Actions APK Build
+
+A ready-to-use workflow is included at `.github/workflows/build-apk.yml`. Push to `main`/`master`, open a pull request, or trigger **Build Android APK** manually from the **Actions** tab to choose `debug`, `release`, or `both`, run unit tests, and download the built APKs from the run artifacts. If you want `BuildConfig.GOOGLE_CLIENT_ID` populated in CI, add an optional `VITE_GOOGLE_CLIENT_ID` repository secret.
+
 ## Notes & Known Limitations
 
 - **YouTube Music OAuth**: The original web app used Google Identity Services pop-ups for `youtube.readonly` library sync. Because Android requires a configured Google OAuth client bound to the app's package name and SHA-1 fingerprint, this native build starts directly in **Guest Mode** (live iTunes charts, Audius full streams, LRCLIB synced lyrics, local audio playback) and provides a Custom Tab link to `music.youtube.com`.
