@@ -151,7 +151,9 @@ fun LibraryScreen(
         // Right-aligned header + subtitle
         item {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 16.dp, top = 8.dp),
                 horizontalAlignment = Alignment.End,
             ) {
                 AnimatedContent(

@@ -202,7 +202,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
                     }
                 }
-                delay(if (st.isPlaying && st.playerExpanded) 120L else 400L)
+                delay(if (st.isPlaying && st.playerExpanded) 80L else 400L)
             }
         }
     }

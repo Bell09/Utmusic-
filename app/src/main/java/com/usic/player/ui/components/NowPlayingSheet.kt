@@ -21,9 +21,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,35 +44,42 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -76,7 +87,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,18 +97,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -132,11 +147,16 @@ fun NowPlayingSheet(
     onReorderQueue: (Int, Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
     onClearQueue: () -> Unit,
+    onAddTrackToPlaylist: (String, String) -> Unit = { _, _ -> },
+    onCreatePlaylist: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val track = uiState.currentTrack ?: return
     var innerTab by remember { mutableStateOf(NowPlayingTab.ART) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showAddPlaylistMenu by remember { mutableStateOf(false) }
+    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
     BackHandler {
@@ -373,56 +393,21 @@ fun NowPlayingSheet(
                                         )
                                     }
                                 }
-
-                                // Inline single-line word-highlighted synced lyrics strip
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { innerTab = NowPlayingTab.LYRICS }
-                                        .testTag("np_inline_lyrics_strip"),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    AnimatedContent(
-                                        targetState = when {
-                                            uiState.loadingLyrics -> -2
-                                            activeLyricIndex in uiState.lyrics.indices -> activeLyricIndex
-                                            else -> -1
-                                        },
-                                        transitionSpec = {
-                                            (fadeIn(tween(220, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
-                                                (fadeOut(tween(160)) + slideOutVertically { -it / 3 })
-                                        },
-                                        label = "np_inline_lyric",
-                                    ) { stateIdx ->
-                                        when {
-                                            stateIdx == -2 -> {
-                                                Text("Loading lyrics…", color = Color.White.copy(0.45f), fontSize = 13.sp)
-                                            }
-                                            stateIdx in uiState.lyrics.indices -> {
-                                                val line = uiState.lyrics[stateIdx]
-                                                WordHighlightText(
-                                                    line = line,
-                                                    positionMs = syncedPosMs,
-                                                    accent = accent,
-                                                    fontSize = 13.5f,
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                            else -> {
-                                                Text("Tap artwork for lyrics", color = Color.White.copy(0.42f), fontSize = 12.5.sp)
-                                            }
-                                        }
-                                    }
-                                }
                             }
 
-                            // Progress bar + timestamps + quality badge
+                            // Inline pop-up lyrics directly above progress bar + timestamps + quality badge
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp),
                             ) {
+                                InlinePopUpLyricBar(
+                                    lyrics = uiState.lyrics,
+                                    loadingLyrics = uiState.loadingLyrics,
+                                    activeIndex = activeLyricIndex,
+                                    syncedPosMs = syncedPosMs,
+                                    onOpenLyrics = { innerTab = NowPlayingTab.LYRICS },
+                                    modifier = Modifier.testTag("np_inline_lyrics_strip"),
+                                )
                                 UsicProgressBar(
                                     progress = progress,
                                     style = uiState.store.settings.progressBarStyle,
@@ -517,9 +502,26 @@ fun NowPlayingSheet(
 
                                 Box(
                                     modifier = Modifier
-                                        .size(68.dp)
+                                        .size(72.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White)
+                                        .background(
+                                            Brush.radialGradient(
+                                                colors = listOf(
+                                                    accent.copy(alpha = if (uiState.isPlaying) 0.16f else 0.08f),
+                                                    Color.White.copy(alpha = 0.06f),
+                                                ),
+                                            ),
+                                        )
+                                        .border(
+                                            width = 1.5.dp,
+                                            brush = Brush.verticalGradient(
+                                                colors = listOf(
+                                                    accent.copy(alpha = 0.92f),
+                                                    secondaryColor.copy(alpha = 0.72f),
+                                                ),
+                                            ),
+                                            shape = CircleShape,
+                                        )
                                         .clickable { onTogglePlay() }
                                         .testTag("np_play_pause_button"),
                                     contentAlignment = Alignment.Center,
@@ -539,20 +541,20 @@ fun NowPlayingSheet(
                                     ) { state ->
                                         when (state) {
                                             2 -> CircularProgressIndicator(
-                                                color = Color.Black,
+                                                color = Color.White,
                                                 strokeWidth = 2.5.dp,
                                                 modifier = Modifier.size(28.dp),
                                             )
                                             1 -> Icon(
                                                 imageVector = Icons.Rounded.Pause,
                                                 contentDescription = stringResource(R.string.cd_pause),
-                                                tint = Color.Black,
+                                                tint = Color.White.copy(alpha = 0.92f),
                                                 modifier = Modifier.size(38.dp),
                                             )
                                             else -> Icon(
                                                 imageVector = Icons.Rounded.PlayArrow,
                                                 contentDescription = stringResource(R.string.cd_play),
-                                                tint = Color.Black,
+                                                tint = Color.White.copy(alpha = 0.92f),
                                                 modifier = Modifier.size(38.dp),
                                             )
                                         }
@@ -629,36 +631,88 @@ fun NowPlayingSheet(
                 }
             }
 
-            // Bottom dock bar (#192026 translucent)
+            // Transparent floating bottom dock: [Aa] [Tune]   [Queue]   [+] [...]
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xCC192026))
                     .navigationBarsPadding()
-                    .height(56.dp)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                val eqDockTint by animateColorAsState(
-                    targetValue = if (uiState.store.eq.enabled) accent else Color.White.copy(0.85f),
+                val lyricsActive = innerTab == NowPlayingTab.LYRICS
+                val lyricsBg by animateColorAsState(
+                    targetValue = if (lyricsActive) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                    animationSpec = UtColorTween,
+                    label = "np_dock_lyrics_bg",
+                )
+                val lyricsBorder by animateColorAsState(
+                    targetValue = if (lyricsActive) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.24f),
+                    animationSpec = UtColorTween,
+                    label = "np_dock_lyrics_border",
+                )
+
+                val eqActive = uiState.store.eq.enabled
+                val eqBg by animateColorAsState(
+                    targetValue = if (eqActive) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                    animationSpec = UtColorTween,
+                    label = "np_dock_eq_bg",
+                )
+                val eqBorder by animateColorAsState(
+                    targetValue = if (eqActive) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.24f),
+                    animationSpec = UtColorTween,
+                    label = "np_dock_eq_border",
+                )
+                val eqTint by animateColorAsState(
+                    targetValue = if (eqActive) accent else Color.White.copy(alpha = 0.88f),
                     animationSpec = UtColorTween,
                     label = "np_dock_eq_tint",
                 )
-                IconButton(
-                    onClick = onOpenEq,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("np_dock_eq_button"),
+
+                Row(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Equalizer,
-                        contentDescription = "Equalizer",
-                        tint = eqDockTint,
-                        modifier = Modifier.size(23.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(lyricsBg)
+                            .border(1.dp, lyricsBorder, CircleShape)
+                            .clickable {
+                                innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
+                            }
+                            .testTag("np_dock_lyrics_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Aa",
+                            color = if (lyricsActive) accent else Color.White.copy(alpha = 0.90f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(eqBg)
+                            .border(1.dp, eqBorder, CircleShape)
+                            .clickable(onClick = onOpenEq)
+                            .testTag("np_dock_eq_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Equalizer",
+                            tint = eqTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
 
                 val queueDockTint by animateColorAsState(
-                    targetValue = if (innerTab == NowPlayingTab.QUEUE) accent else Color.White.copy(0.85f),
+                    targetValue = if (innerTab == NowPlayingTab.QUEUE) accent else Color.White.copy(alpha = 0.72f),
                     animationSpec = UtColorTween,
                     label = "np_dock_queue_tint",
                 )
@@ -672,84 +726,178 @@ fun NowPlayingSheet(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = stringResource(R.string.cd_queue),
                         tint = queueDockTint,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(23.dp),
                     )
                 }
 
-                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-                    IconButton(
-                        onClick = { showMoreMenu = true },
-                        modifier = Modifier.testTag("np_dock_more_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = stringResource(R.string.cd_more),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false },
-                        modifier = Modifier.width(220.dp),
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(if (innerTab == NowPlayingTab.LYRICS) "Show artwork" else "Synced lyrics") },
-                            leadingIcon = { Icon(Icons.Rounded.Lyrics, null) },
-                            onClick = {
-                                showMoreMenu = false
-                                innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (uiState.shuffle) "Shuffle: On" else "Shuffle: Off") },
-                            leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = if (uiState.shuffle) accent else Color.Unspecified) },
-                            onClick = {
-                                onToggleShuffle()
-                                showMoreMenu = false
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Audio effects") },
-                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) },
-                            onClick = {
-                                showMoreMenu = false
-                                onOpenEffects()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Equalizer") },
-                            leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
-                            onClick = {
-                                showMoreMenu = false
-                                onOpenEq()
-                            },
-                        )
-                        Row(
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                .clickable { showAddPlaylistMenu = true }
+                                .testTag("np_dock_add_button"),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            IconButton(
-                                onClick = { onVolumeChange(if (uiState.volume > 0f) 0f else 0.85f) },
-                            ) {
-                                Icon(
-                                    imageVector = if (uiState.volume <= 0.01f) Icons.AutoMirrored.Rounded.VolumeMute else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    contentDescription = "Toggle mute",
-                                    modifier = Modifier.size(20.dp),
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add to playlist",
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showAddPlaylistMenu,
+                            onDismissRequest = { showAddPlaylistMenu = false },
+                            modifier = Modifier.width(210.dp),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("New playlist", fontWeight = FontWeight.SemiBold, color = accent) },
+                                leadingIcon = { Icon(Icons.Rounded.Add, null, tint = accent) },
+                                onClick = {
+                                    showAddPlaylistMenu = false
+                                    newPlaylistName = ""
+                                    showNewPlaylistDialog = true
+                                },
+                            )
+                            uiState.store.playlists.forEach { pl ->
+                                val alreadyIn = track.id in pl.trackIds
+                                DropdownMenuItem(
+                                    text = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = {
+                                        if (alreadyIn) Icon(Icons.Rounded.Check, null, tint = accent)
+                                    },
+                                    onClick = {
+                                        showAddPlaylistMenu = false
+                                        if (!alreadyIn) onAddTrackToPlaylist(pl.id, track.id)
+                                    },
                                 )
                             }
-                            Slider(
-                                value = uiState.volume,
-                                onValueChange = onVolumeChange,
-                                colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
-                                modifier = Modifier.weight(1f),
+                        }
+                    }
+
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                .clickable { showMoreMenu = true }
+                                .testTag("np_dock_more_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreHoriz,
+                                contentDescription = stringResource(R.string.cd_more),
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(22.dp),
                             )
+                        }
+
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                            modifier = Modifier.width(220.dp),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (innerTab == NowPlayingTab.LYRICS) "Show artwork" else "Synced lyrics") },
+                                leadingIcon = { Icon(Icons.Rounded.Lyrics, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (uiState.shuffle) "Shuffle: On" else "Shuffle: Off") },
+                                leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = if (uiState.shuffle) accent else Color.Unspecified) },
+                                onClick = {
+                                    onToggleShuffle()
+                                    showMoreMenu = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Audio effects") },
+                                leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenEffects()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Equalizer") },
+                                leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenEq()
+                                },
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = { onVolumeChange(if (uiState.volume > 0f) 0f else 0.85f) },
+                                ) {
+                                    Icon(
+                                        imageVector = if (uiState.volume <= 0.01f) Icons.AutoMirrored.Rounded.VolumeMute else Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = "Toggle mute",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Slider(
+                                    value = uiState.volume,
+                                    onValueChange = onVolumeChange,
+                                    colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
+            }
+
+            if (showNewPlaylistDialog) {
+                AlertDialog(
+                    onDismissRequest = { showNewPlaylistDialog = false },
+                    title = { Text("New playlist") },
+                    text = {
+                        OutlinedTextField(
+                            value = newPlaylistName,
+                            onValueChange = { newPlaylistName = it },
+                            label = { Text("Playlist name") },
+                            singleLine = true,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val name = newPlaylistName.trim()
+                                if (name.isNotEmpty()) {
+                                    onCreatePlaylist(name, "")
+                                    showNewPlaylistDialog = false
+                                }
+                            },
+                        ) {
+                            Text("Create", color = accent, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showNewPlaylistDialog = false }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
             }
         }
     }
@@ -899,6 +1047,219 @@ private fun LyricsPane(
 }
 
 @Composable
+private fun InlinePopUpLyricBar(
+    lyrics: List<LyricLine>,
+    loadingLyrics: Boolean,
+    activeIndex: Int,
+    syncedPosMs: Long,
+    onOpenLyrics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onOpenLyrics)
+            .padding(top = 12.dp, bottom = 0.dp),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        AnimatedContent(
+            targetState = when {
+                loadingLyrics -> -2
+                activeIndex in lyrics.indices -> activeIndex
+                else -> -1
+            },
+            transitionSpec = {
+                (fadeIn(tween(220, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
+                    (fadeOut(tween(150)) + slideOutVertically { -it / 3 })
+            },
+            label = "np_inline_lyric",
+        ) { stateIdx ->
+            when {
+                stateIdx == -2 -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "Loading lyrics…",
+                            color = Color.White.copy(alpha = 0.48f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open synced lyrics",
+                            tint = Color.White.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                stateIdx in lyrics.indices -> {
+                    val line = lyrics[stateIdx]
+                    PopUpLyricLineRow(
+                        line = line,
+                        positionMs = syncedPosMs,
+                    )
+                }
+                else -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "Synced lyrics",
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open synced lyrics",
+                            tint = Color.White.copy(alpha = 0.48f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PopUpLyricLineRow(
+    line: LyricLine,
+    positionMs: Long,
+) {
+    val scrollState = rememberScrollState()
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    val wordX = remember(line) { IntArray(line.words.size) { -1 } }
+    val wordW = remember(line) { IntArray(line.words.size) { 0 } }
+
+    val activeWordIdx = remember(line, positionMs) {
+        line.words.indexOfFirst { positionMs in it.startMs..it.endMs }
+    }
+
+    LaunchedEffect(activeWordIdx, viewportWidthPx, line) {
+        if (activeWordIdx in line.words.indices && viewportWidthPx > 0 && scrollState.maxValue > 0) {
+            val wx = wordX[activeWordIdx]
+            val ww = wordW[activeWordIdx]
+            if (wx >= 0) {
+                val target = (wx - (viewportWidthPx - ww) / 2).coerceIn(0, scrollState.maxValue)
+                scrollState.animateScrollTo(target, tween(240, easing = UtEasing))
+            }
+        } else if (activeWordIdx < 0 && scrollState.value > 0) {
+            scrollState.animateScrollTo(0, tween(200, easing = UtEasing))
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        if (line.words.isEmpty()) {
+            Text(
+                text = line.text,
+                color = Color.White.copy(alpha = 0.90f),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(vertical = 4.dp),
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .onSizeChanged { viewportWidthPx = it.width }
+                    .horizontalScroll(scrollState)
+                    .padding(top = 6.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                line.words.forEachIndexed { idx, w ->
+                    val current = idx == activeWordIdx
+                    val reached = positionMs >= w.startMs
+
+                    val popY by animateFloatAsState(
+                        targetValue = if (current) -3.5f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.56f,
+                            stiffness = 540f,
+                        ),
+                        label = "lyric_word_y_$idx",
+                    )
+                    val popScale by animateFloatAsState(
+                        targetValue = if (current) 1.13f else 1.0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.56f,
+                            stiffness = 540f,
+                        ),
+                        label = "lyric_word_scale_$idx",
+                    )
+                    val wordColor by animateColorAsState(
+                        targetValue = when {
+                            current -> Color.White
+                            reached -> Color.White.copy(alpha = 0.78f)
+                            else -> Color.White.copy(alpha = 0.42f)
+                        },
+                        animationSpec = tween(140, easing = UtEasing),
+                        label = "lyric_word_color_$idx",
+                    )
+
+                    Text(
+                        text = w.text,
+                        color = wordColor,
+                        fontSize = 15.5.sp,
+                        fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                        style = if (current) {
+                            TextStyle(
+                                shadow = Shadow(
+                                    color = Color.White.copy(alpha = 0.32f),
+                                    offset = Offset(0f, 1f),
+                                    blurRadius = 8f,
+                                ),
+                            )
+                        } else {
+                            TextStyle.Default
+                        },
+                        maxLines = 1,
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                wordX[idx] = coords.positionInParent().x.toInt()
+                                wordW[idx] = coords.size.width
+                            }
+                            .graphicsLayer {
+                                translationY = popY.dp.toPx()
+                                scaleX = popScale
+                                scaleY = popScale
+                                transformOrigin = TransformOrigin(0.5f, 0.8f)
+                            },
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Open synced lyrics",
+            tint = Color.White.copy(alpha = 0.58f),
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .size(18.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun WordHighlightText(
     line: LyricLine,
     positionMs: Long,
@@ -919,34 +1280,51 @@ private fun WordHighlightText(
         return
     }
 
-    val annotated = buildAnnotatedString {
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         line.words.forEachIndexed { idx, w ->
-            val reached = positionMs >= w.startMs
             val current = positionMs in w.startMs..w.endMs
-            withStyle(
-                SpanStyle(
-                    color = when {
-                        current -> accent
-                        reached -> Color.White
-                        else -> Color.White.copy(alpha = 0.48f)
-                    },
-                    fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Bold,
-                ),
-            ) {
-                append(w.text)
-            }
-            if (idx < line.words.lastIndex) append(" ")
+            val reached = positionMs >= w.startMs
+
+            val popY by animateFloatAsState(
+                targetValue = if (current) -3.5f else 0f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f),
+                label = "pane_word_y_$idx",
+            )
+            val popScale by animateFloatAsState(
+                targetValue = if (current) 1.12f else 1.0f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f),
+                label = "pane_word_scale_$idx",
+            )
+            val wordColor by animateColorAsState(
+                targetValue = when {
+                    current -> accent
+                    reached -> Color.White
+                    else -> Color.White.copy(alpha = 0.46f)
+                },
+                animationSpec = tween(140, easing = UtEasing),
+                label = "pane_word_color_$idx",
+            )
+
+            Text(
+                text = w.text,
+                color = wordColor,
+                fontSize = fontSize.sp,
+                fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Bold,
+                modifier = Modifier.graphicsLayer {
+                    translationY = popY.dp.toPx()
+                    scaleX = popScale
+                    scaleY = popScale
+                    transformOrigin = TransformOrigin(0.5f, 0.8f)
+                },
+            )
         }
     }
-
-    Text(
-        text = annotated,
-        fontSize = fontSize.sp,
-        textAlign = TextAlign.Center,
-        lineHeight = (fontSize * 1.32f).sp,
-        maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis,
-    )
 }
 
 @Composable

@@ -157,7 +157,9 @@ fun HomeScreen(
     ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 16.dp, top = 8.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -197,100 +199,6 @@ fun HomeScreen(
                 ) {
                     CircularProgressIndicator(color = accent)
                 }
-            }
-        }
-
-        // Speed dial 3x3 grid (8 tracks + 1 Shuffle mix tile)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Speed dial",
-                    color = tokens.text,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
-                )
-
-                val gridItems: List<Track?> = speedDialTracks.map { it as Track? } + listOf(null)
-                val rows = gridItems.chunked(3)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            rowItems.forEach { track ->
-                                if (track != null) {
-                                    val isCurrent = uiState.currentTrack?.id == track.id
-                                    val isPinned = track.id in pinnedSet
-                                    SpeedDialTile(
-                                        track = track,
-                                        isCurrent = isCurrent,
-                                        isPlaying = isCurrent && uiState.isPlaying,
-                                        isPinned = isPinned,
-                                        accent = accent,
-                                        cornerDp = tileCorner,
-                                        isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS,
-                                        onClick = { onPlayTrack(track, uiState.allTracks) },
-                                        onTogglePin = { onTogglePin(track.id) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                } else {
-                                    ShuffleMixTile(
-                                        accent = accent,
-                                        cornerDp = tileCorner,
-                                        onClick = onShuffleMix,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            repeat(3 - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Featured playlists for you & Community playlists (transparent showcase cards)
-        if (featuredPlaylists.isNotEmpty()) {
-            item {
-                FeaturedPlaylistShowcaseShelf(
-                    title = "Featured playlists for you",
-                    playlists = featuredPlaylists,
-                    allTracks = uiState.allTracks,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    likedSet = likedSet,
-                    accent = accent,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onPlayPlaylist = onPlayPlaylist,
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onViewAll = onViewAllPlaylists,
-                    testTagPrefix = "featured",
-                )
-            }
-        }
-
-        if (communityPlaylists.isNotEmpty()) {
-            item {
-                FeaturedPlaylistShowcaseShelf(
-                    title = "Community playlists",
-                    playlists = communityPlaylists,
-                    allTracks = uiState.allTracks,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    likedSet = likedSet,
-                    accent = accent,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onPlayPlaylist = onPlayPlaylist,
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onViewAll = onViewAllPlaylists,
-                    testTagPrefix = "community",
-                )
             }
         }
 
@@ -415,6 +323,59 @@ fun HomeScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Speed dial 3x3 grid (8 tracks + 1 Shuffle mix tile)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Speed dial",
+                    color = tokens.text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                )
+
+                val gridItems: List<Track?> = speedDialTracks.map { it as Track? } + listOf(null)
+                val rows = gridItems.chunked(3)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rows.forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowItems.forEach { track ->
+                                val isCurrent = uiState.currentTrack?.id == track?.id
+                                val isPinned = track != null && track.id in pinnedSet
+                                if (track != null) {
+                                    SpeedDialTile(
+                                        track = track,
+                                        isCurrent = isCurrent,
+                                        isPlaying = isCurrent && uiState.isPlaying,
+                                        isPinned = isPinned,
+                                        accent = accent,
+                                        cornerDp = tileCorner,
+                                        isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS,
+                                        onClick = { onPlayTrack(track, uiState.allTracks) },
+                                        onTogglePin = { onTogglePin(track.id) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                } else {
+                                    ShuffleMixTile(
+                                        accent = accent,
+                                        cornerDp = tileCorner,
+                                        onClick = onShuffleMix,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }

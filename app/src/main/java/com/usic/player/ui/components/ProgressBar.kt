@@ -102,8 +102,7 @@ fun UsicProgressBar(
             val midY = size.height / 2f
             val activeX = size.width * displayFraction
 
-            // Track background
-            val trackH = if (dragging) 4.dp.toPx() else 3.dp.toPx()
+            val trackH = if (dragging) 5.dp.toPx() else 3.8.dp.toPx()
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.22f),
                 topLeft = Offset(0f, midY - trackH / 2f),
@@ -133,15 +132,54 @@ fun UsicProgressBar(
                     color = accent,
                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
                 )
-            } else {
-                if (style == ProgressBarStyle.GLOW) {
-                    drawRoundRect(
-                        color = accent.copy(alpha = 0.4f),
-                        topLeft = Offset(0f, midY - trackH * 1.4f),
-                        size = Size(activeX, trackH * 2.8f),
-                        cornerRadius = CornerRadius(trackH * 2f, trackH * 2f),
-                    )
-                }
+            } else if (style == ProgressBarStyle.GLOW && activeX > 1f) {
+                val tailPx = 36.dp.toPx()
+                val tipBlendStart = ((activeX - tailPx) / activeX.coerceAtLeast(1f)).coerceIn(0f, 0.85f)
+                val glowCenter = Offset(activeX, midY)
+
+                // Soft luminous bloom around the leading edge
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (dragging) 0.55f else 0.42f),
+                            accent.copy(alpha = 0.26f),
+                            Color.Transparent,
+                        ),
+                        center = glowCenter,
+                        radius = 20.dp.toPx(),
+                    ),
+                    radius = 20.dp.toPx(),
+                    center = glowCenter,
+                )
+
+                // Soft bar halo
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        0f to accent.copy(alpha = 0.18f),
+                        tipBlendStart to accent.copy(alpha = 0.36f),
+                        1f to Color.White.copy(alpha = 0.55f),
+                        startX = 0f,
+                        endX = activeX,
+                    ),
+                    topLeft = Offset(0f, midY - trackH * 1.45f),
+                    size = Size(activeX, trackH * 2.9f),
+                    cornerRadius = CornerRadius(trackH * 2f, trackH * 2f),
+                )
+
+                // Crisp bar fading into white-hot tip
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        0f to accent.copy(alpha = 0.85f),
+                        tipBlendStart to accent,
+                        1f to Color.White,
+                        startX = 0f,
+                        endX = activeX,
+                    ),
+                    topLeft = Offset(0f, midY - trackH / 2f),
+                    size = Size(activeX, trackH),
+                    cornerRadius = CornerRadius(trackH, trackH),
+                )
+            } else if (activeX > 0.5f) {
                 drawRoundRect(
                     color = accent,
                     topLeft = Offset(0f, midY - trackH / 2f),
@@ -150,21 +188,23 @@ fun UsicProgressBar(
                 )
             }
 
-            // Luminous playhead aura
+            // Playhead aura & thumb (sleek minimal tip at rest for GLOW, clearer thumb while dragging or for PLAIN/SQUIGGLE)
             val thumbCenter = Offset(activeX, midY)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.55f), accent.copy(alpha = 0.42f), Color.Transparent),
-                    center = thumbCenter,
+            if (style != ProgressBarStyle.GLOW) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.55f), accent.copy(alpha = 0.42f), Color.Transparent),
+                        center = thumbCenter,
+                        radius = 18.dp.toPx(),
+                    ),
                     radius = 18.dp.toPx(),
-                ),
-                radius = 18.dp.toPx(),
-                center = thumbCenter,
-            )
-
-            // Crisp thumb dot
-            val thumbR = if (dragging) 7.5.dp.toPx() else 6.dp.toPx()
-            drawCircle(color = Color.White, radius = thumbR, center = thumbCenter)
+                    center = thumbCenter,
+                )
+                val thumbR = if (dragging) 7.5.dp.toPx() else 6.dp.toPx()
+                drawCircle(color = Color.White, radius = thumbR, center = thumbCenter)
+            } else if (dragging) {
+                drawCircle(color = Color.White, radius = 6.5.dp.toPx(), center = thumbCenter)
+            }
         }
     }
 }

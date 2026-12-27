@@ -15,8 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -61,7 +60,7 @@ fun VerticalNavRail(
         modifier = modifier
             .width(34.dp)
             .fillMaxHeight()
-            .padding(top = 6.dp, bottom = 12.dp),
+            .padding(top = 10.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -74,10 +73,12 @@ fun VerticalNavRail(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = if (activeSection == RailSection.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
+                imageVector = Icons.Rounded.Tune,
                 contentDescription = stringResource(R.string.cd_settings),
                 tint = if (activeSection == RailSection.SETTINGS) tokens.textHeading else tokens.textMuted.copy(alpha = 0.85f),
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = 90f },
             )
         }
 

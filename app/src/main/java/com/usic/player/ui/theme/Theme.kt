@@ -55,37 +55,73 @@ private fun singleFileFontFamily(resId: Int): FontFamily = FontFamily(
 )
 
 val SailFontFamily = singleFileFontFamily(R.font.sail)
-val LibraSansFontFamily = singleFileFontFamily(R.font.plus_jakarta_sans)
-val TanPearlFontFamily = singleFileFontFamily(R.font.fraunces)
-val DreamAvenueFontFamily = singleFileFontFamily(R.font.cormorant_garamond)
-val KugileFontFamily = singleFileFontFamily(R.font.cinzel)
-val OleagieFontFamily = singleFileFontFamily(R.font.playfair_display)
-val AfraFontFamily = singleFileFontFamily(R.font.syne)
-val ArsenicaFontFamily = singleFileFontFamily(R.font.bodoni_moda)
-val FrunchySageFontFamily = singleFileFontFamily(R.font.berkshire_swash)
 
-fun fontFamilyFor(appFont: AppFont): FontFamily = when (appFont) {
-    AppFont.SAIL -> SailFontFamily
-    AppFont.SYSTEM -> FontFamily.Default
-    AppFont.LIBRA_SANS -> LibraSansFontFamily
-    AppFont.TAN_PEARL -> TanPearlFontFamily
-    AppFont.DREAM_AVENUE -> DreamAvenueFontFamily
-    AppFont.KUGILE -> KugileFontFamily
-    AppFont.OLEAGIE -> OleagieFontFamily
-    AppFont.AFRA -> AfraFontFamily
-    AppFont.ARSENICA -> ArsenicaFontFamily
-    AppFont.FRUNCHY_SAGE -> FrunchySageFontFamily
-}
+private val UniqueFontFamilies: Map<AppFont, FontFamily> = mapOf(
+    AppFont.SAIL to SailFontFamily,
+    AppFont.SYSTEM to FontFamily.Default,
+    AppFont.UF_AGAINST to singleFileFontFamily(R.font.uf_against),
+    AppFont.UF_AMADI_VINTAGE to singleFileFontFamily(R.font.uf_amadi_vintage),
+    AppFont.UF_AMAGARAPATI to singleFileFontFamily(R.font.uf_amagarapati),
+    AppFont.UF_ANEFITY to singleFileFontFamily(R.font.uf_anefity),
+    AppFont.UF_ANGERIS_DISCO to singleFileFontFamily(R.font.uf_angeris_disco),
+    AppFont.UF_BAMINE to singleFileFontFamily(R.font.uf_bamine),
+    AppFont.UF_BOLLGO to singleFileFontFamily(R.font.uf_bollgo),
+    AppFont.UF_BORGENY to singleFileFontFamily(R.font.uf_borgeny),
+    AppFont.UF_BOVERKY to singleFileFontFamily(R.font.uf_boverky),
+    AppFont.UF_BRILLIANT_HONEY to singleFileFontFamily(R.font.uf_brilliant_honey),
+    AppFont.UF_CARGEN to singleFileFontFamily(R.font.uf_cargen),
+    AppFont.UF_CORDON_BLEU to singleFileFontFamily(R.font.uf_cordon_bleu),
+    AppFont.UF_CS_AMERTA_DISTORT to singleFileFontFamily(R.font.uf_cs_amerta_distort),
+    AppFont.UF_DEGLION to singleFileFontFamily(R.font.uf_deglion),
+    AppFont.UF_DELIGHTED_B to singleFileFontFamily(R.font.uf_delighted_b),
+    AppFont.UF_DIAMOND_DUST to singleFileFontFamily(R.font.uf_diamond_dust),
+    AppFont.UF_EIGHART_VINTAGE to singleFileFontFamily(R.font.uf_eighart_vintage),
+    AppFont.UF_EVORIA to singleFileFontFamily(R.font.uf_evoria),
+    AppFont.UF_FALL_IS_COMING to singleFileFontFamily(R.font.uf_fall_is_coming),
+    AppFont.UF_FOLIAGE_BOLD to singleFileFontFamily(R.font.uf_foliage_bold),
+    AppFont.UF_FUGO to singleFileFontFamily(R.font.uf_fugo),
+    AppFont.UF_GALLIENT to singleFileFontFamily(R.font.uf_gallient),
+    AppFont.UF_GERYNA to singleFileFontFamily(R.font.uf_geryna),
+    AppFont.UF_GHINA to singleFileFontFamily(R.font.uf_ghina),
+    AppFont.UF_GILLIE_QUEST to singleFileFontFamily(R.font.uf_gillie_quest),
+    AppFont.UF_HUTAN_BERKABUT to singleFileFontFamily(R.font.uf_hutan_berkabut),
+    AppFont.UF_KETINSTE to singleFileFontFamily(R.font.uf_ketinste),
+    AppFont.UF_KUGILE to singleFileFontFamily(R.font.uf_kugile),
+    AppFont.UF_LAVONE to singleFileFontFamily(R.font.uf_lavone),
+    AppFont.UF_LEMON_SMASH to singleFileFontFamily(R.font.uf_lemon_smash),
+    AppFont.UF_MARIGE_THIN to singleFileFontFamily(R.font.uf_marige_thin),
+    AppFont.UF_MAYFEST to singleFileFontFamily(R.font.uf_mayfest),
+    AppFont.UF_MAYFORD_DISPLAY to singleFileFontFamily(R.font.uf_mayford_display),
+    AppFont.UF_MEFONGA to singleFileFontFamily(R.font.uf_mefonga),
+    AppFont.UF_MEYLDA to singleFileFontFamily(R.font.uf_meylda),
+    AppFont.UF_MOGLAN to singleFileFontFamily(R.font.uf_moglan),
+    AppFont.UF_MOLING to singleFileFontFamily(R.font.uf_moling),
+    AppFont.UF_NESTINE_REFRACTED to singleFileFontFamily(R.font.uf_nestine_refracted),
+    AppFont.UF_PARAGONE_SERIF to singleFileFontFamily(R.font.uf_paragone_serif),
+    AppFont.UF_PICABRO to singleFileFontFamily(R.font.uf_picabro),
+    AppFont.UF_PIXELTA to singleFileFontFamily(R.font.uf_pixelta),
+    AppFont.UF_QANTHURA to singleFileFontFamily(R.font.uf_qanthura),
+    AppFont.UF_QUASTRO to singleFileFontFamily(R.font.uf_quastro),
+    AppFont.UF_QUESHA to singleFileFontFamily(R.font.uf_quesha),
+    AppFont.UF_QUIN to singleFileFontFamily(R.font.uf_quin),
+    AppFont.UF_RACLIE to singleFileFontFamily(R.font.uf_raclie),
+    AppFont.UF_RADEYN to singleFileFontFamily(R.font.uf_radeyn),
+    AppFont.UF_REGAIN to singleFileFontFamily(R.font.uf_regain),
+    AppFont.UF_ROGSANT_SOFT to singleFileFontFamily(R.font.uf_rogsant_soft),
+    AppFont.UF_ROLIVE to singleFileFontFamily(R.font.uf_rolive),
+    AppFont.UF_SALIRIC to singleFileFontFamily(R.font.uf_saliric),
+    AppFont.UF_SANDY_KING to singleFileFontFamily(R.font.uf_sandy_king),
+    AppFont.UF_SWEET_REVENGE to singleFileFontFamily(R.font.uf_sweet_revenge),
+    AppFont.UF_THE_QUNDIES to singleFileFontFamily(R.font.uf_the_qundies),
+    AppFont.UF_THEDOUGH to singleFileFontFamily(R.font.uf_thedough),
+)
+
+fun fontFamilyFor(appFont: AppFont): FontFamily =
+    UniqueFontFamilies[appFont] ?: FontFamily.Default
 
 fun buildUsicTypography(appFont: AppFont): Typography {
     val family = fontFamilyFor(appFont)
-    val isScriptOrSerif = appFont == AppFont.SAIL ||
-        appFont == AppFont.FRUNCHY_SAGE ||
-        appFont == AppFont.DREAM_AVENUE ||
-        appFont == AppFont.TAN_PEARL ||
-        appFont == AppFont.OLEAGIE ||
-        appFont == AppFont.ARSENICA
-    val displayTracking = if (isScriptOrSerif) 0.sp else (-0.4).sp
+    val displayTracking = if (appFont != AppFont.SYSTEM) 0.sp else (-0.4).sp
     return Typography(
         displayLarge = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = displayTracking),
         displayMedium = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = displayTracking),

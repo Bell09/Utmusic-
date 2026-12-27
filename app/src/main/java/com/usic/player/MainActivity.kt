@@ -90,6 +90,11 @@ import com.usic.player.ui.theme.defaultGradientColors
 import com.usic.player.ui.theme.gradientColorsFromHexPair
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicViewModel
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -258,6 +263,7 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
     if (uiState.selectedPlaylist != null) {
         lastSelectedPlaylist = uiState.selectedPlaylist
     }
+    val hazeState = rememberHazeState()
 
     // Back handling for secondary tabs
     BackHandler(enabled = !uiState.playerExpanded && !uiState.effectsOpen && !uiState.eqOpen && uiState.selectedPlaylist == null && uiState.activeTab != NavTab.HOME) {
@@ -274,22 +280,29 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                         .fillMaxSize()
                         .background(bgColor),
                 ) {
-                    // Full-bleed harmonic ambient backdrop
-                    AmbientBackdrop(
-                        enabled = settings.ambientBackground,
-                        artworkUrl = if (settings.ambientFollowsArtwork) uiState.currentTrack?.artworkUrl else null,
-                        primaryColorHex = uiState.effectiveAccentHex,
-                        secondaryColorHex = if (settings.ambientFollowsArtwork) uiState.currentTrack?.accentSecondary ?: "#6366f1" else "#6366f1",
-                        isDark = isDarkTheme,
-                        motion = settings.backgroundMotion,
-                        onPaletteChange = { extractedPalette = it },
-                    )
-
-                    Column(
+                    // Background + main content captured as live blur source for floating MiniPlayer & Search FAB
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .statusBarsPadding(),
+                            .background(bgColor)
+                            .hazeSource(state = hazeState),
                     ) {
+                        // Full-bleed harmonic ambient backdrop
+                        AmbientBackdrop(
+                            enabled = settings.ambientBackground,
+                            artworkUrl = if (settings.ambientFollowsArtwork) uiState.currentTrack?.artworkUrl else null,
+                            primaryColorHex = uiState.effectiveAccentHex,
+                            secondaryColorHex = if (settings.ambientFollowsArtwork) uiState.currentTrack?.accentSecondary ?: "#6366f1" else "#6366f1",
+                            isDark = isDarkTheme,
+                            motion = settings.backgroundMotion,
+                            onPaletteChange = { extractedPalette = it },
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding(),
+                        ) {
                         AnimatedVisibility(
                             visible = !uiState.isOnline,
                             enter = expandVertically(tween(240, easing = UtEasing)) + fadeIn(tween(200)),
@@ -414,9 +427,19 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                 }
                             }
                         }
+                        }
                     }
 
                     // Bottom floating Search FAB + MiniPlayer stack
+                    val floatingGlassStyle = remember(isDarkTheme) {
+                        HazeStyle(
+                            backgroundColor = Color.Transparent,
+                            tint = HazeTint(if (!isDarkTheme) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)),
+                            blurRadius = 5.dp,
+                            noiseFactor = 0.04f,
+                            fallbackTint = HazeTint(if (!isDarkTheme) Color.White.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.42f)),
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -438,9 +461,8 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                             Box(
                                 modifier = Modifier
                                     .size(56.dp)
-                                    .shadow(10.dp, RoundedCornerShape(18.dp))
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(tokens.glassPillBg)
+                                    .hazeEffect(state = hazeState, style = floatingGlassStyle)
                                     .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(18.dp))
                                     .clickable { vm.selectSection(RailSection.SEARCH) }
                                     .testTag("floating_search_fab"),
@@ -473,6 +495,7 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                     progressFraction = (uiState.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f),
                                     shape = settings.miniPlayerShape,
                                     accent = accentColor,
+                                    hazeState = hazeState,
                                     onExpand = { vm.setPlayerExpanded(true) },
                                     onTogglePlay = vm::togglePlayPause,
                                     onNext = vm::handleNext,
@@ -539,6 +562,8 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                             onReorderQueue = vm::reorderQueue,
                             onRemoveFromQueue = vm::removeFromQueue,
                             onClearQueue = vm::clearQueue,
+                            onAddTrackToPlaylist = vm::addTrackToPlaylist,
+                            onCreatePlaylist = vm::createPlaylist,
                         )
                     }
 

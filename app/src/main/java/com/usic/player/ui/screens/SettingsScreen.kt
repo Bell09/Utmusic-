@@ -32,19 +32,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,9 +70,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -124,6 +130,7 @@ fun SettingsScreen(
     var section by remember { mutableStateOf(SettingsSection.APPEARANCE) }
     var showSwatches by remember { mutableStateOf(false) }
     var showFontPicker by remember { mutableStateOf(false) }
+    var fontQuery by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf<String?>(null) }
 
     val settings = uiState.store.settings
@@ -201,7 +208,9 @@ fun SettingsScreen(
         ) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 14.dp, top = 8.dp),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     AnimatedContent(
@@ -403,7 +412,7 @@ fun SettingsScreen(
                     item {
                         SettingsActionRow(
                             title = "Font",
-                            subtitle = "Tap to choose typeface",
+                            subtitle = "${AppFont.entries.size} fonts · Tap to choose",
                             trailing = {
                                 AnimatedContent(
                                     targetState = settings.appFont,
@@ -427,64 +436,107 @@ fun SettingsScreen(
                         )
                     }
 
-                    item {
-                        AnimatedVisibility(
-                            visible = showFontPicker,
-                            enter = expandVertically(tween(260, easing = UtEasing)) + fadeIn(tween(200)),
-                            exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(150)),
-                        ) {
-                            Column(
+                    if (showFontPicker) {
+                        item(key = "font_search_bar") {
+                            Row(
                                 modifier = Modifier
+                                    .animateItem()
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, tokens.outline.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                AppFont.entries.forEach { font ->
-                                    val selected = settings.appFont == font
-                                    val itemColor by animateColorAsState(
-                                        targetValue = if (selected) accent else tokens.text,
-                                        animationSpec = UtColorTween,
-                                        label = "font_opt_${font.name}",
-                                    )
-                                    val sampleFamily = fontFamilyFor(font)
-                                    Row(
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = tokens.textMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (fontQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search ${AppFont.entries.size} fonts…",
+                                            color = tokens.textMuted,
+                                            fontSize = 13.5.sp,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = fontQuery,
+                                        onValueChange = { fontQuery = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(color = tokens.text, fontSize = 13.5.sp),
+                                        cursorBrush = SolidColor(accent),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                onUpdateSettings { it.copy(appFont = font) }
-                                            }
-                                            .padding(horizontal = 8.dp)
-                                            .testTag("font_option_${font.name.lowercase()}"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Text(
-                                            text = "Aa",
-                                            color = if (selected) accent else tokens.textMuted,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = sampleFamily,
-                                            modifier = Modifier.width(30.dp),
+                                            .testTag("settings_font_search"),
+                                    )
+                                }
+                                if (fontQuery.isNotEmpty()) {
+                                    IconButton(onClick = { fontQuery = "" }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear search",
+                                            tint = tokens.textMuted,
+                                            modifier = Modifier.size(16.dp),
                                         )
-                                        Text(
-                                            text = font.label,
-                                            color = itemColor,
-                                            fontSize = 15.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                            fontFamily = sampleFamily,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (selected) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = "Selected font",
-                                                tint = accent,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
                                     }
+                                }
+                            }
+                        }
+
+                        val filteredFonts = AppFont.entries.filter { font ->
+                            fontQuery.isBlank() || font.label.contains(fontQuery.trim(), ignoreCase = true)
+                        }
+
+                        items(filteredFonts, key = { "font_${it.name}" }) { font ->
+                            val selected = settings.appFont == font
+                            val itemColor by animateColorAsState(
+                                targetValue = if (selected) accent else tokens.text,
+                                animationSpec = UtColorTween,
+                                label = "font_opt_${font.name}",
+                            )
+                            val sampleFamily = fontFamilyFor(font)
+                            Row(
+                                modifier = Modifier
+                                    .animateItem()
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onUpdateSettings { it.copy(appFont = font) }
+                                    }
+                                    .padding(horizontal = 8.dp)
+                                    .testTag("font_option_${font.name.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = "Aa",
+                                    color = if (selected) accent else tokens.textMuted,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = sampleFamily,
+                                    modifier = Modifier.width(34.dp),
+                                )
+                                Text(
+                                    text = font.label,
+                                    color = itemColor,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    fontFamily = sampleFamily,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected font",
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
                         }

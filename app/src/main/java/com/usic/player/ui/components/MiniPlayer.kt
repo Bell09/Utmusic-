@@ -43,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -60,6 +59,10 @@ import com.usic.player.R
 import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.Track
 import com.usic.player.ui.theme.LocalUsicTokens
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -70,6 +73,7 @@ fun MiniPlayer(
     progressFraction: Float,
     shape: MiniPlayerShape,
     accent: Color,
+    hazeState: HazeState,
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -99,15 +103,24 @@ fun MiniPlayer(
 
     val pillShape = RoundedCornerShape(22.dp)
     val artShape = if (shape == MiniPlayerShape.CIRCULAR) CircleShape else RoundedCornerShape(12.dp)
+    val glassTint = if (tokens.isLight) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)
+    val glassStyle = remember(tokens.isLight) {
+        HazeStyle(
+            backgroundColor = Color.Transparent,
+            tint = HazeTint(glassTint),
+            blurRadius = 5.dp,
+            noiseFactor = 0.04f,
+            fallbackTint = HazeTint(if (tokens.isLight) Color.White.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.42f)),
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(68.dp)
             .offset { IntOffset(0, animDragY.coerceIn(-48f, 0f).roundToInt()) }
-            .shadow(14.dp, pillShape, ambientColor = Color.Black.copy(alpha = 0.45f))
             .clip(pillShape)
-            .background(tokens.glassPillBg)
+            .hazeEffect(state = hazeState, style = glassStyle)
             .border(1.dp, tokens.glassPillBorder, pillShape)
             .pointerInput(track.id) {
                 detectDragGestures(
