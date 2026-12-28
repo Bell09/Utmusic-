@@ -170,7 +170,7 @@ class AudioCacheManager(context: Context) {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             dir.mkdirs()
-            val tmp = File(dir, "tmp_${System.nanoTime()}_${safeBase(track.id)}.$mimeExt(mimeType)}")
+            val tmp = File(dir, "tmp_${System.nanoTime()}_${safeBase(track.id)}.${mimeExt(mimeType)}")
             try {
                 if (rangeChunkBytes != null && rangeChunkBytes > 0L) {
                     writeChunked(tmp, url, headers, rangeChunkBytes, contentLength, onProgress)

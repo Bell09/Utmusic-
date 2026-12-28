@@ -53,6 +53,7 @@ jobs:
 
       - name: Install Android SDK 37.1 (minor API 1) and build-tools 37.0.0
         run: |
+          set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -63,7 +64,7 @@ jobs:
             SDKMANAGER="$(command -v sdkmanager)"
           elif [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          else
+          elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
             SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           fi
 
@@ -72,9 +73,21 @@ jobs:
             exit 1
           fi
 
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          accept_licenses() {
+            (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1) || true
+          }
+
+          accept_licenses
           if [ ! -d "$SDK_ROOT/platforms/android-37.1" ] || [ ! -d "$SDK_ROOT/build-tools/37.0.0" ]; then
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.1" "build-tools;37.0.0"
+            if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"; then
+              echo "Initial SDK install failed; updating cmdline-tools;latest and retrying..."
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest"
+              if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+                SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+              fi
+              accept_licenses
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
+            fi
           else
             echo "Android SDK platform 37.1 and build-tools 37.0.0 already installed."
           fi
@@ -96,6 +109,7 @@ jobs:
 
       - name: Restore debug keystore
         run: |
+          set -euo pipefail
           if [ -f debug.keystore ]; then
             echo "Using existing debug.keystore"
           elif [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
@@ -129,6 +143,7 @@ jobs:
 
       - name: Configure optional environment file
         run: |
+          set -euo pipefail
           if [ -n "${VITE_GOOGLE_CLIENT_ID:-}" ]; then
             printf 'VITE_GOOGLE_CLIENT_ID=%s\n' "$VITE_GOOGLE_CLIENT_ID" > .env
             echo "Wrote optional VITE_GOOGLE_CLIENT_ID to .env"

@@ -88,6 +88,8 @@ private val LIB_TABS = listOf(
     LibTab.ALBUMS to "Albums",
     LibTab.LIKED to "Liked",
     LibTab.LOCAL to "Local",
+    LibTab.HISTORY to "History",
+    LibTab.DOWNLOADS to "Downloads",
 )
 
 @Composable
@@ -145,6 +147,8 @@ fun LibraryScreen(
         LibTab.ALBUMS -> "${albumGroups.size} albums"
         LibTab.LIKED -> "${likedTracks.size} liked"
         LibTab.LOCAL -> "${uiState.store.localTracks.size} local · ${formatBytes(uiState.localAudioBytes)}"
+        LibTab.HISTORY -> "${uiState.store.playHistory.size} played"
+        LibTab.DOWNLOADS -> "${uiState.downloads.downloadedTracks.size} downloaded"
     }
 
     LazyColumn(
@@ -751,6 +755,69 @@ fun LibraryScreen(
                             onTogglePin = { onTogglePin(track.id) },
                             onAddToPlaylist = { plId -> onAddTrackToPlaylist(plId, track.id) },
                             onDeleteLocal = { onDeleteLocalTrack(track.id) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+            }
+
+            LibTab.HISTORY -> {
+                val historyTracks = uiState.store.playHistory.map { it.track }
+                if (historyTracks.isEmpty()) {
+                    item { EmptyLibState("Songs you play will appear in your history.") }
+                } else {
+                    items(uiState.store.playHistory.size, key = { idx -> "hist_${idx}_${uiState.store.playHistory[idx].track.id}" }) { idx ->
+                        val track = uiState.store.playHistory[idx].track
+                        TrackRowItem(
+                            track = track,
+                            isActive = uiState.currentTrack?.id == track.id,
+                            isPlaying = uiState.isPlaying,
+                            isLiked = track.id in likedSet,
+                            isPinned = track.id in pinnedSet,
+                            accent = accent,
+                            showPinAction = true,
+                            userPlaylists = uiState.store.playlists,
+                            onClick = { onPlayTrack(track, historyTracks) },
+                            onToggleLike = { onToggleLike(track.id) },
+                            onTogglePin = { onTogglePin(track.id) },
+                            onAddToPlaylist = { plId -> onAddTrackToPlaylist(plId, track.id) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+            }
+
+            LibTab.DOWNLOADS -> {
+                val downloaded = uiState.downloads.downloadedTracks
+                if (downloaded.isEmpty() && uiState.downloads.queue.isEmpty() && uiState.downloads.activeTitle == null) {
+                    item { EmptyLibState("No offline downloads yet. Download songs to listen without internet.") }
+                } else {
+                    val activeTitle = uiState.downloads.activeTitle
+                    if (!activeTitle.isNullOrBlank()) {
+                        item {
+                            Text(
+                                text = "Downloading: $activeTitle (${(uiState.downloads.progress * 100).toInt()}%)",
+                                color = accent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                    items(downloaded, key = { "dl_${it.id}" }) { track ->
+                        TrackRowItem(
+                            track = track,
+                            isActive = uiState.currentTrack?.id == track.id,
+                            isPlaying = uiState.isPlaying,
+                            isLiked = track.id in likedSet,
+                            isPinned = track.id in pinnedSet,
+                            accent = accent,
+                            showPinAction = true,
+                            userPlaylists = uiState.store.playlists,
+                            onClick = { onPlayTrack(track, downloaded) },
+                            onToggleLike = { onToggleLike(track.id) },
+                            onTogglePin = { onTogglePin(track.id) },
+                            onAddToPlaylist = { plId -> onAddTrackToPlaylist(plId, track.id) },
                             modifier = Modifier.animateItem(),
                         )
                     }

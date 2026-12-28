@@ -39,17 +39,17 @@ class SleepTimerControllerTest {
     @Test
     fun formatRemaining_milliseconds() {
         // 123 seconds -> 2m 03s
-        assertEquals("2m 03s", SleepTimerController.forMinutes(2, System.currentTimeMillis()).formatRemaining(123_000L))
+        assertEquals("2m 03s", SleepTimerController.formatRemaining(123_000L))
         // 5 seconds -> 5s
-        assertEquals("5s", SleepTimerController.forMinutes(1, System.currentTimeMillis()).formatRemaining(5_000L))
+        assertEquals("5s", SleepTimerController.formatRemaining(5_000L))
         // 61 seconds -> 1m 01s
-        assertEquals("1m 01s", SleepTimerController.forMinutes(1, System.currentTimeMillis()).formatRemaining(61_000L))
+        assertEquals("1m 01s", SleepTimerController.formatRemaining(61_000L))
     }
 
     @Test
     fun isExpired_trueWhenExpired() {
         val now = System.currentTimeMillis()
-        val state = SleepTimerController.forMinutes(1, now + 70_000L)
+        val state = SleepTimerController.forMinutes(1, now - 70_000L)
         assertEquals(true, state.isExpired(now))
     }
 

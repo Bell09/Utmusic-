@@ -57,7 +57,7 @@ object InnerTubeParser {
         return url.replace(Regex("=w\\d+-h\\d+"), "=w544-h544")
     }
 
-    private fun parseDurationMs(text: String): Long {
+    internal fun parseDurationMs(text: String): Long {
         val parts = text.trim().split(':').mapNotNull { it.toLongOrNull() }
         return when (parts.size) {
             2 -> (parts[0] * 60L + parts[1]) * 1000L

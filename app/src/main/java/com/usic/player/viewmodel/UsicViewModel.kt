@@ -494,7 +494,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             crossfadeStartedFor = track.id
             val crossId = track.id
-            audioEngine.fadeVolumeTo(0f, crossfadeMs.coerceAtLeast(500L).toLong()) {
+            audioEngine.fadeVolumeTo(0f, crossfadeMs.coerceAtLeast(500).toLong()) {
                 if (_uiState.value.currentTrack?.id == crossId) {
                     handleNext()
                 }
