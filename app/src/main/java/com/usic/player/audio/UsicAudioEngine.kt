@@ -18,10 +18,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.DefaultHlsDataSourceFactory
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.DefaultHlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -296,8 +296,8 @@ class UsicAudioEngine(context: Context) {
                     initialPlayerTimeMs = safeStartMs,
                 )
             activeSabrInput = input
-            val uri =
-                overrideUrl?.takeIf { it.startsWith("sabr://") }
+            val uri: Uri =
+                overrideUrl?.takeIf { it.startsWith("sabr://") }?.let(Uri::parse)
                     ?: Uri.parse("sabr://${track.youtubeVideoId ?: track.id}")
             val mediaItem =
                 MediaItem.Builder()

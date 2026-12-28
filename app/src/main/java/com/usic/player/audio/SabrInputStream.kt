@@ -418,6 +418,16 @@ class SabrInputStream(
         return (cachedEndAt(0L) ?: 0L) >= size
     }
 
+    private fun checkBounds(
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+    ) {
+        require(offset >= 0 && length >= 0 && offset <= buffer.size - length) {
+            "Invalid buffer bounds: offset=$offset, length=$length, size=${buffer.size}"
+        }
+    }
+
     private fun cachedEndAt(position: Long): Long? = cachedRanges.firstOrNull { position in it }?.let { it.last + 1L }
 
     /** End time of the last complete segment in the cached range around [position]. */
