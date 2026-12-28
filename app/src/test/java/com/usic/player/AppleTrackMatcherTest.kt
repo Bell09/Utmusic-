@@ -113,7 +113,7 @@ class AppleTrackMatcherTest {
             AppleTrackMatcher.normalize("Café!"),
         )
         assertEquals(
-            "song title",
+            "Song Title",
             AppleTrackMatcher.stripTitleDecorations("Song Title (feat. Someone) [Remastered]"),
         )
         assertTrue("live" in AppleTrackMatcher.variantMarkers("Track - Live"))
