@@ -21,7 +21,7 @@ class NormalizationAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var enabled: Boolean = false
     private var channels = 2
-    private var rmsSq = 0.02
+    private var rmsSq = 0.02f
     private var currentGain = 1f
 
     fun setEnabled(value: Boolean) {
@@ -35,7 +35,7 @@ class NormalizationAudioProcessor : BaseAudioProcessor() {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         channels = inputAudioFormat.channelCount.coerceAtLeast(1)
-        rmsSq = 0.02
+        rmsSq = 0.02f
         currentGain = 1f
         return inputAudioFormat
     }
@@ -86,12 +86,12 @@ class NormalizationAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onFlush() {
-        rmsSq = 0.02
+        rmsSq = 0.02f
         currentGain = 1f
     }
 
     override fun onReset() {
-        rmsSq = 0.02
+        rmsSq = 0.02f
         currentGain = 1f
     }
 
