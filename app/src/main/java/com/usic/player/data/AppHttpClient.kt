@@ -2,8 +2,10 @@ package com.usic.player.data
 
 import okhttp3.Cache
 import okhttp3.ConnectionPool
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -28,6 +30,7 @@ object AppHttpClient {
                 .readTimeout(18, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
+                .addInterceptor(OfflineModeInterceptor)
                 .apply { if (cache != null) cache(cache) }
                 .build()
         }
@@ -41,7 +44,15 @@ object AppHttpClient {
                 .readTimeout(18, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
+                .addInterceptor(OfflineModeInterceptor)
                 .build()
                 .also { initializedClient = it }
         }
+
+    private object OfflineModeInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
+            if (OfflineMode.enabled) throw IOException("Offline mode is enabled")
+            return chain.proceed(chain.request())
+        }
+    }
 }

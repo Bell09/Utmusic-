@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<automotiveApp>
+    <!--
+      Minimal Android Auto media support: playback of downloaded / local tracks
+      through the MediaLibraryService session. Remote YouTube Music streams are
+      resolved in-app and are not browsable from Auto.
+    -->
+    <uses name="media" />
+</automotiveApp>

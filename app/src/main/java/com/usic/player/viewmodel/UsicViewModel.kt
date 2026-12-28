@@ -7,9 +7,16 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.usic.player.UtmusicApplication
+import com.usic.player.audio.SleepTimerController
+import com.usic.player.audio.SleepTimerState
 import com.usic.player.data.AppleTrackMatcher
 import com.usic.player.data.MusicApi
+import com.usic.player.data.OfflineMode
+import com.usic.player.data.PlaybackSnapshot
+import com.usic.player.data.PlaybackSnapshotStore
 import com.usic.player.data.UsicStorage
+import com.usic.player.data.download.DownloadUiState
+import com.usic.player.data.scrobble.ScrobbleTargets
 import com.usic.player.data.ytm.StreamResolutionResult
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.data.ytm.YtmBrowseDetail
@@ -29,6 +36,7 @@ import com.usic.player.model.EqSettings
 import com.usic.player.model.LibTab
 import com.usic.player.model.LyricLine
 import com.usic.player.model.NavTab
+import com.usic.player.model.PlayHistoryEntry
 import com.usic.player.model.Playlist
 import com.usic.player.model.QuickThemeId
 import com.usic.player.model.RailSection
@@ -39,6 +47,7 @@ import com.usic.player.model.TrackSource
 import com.usic.player.model.applyQuickThemePreset
 import com.usic.player.model.pickPalette
 import com.usic.player.util.observeOnlineStatus
+import com.usic.player.widget.UtmusicWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -94,6 +103,23 @@ data class UsicUiState(
     val lyrics: List<LyricLine> = emptyList(),
     val loadingLyrics: Boolean = false,
     val lyricOffsetMs: Long = 0L,
+    val lyricsProvider: String? = null,
+
+    // Phase A: sleep timer + offline + history
+    val sleepTimer: SleepTimerState = SleepTimerState(),
+
+    // Phase B: recovery, radio, suggestions, scrobbling
+    val searchSuggestions: List<String> = emptyList(),
+    val radioLoading: Boolean = false,
+    val ytmVoteLikedIds: Set<String> = emptySet(),
+    val ytmVoteDislikedIds: Set<String> = emptySet(),
+    val scrobbleQueueCount: Int = 0,
+
+    // Phase C: downloads + audio cache
+    val downloads: DownloadUiState = DownloadUiState(),
+    val audioCacheCount: Int = 0,
+    val audioCacheBytes: Long = 0L,
+    val searchLocalResults: List<Track> = emptyList(),
 
     val searchQuery: String = "",
     val searchLoading: Boolean = false,
@@ -137,7 +163,8 @@ data class UsicUiState(
         }
 
     val allTracks: List<Track>
-        get() = (store.localTracks + ytmLibrary.likedSongs + feedTracks).distinctBy { it.id }
+        get() = (store.localTracks + ytmLibrary.likedSongs + feedTracks + downloads.downloadedTracks)
+            .distinctBy { it.id }
 
     val allPlaylists: List<Playlist>
         get() = (ytmLibrary.playlists + guestPlaylists + store.playlists).distinctBy { it.id }
@@ -178,6 +205,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     val ytmAuthManager = app.ytmAuthManager
     private val ytmClient = ytmAuthManager.client
     val audioEngine = app.audioEngine
+    val lyricsRepository = app.lyricsRepository
+    val audioCache = app.audioCache
+    val downloadManager = app.downloadManager
+    val scrobbleManager = app.scrobbleManager
+    private val playbackStore = PlaybackSnapshotStore(appContext)
 
     private val _uiState = MutableStateFlow(UsicUiState())
     val uiState: StateFlow<UsicUiState> = _uiState.asStateFlow()
@@ -190,20 +222,57 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var browseJob: Job? = null
     private var ytmFeedJob: Job? = null
     private var ytmMoodJob: Job? = null
+    private var suggestionJob: Job? = null
+    private var preloadJob: Job? = null
     private var playbackServiceStarted = false
 
+    // Playback watchdog + transition bookkeeping
+    private var stallSinceMs = 0L
+    private var stallRecoveriesFor: String? = null
+    private var stallRecoveries = 0
+    private var consecutiveAutoSkips = 0
+    private var crossfadeStartedFor: String? = null
+    private var preloadedVideoId: String? = null
+    private var scrobbleFiredFor: String? = null
+    private var scrobbleStartedAtMs = 0L
+    private var lastSnapshotSaveMs = 0L
+    private val inFlightCaches = mutableSetOf<String>()
+
     init {
-        audioEngine.onEnded = { handleNext() }
+        audioEngine.onEnded = {
+            val st = _uiState.value
+            if (st.sleepTimer.atTrackEnd) {
+                audioEngine.pause()
+                audioEngine.cancelVolumeFadeAndRestore()
+                _uiState.update { it.copy(isPlaying = false, sleepTimer = SleepTimerState()) }
+                showNotice("Sleep timer reached the end of the track. Good night!")
+            } else {
+                handleNext()
+            }
+        }
         audioEngine.onNextCommand = { handleNext() }
         audioEngine.onPrevCommand = { handlePrev() }
         audioEngine.onPlayStateChange = { playing ->
             _uiState.update { it.copy(isPlaying = playing) }
+            if (playing) {
+                stallSinceMs = 0L
+                consecutiveAutoSkips = 0
+            }
         }
         audioEngine.onBufferingChange = { buffering ->
             _uiState.update { it.copy(isBuffering = buffering) }
+            if (!buffering) stallSinceMs = 0L
         }
         audioEngine.onError = { msg ->
-            showNotice(msg)
+            val st = _uiState.value
+            val current = st.currentTrack
+            if (st.store.settings.autoSkipOnError && current != null && consecutiveAutoSkips < 5) {
+                consecutiveAutoSkips++
+                showNotice("$msg — skipping…")
+                handleNext()
+            } else {
+                showNotice(msg)
+            }
         }
         audioEngine.onStreamRefreshNeeded = { track, resumePosMs ->
             showNotice("Refreshing stream URL…")
@@ -224,6 +293,38 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             observeOnlineStatus(appContext).collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
+                if (online) {
+                    viewModelScope.launch {
+                        val flushed = scrobbleManager.flushQueue(scrobbleTargets())
+                        if (flushed > 0) updateScrobbleQueueCount()
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            downloadManager.state.collect { dl ->
+                _uiState.update {
+                    it.copy(
+                        downloads = dl,
+                        audioCacheCount = audioCache.cacheCount(),
+                        audioCacheBytes = audioCache.cacheBytes(),
+                    )
+                }
+            }
+        }
+
+        // Push track/play state to the home-screen widget only when it changes.
+        viewModelScope.launch {
+            var lastTrackId: String? = null
+            var lastPlaying = false
+            uiState.collect { st ->
+                val id = st.currentTrack?.id
+                if (id != lastTrackId || st.isPlaying != lastPlaying) {
+                    lastTrackId = id
+                    lastPlaying = st.isPlaying
+                    UtmusicWidgetProvider.pushUpdate(appContext, st.currentTrack, st.isPlaying)
+                }
             }
         }
 
@@ -246,6 +347,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val bytes = storage.estimateBytes(loadedStore)
             audioEngine.applyEq(loadedStore.eq)
             audioEngine.applyFx(loadedStore.globalFx)
+            audioEngine.setNormalizationEnabled(loadedStore.settings.volumeNormalization)
+            audioEngine.setSkipSilenceEnabled(loadedStore.settings.skipSilence)
+            OfflineMode.setEnabled(loadedStore.settings.offlineMode)
+            audioCache.setCacheLimitMb(loadedStore.settings.audioCacheLimitMb)
             _uiState.update {
                 it.copy(
                     store = loadedStore,
@@ -257,7 +362,49 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     streamCacheCount = ytmClient.getStreamCacheSize(),
                 )
             }
+            launch(Dispatchers.IO) { refreshCacheStats() }
             launch { ytmAuthManager.restoreSession() }
+
+            // Phase A: restore the last queue/track/position checkpoint.
+            val snapshot = playbackStore.load()
+            if (snapshot != null && snapshot.queue.isNotEmpty() && _uiState.value.currentTrack == null) {
+                val current = snapshot.queue.firstOrNull { it.id == snapshot.currentTrackId }
+                    ?: snapshot.queue.first()
+                _uiState.update {
+                    it.copy(
+                        queue = snapshot.queue,
+                        currentTrack = current,
+                        shuffle = snapshot.shuffle,
+                        repeat = snapshot.repeat,
+                        positionMs = snapshot.positionMs,
+                        durationMs = current.durationMs,
+                    )
+                }
+                val cachedFile = audioCache.findFile(current.id)
+                when {
+                    cachedFile != null -> audioEngine.loadTrack(
+                        track = current,
+                        autoPlay = false,
+                        startMs = snapshot.positionMs,
+                        overrideUrl = Uri.fromFile(cachedFile).toString(),
+                    )
+                    current.source == TrackSource.LOCAL || current.audioUrl?.startsWith("file://") == true ->
+                        audioEngine.loadTrack(current, autoPlay = false, startMs = snapshot.positionMs)
+                    current.source == TrackSource.YOUTUBE && !current.youtubeVideoId.isNullOrBlank() &&
+                        !OfflineMode.enabled ->
+                        resolveAndPlayYouTubeTrack(
+                            track = current,
+                            nextQueue = null,
+                            startMs = snapshot.positionMs,
+                            forceRefresh = false,
+                            isRefresh = true,
+                            autoPlay = false,
+                        )
+                    else -> Unit
+                }
+                fetchLyricsFor(current)
+            }
+
             loadMusicFeed()
         }
 
@@ -284,9 +431,194 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     if (pos != st.positionMs || dur != st.durationMs) {
                         _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
                     }
+                    onTickPlayback(st, pos, dur)
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastSnapshotSaveMs >= 5_000L) {
+                    savePlaybackSnapshot()
                 }
                 delay(if (st.isPlaying && st.playerExpanded) 80L else 400L)
             }
+        }
+    }
+
+    /**
+     * Periodic playback housekeeping: sleep timer expiry, stall watchdog, scrobble
+     * threshold, opt-in crossfade transition, and next-track preload.
+     */
+    private fun onTickPlayback(st: UsicUiState, pos: Long, dur: Long) {
+        val track = st.currentTrack ?: return
+        val now = System.currentTimeMillis()
+
+        // Sleep timer expiry.
+        if (st.sleepTimer.isExpired(now)) {
+            audioEngine.pause()
+            _uiState.update { it.copy(isPlaying = false, sleepTimer = SleepTimerState()) }
+            showNotice("Sleep timer ended. Good night!")
+            return
+        }
+
+        // Stall watchdog: state says playing but the engine has not advanced.
+        if (st.isPlaying && !audioEngine.isPlaying() && !st.isBuffering) {
+            if (stallSinceMs == 0L) {
+                stallSinceMs = now
+            } else if (now - stallSinceMs >= 15_000L) {
+                stallSinceMs = 0L
+                attemptStallRecovery(st)
+                return
+            }
+        } else if (!st.isBuffering) {
+            stallSinceMs = 0L
+        }
+
+        // Scrobble after half the track or 4 minutes (Last.fm convention).
+        if (track.id != scrobbleFiredFor && dur > 0L) {
+            val thresholdMs = minOf(dur / 2L, 240_000L).coerceAtLeast(10_000L)
+            if (pos >= thresholdMs) {
+                scrobbleFiredFor = track.id
+                val targets = scrobbleTargets()
+                if (targets.any) {
+                    val startedAt = scrobbleStartedAtMs
+                    viewModelScope.launch {
+                        scrobbleManager.scrobble(track, startedAt, targets)
+                        updateScrobbleQueueCount()
+                    }
+                }
+            }
+        }
+
+        // Opt-in early crossfade: fade the tail of the current track, then advance.
+        val crossfadeMs = st.store.settings.crossfadeMs
+        if (crossfadeMs > 0 && dur > crossfadeMs + 3_000L && pos >= dur - crossfadeMs &&
+            crossfadeStartedFor != track.id && st.isPlaying
+        ) {
+            crossfadeStartedFor = track.id
+            val crossId = track.id
+            audioEngine.fadeVolumeTo(0f, crossfadeMs.coerceAtLeast(500L).toLong()) {
+                if (_uiState.value.currentTrack?.id == crossId) {
+                    handleNext()
+                }
+            }
+            return
+        }
+
+        // Next-track preload for the gapless setting: pre-resolve the next stream URL.
+        if (st.store.settings.gaplessPlayback && dur > 10_000L && pos >= dur * 0.65f) {
+            val next = peekNextTrack(st)
+            val nextVideoId = next?.youtubeVideoId
+            if (!nextVideoId.isNullOrBlank() && nextVideoId != preloadedVideoId) {
+                preloadedVideoId = nextVideoId
+                preloadJob?.cancel()
+                preloadJob = viewModelScope.launch {
+                    runCatching { ytmClient.resolveAudioStream(nextVideoId) }
+                }
+            }
+        }
+    }
+
+    /** Same-track stall recovery: refresh the stream, or skip when auto-skip is enabled. */
+    private fun attemptStallRecovery(st: UsicUiState) {
+        val track = st.currentTrack ?: return
+        if (stallRecoveriesFor != track.id) {
+            stallRecoveriesFor = track.id
+            stallRecoveries = 0
+        }
+        if (stallRecoveries >= 2 || audioEngine.recoveryAttemptsRemaining() <= 0) {
+            stallRecoveries = 0
+            audioEngine.pause()
+            _uiState.update { it.copy(isPlaying = false) }
+            if (st.store.settings.autoSkipOnError) {
+                consecutiveAutoSkips++
+                handleNext()
+            } else {
+                showNotice("Playback stalled. Tap play to retry.")
+            }
+            return
+        }
+        stallRecoveries++
+        if (track.source == TrackSource.YOUTUBE && !track.youtubeVideoId.isNullOrBlank()) {
+            showNotice("Reconnecting stream…")
+            resolveAndPlayYouTubeTrack(
+                track,
+                nextQueue = null,
+                startMs = st.positionMs,
+                forceRefresh = true,
+                isRefresh = true,
+            )
+        } else if (st.store.settings.autoSkipOnError) {
+            consecutiveAutoSkips++
+            handleNext()
+        } else {
+            showNotice("Playback stalled. Tap play to retry.")
+        }
+    }
+
+    /** The track [handleNext] would play, without side effects. */
+    private fun peekNextTrack(st: UsicUiState): Track? {
+        val q = st.queue
+        val cur = st.currentTrack ?: return null
+        if (q.isEmpty()) return null
+        if (st.repeat == RepeatMode.ONE) return cur
+        val idx = q.indexOfFirst { it.id == cur.id }
+        val nextIdx = if (st.shuffle && q.size > 1) {
+            var r = idx
+            var guard = 0
+            while (r == idx && guard++ < 8) r = (0 until q.size).random()
+            r
+        } else {
+            (idx + 1) % q.size
+        }
+        return q.getOrNull(nextIdx)
+    }
+
+    /** Persists the live queue checkpoint to its dedicated DataStore. */
+    private fun savePlaybackSnapshot() {
+        val st = _uiState.value
+        val track = st.currentTrack ?: return
+        val pos = audioEngine.getPositionMs()
+        lastSnapshotSaveMs = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            playbackStore.save(
+                PlaybackSnapshot(
+                    queue = st.queue,
+                    currentTrackId = track.id,
+                    positionMs = pos,
+                    shuffle = st.shuffle,
+                    repeat = st.repeat,
+                ),
+            )
+        }
+    }
+
+    private fun recordPlayHistory(track: Track) {
+        persistStore { st ->
+            val history = (listOf(PlayHistoryEntry(track = track)) +
+                st.playHistory.filterNot { it.track.id == track.id }).take(300)
+            st.copy(
+                playHistory = history,
+                playCounts = st.playCounts + (track.id to ((st.playCounts[track.id] ?: 0) + 1)),
+            )
+        }
+    }
+
+    private fun scrobbleTargets(): ScrobbleTargets {
+        val s = _uiState.value.store.settings
+        return ScrobbleTargets(lastFm = s.scrobbleEnabled, listenBrainz = s.listenBrainzEnabled)
+    }
+
+    private fun updateScrobbleQueueCount() {
+        val count = scrobbleManager.queuedCount()
+        _uiState.update { it.copy(scrobbleQueueCount = count) }
+    }
+
+    private fun refreshCacheStats() {
+        _uiState.update {
+            it.copy(
+                audioCacheCount = audioCache.cacheCount(),
+                audioCacheBytes = audioCache.cacheBytes(),
+                lyricsCacheCount = lyricsRepository.count(),
+                scrobbleQueueCount = scrobbleManager.queuedCount(),
+            )
         }
     }
 
@@ -549,6 +881,38 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadMusicFeed() {
+        if (OfflineMode.enabled) {
+            // Offline-first: build the feed from downloads, cache, and local imports.
+            val pool = (audioCache.downloadedTracks() + audioCache.cachedTracks() + _uiState.value.store.localTracks)
+                .distinctBy { it.id }
+            _uiState.update { state ->
+                val hasCurrent = state.currentTrack != null
+                val nextQueue = if (hasCurrent) state.queue else pool
+                val nextTrack = if (hasCurrent) state.currentTrack else pool.firstOrNull()
+                if (!hasCurrent && nextTrack != null) {
+                    audioCache.findFile(nextTrack.id)?.let { file ->
+                        audioEngine.loadTrack(
+                            nextTrack,
+                            autoPlay = false,
+                            startMs = 0L,
+                            overrideUrl = Uri.fromFile(file).toString(),
+                        )
+                    } ?: if (nextTrack.source == TrackSource.LOCAL) {
+                        audioEngine.loadTrack(nextTrack, autoPlay = false, startMs = 0L)
+                    } else Unit
+                    fetchLyricsFor(nextTrack)
+                }
+                state.copy(
+                    feedTracks = pool.take(30),
+                    queue = nextQueue,
+                    currentTrack = nextTrack,
+                    durationMs = nextTrack?.durationMs ?: state.durationMs,
+                    isLoadingMusic = false,
+                    loadError = null,
+                )
+            }
+            return
+        }
         loadYtmShelves()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMusic = true, loadError = null) }
@@ -582,15 +946,32 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun fetchLyricsFor(track: Track) {
         lyricsJob?.cancel()
-        _uiState.update { it.copy(lyrics = emptyList(), loadingLyrics = true, lyricOffsetMs = 0L) }
+        val knownOffset = lyricsRepository.getOffset(track.id)
+        _uiState.update {
+            it.copy(
+                lyrics = emptyList(),
+                loadingLyrics = true,
+                lyricOffsetMs = knownOffset,
+                lyricsProvider = null,
+            )
+        }
         lyricsJob = viewModelScope.launch {
-            val lines = MusicApi.fetchSyncedLyrics(track.title, track.artist, track.durationMs)
+            val videoId = track.youtubeVideoId
+            val result = lyricsRepository.fetch(track) {
+                if (videoId.isNullOrBlank()) {
+                    null
+                } else {
+                    ytmClient.fetchYtmTimedLyrics(videoId, track.durationMs).getOrNull()
+                }
+            }
             _uiState.update { st ->
                 if (st.currentTrack?.id == track.id) {
                     st.copy(
-                        lyrics = lines,
+                        lyrics = result.lines,
                         loadingLyrics = false,
-                        lyricsCacheCount = MusicApi.getLyricsCacheCount(),
+                        lyricsProvider = result.provider.takeIf { it.isNotBlank() },
+                        lyricOffsetMs = result.offsetMs,
+                        lyricsCacheCount = lyricsRepository.count(),
                     )
                 } else st
             }
@@ -630,6 +1011,32 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         val resolvedFx = st.store.trackFx[track.id]
             ?: if (st.store.settings.audioFxChain) st.store.globalFx else AudioFx()
         audioEngine.applyFx(resolvedFx)
+        audioEngine.resetRecoveryBudget()
+        consecutiveAutoSkips = 0
+        stallRecoveries = 0
+        stallRecoveriesFor = track.id
+        crossfadeStartedFor = null
+        scrobbleFiredFor = null
+        scrobbleStartedAtMs = System.currentTimeMillis()
+
+        // Cache-first: a downloaded or previously cached copy plays instantly, even offline.
+        if (track.source != TrackSource.LOCAL) {
+            audioCache.findFile(track.id)?.let { file ->
+                playFromCachedFile(track, file, nextQueue, resolvedFx)
+                return
+            }
+        }
+
+        if (OfflineMode.enabled) {
+            showNotice("\"${track.title}\" is not available offline. Download it or disable offline mode.")
+            if (st.store.settings.autoSkipOnError) {
+                consecutiveAutoSkips++
+                autoSkipOffline(track, nextQueue ?: st.queue)
+            }
+            return
+        }
+
+        recordPlayHistory(track)
 
         if (track.source == TrackSource.ITUNES) {
             playFullVersion(track, nextQueue)
@@ -656,6 +1063,52 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         fetchLyricsFor(track)
+        updateNowPlayingScrobble(track)
+    }
+
+    /** Plays a cached/downloaded file directly without touching the network. */
+    private fun playFromCachedFile(track: Track, file: File, nextQueue: List<Track>?, resolvedFx: AudioFx) {
+        streamResolveJob?.cancel()
+        val updated = track.copy(audioUrl = Uri.fromFile(file).toString())
+        recordPlayHistory(track)
+        audioEngine.loadTrack(updated, autoPlay = true, startMs = 0L, overrideUrl = Uri.fromFile(file).toString())
+        _uiState.update {
+            it.copy(
+                currentTrack = updated,
+                queue = if (!nextQueue.isNullOrEmpty()) nextQueue else it.queue,
+                isPlaying = true,
+                isBuffering = false,
+                activeFx = resolvedFx,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                playerNotice = null,
+            )
+        }
+        fetchLyricsFor(track)
+        updateNowPlayingScrobble(track)
+    }
+
+    /** Offline auto-skip: jumps to the next track that actually has a local copy. */
+    private fun autoSkipOffline(track: Track, queue: List<Track>) {
+        val candidates = queue.filter { it.id != track.id && it.source == TrackSource.LOCAL }
+            .ifEmpty { queue.filter { it.id != track.id } }
+        val next = candidates.firstOrNull { candidate ->
+            candidate.source == TrackSource.LOCAL || audioCache.findFile(candidate.id) != null
+        } ?: queue.firstOrNull { it.id != track.id && it.source == TrackSource.LOCAL }
+        if (next != null) {
+            playTrack(next, queue)
+        } else {
+            showNotice("Nothing else is available offline.")
+        }
+    }
+
+    private fun updateNowPlayingScrobble(track: Track) {
+        val targets = scrobbleTargets()
+        if (targets.any) {
+            viewModelScope.launch {
+                scrobbleManager.updateNowPlaying(track, targets)
+            }
+        }
     }
 
     /** Apple chart entries only carry a 30s preview, so play the full YouTube Music song instead. */
@@ -702,6 +1155,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         forceRefresh: Boolean,
         isRefresh: Boolean,
         invalidateAttestation: Boolean = false,
+        autoPlay: Boolean = true,
     ) {
         val videoId = track.youtubeVideoId ?: return
         streamResolveJob?.cancel()
@@ -738,7 +1192,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     audioEngine.loadTrack(
                         track = updatedTrack,
-                        autoPlay = true,
+                        autoPlay = autoPlay,
                         startMs = startMs,
                         overrideUrl = stream.audioUrl,
                         requestHeaders = stream.requestHeaders,
@@ -754,10 +1208,13 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                             state.copy(
                                 currentTrack = updatedTrack,
                                 durationMs = updatedTrack.durationMs,
-                                isPlaying = true,
+                                isPlaying = autoPlay,
                                 streamCacheCount = ytmClient.getStreamCacheSize(),
                             )
                         } else state
+                    }
+                    if (autoPlay && st.store.settings.audioCacheEnabled) {
+                        cacheStreamInBackground(updatedTrack, stream)
                     }
                 }
                 is StreamResolutionResult.Error -> {
@@ -769,8 +1226,31 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     showNotice(res.userMessage)
                     if (res.requiresAuth) {
                         ytmAuthManager.markExpired(res.userMessage)
+                    } else if (st.store.settings.autoSkipOnError && !isRefresh && consecutiveAutoSkips < 5) {
+                        consecutiveAutoSkips++
+                        handleNext()
                     }
                 }
+            }
+        }
+    }
+
+    /** Read-through audio cache: mirrors the resolved stream into the on-device cache. */
+    private fun cacheStreamInBackground(track: Track, stream: com.usic.player.data.ytm.ResolvedStream) {
+        if (!inFlightCaches.add(track.id)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                audioCache.downloadStream(
+                    track = track,
+                    stream = stream,
+                    downloaded = false,
+                    provider = stream.clientUsed.ifBlank { "YouTube Music" },
+                )
+            } catch (_: Exception) {
+                // Cache write failures never interrupt playback.
+            } finally {
+                inFlightCaches.remove(track.id)
+                refreshCacheStats()
             }
         }
     }
@@ -785,8 +1265,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         if (st.isPlaying) {
             audioEngine.pause()
             _uiState.update { it.copy(isPlaying = false) }
+            savePlaybackSnapshot()
         } else {
             audioEngine.play()
+            audioEngine.cancelVolumeFadeAndRestore()
             _uiState.update { it.copy(isPlaying = true) }
         }
     }
@@ -870,7 +1352,12 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun adjustLyricOffset(deltaMs: Long) {
-        _uiState.update { it.copy(lyricOffsetMs = if (deltaMs == 0L) 0L else it.lyricOffsetMs + deltaMs) }
+        val trackId = _uiState.value.currentTrack?.id ?: return
+        val next = if (deltaMs == 0L) 0L else _uiState.value.lyricOffsetMs + deltaMs
+        _uiState.update { it.copy(lyricOffsetMs = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            lyricsRepository.setOffset(trackId, next)
+        }
     }
 
     fun toggleLike(trackId: String) {
@@ -1062,7 +1549,37 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     fun getSpectrumLevels(): FloatArray = audioEngine.getSpectrumLevels()
 
     fun updateSettings(transform: (AppSettingsState) -> AppSettingsState) {
+        val before = _uiState.value.store.settings
         persistStore { it.copy(settings = transform(it.settings)) }
+        val after = _uiState.value.store.settings
+        if (before.offlineMode != after.offlineMode) {
+            OfflineMode.setEnabled(after.offlineMode)
+            if (after.offlineMode) {
+                _uiState.update {
+                    it.copy(searchSuggestions = emptyList(), searchYtmResults = YtmSearchResults())
+                }
+            } else {
+                loadMusicFeed()
+            }
+        }
+        if (before.volumeNormalization != after.volumeNormalization) {
+            audioEngine.setNormalizationEnabled(after.volumeNormalization)
+        }
+        if (before.skipSilence != after.skipSilence) {
+            audioEngine.setSkipSilenceEnabled(after.skipSilence)
+        }
+        if (before.audioCacheLimitMb != after.audioCacheLimitMb) {
+            audioCache.setCacheLimitMb(after.audioCacheLimitMb)
+            refreshCacheStats()
+        }
+        if (before.scrobbleEnabled != after.scrobbleEnabled ||
+            before.listenBrainzEnabled != after.listenBrainzEnabled
+        ) {
+            viewModelScope.launch {
+                scrobbleManager.flushQueue(scrobbleTargets())
+                updateScrobbleQueueCount()
+            }
+        }
     }
 
     fun applyQuickTheme(preset: QuickThemeId) {
@@ -1078,7 +1595,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearLyricsCache() {
-        val count = MusicApi.clearLyricsCache()
+        val count = lyricsRepository.clear()
         _uiState.update { it.copy(lyricsCacheCount = 0) }
         showNotice(if (count > 0) "Cleared $count cached lyric entries." else "Lyrics cache is already empty.")
     }
@@ -1097,10 +1614,23 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     searchYtmResults = YtmSearchResults(),
                     searchAudiusResults = emptyList(),
                     searchItunesResults = emptyList(),
+                    searchLocalResults = emptyList(),
+                    searchSuggestions = emptyList(),
                     searchError = null,
                 )
             } else {
                 it.copy(searchQuery = query)
+            }
+        }
+        suggestionJob?.cancel()
+        if (query.isBlank() || OfflineMode.enabled) return
+        val clean = query.trim()
+        suggestionJob = viewModelScope.launch {
+            delay(280L)
+            val suggestions = runCatching { ytmClient.fetchSearchSuggestions(clean) }
+                .getOrDefault(emptyList())
+            if (_uiState.value.searchQuery.trim() == clean) {
+                _uiState.update { it.copy(searchSuggestions = suggestions) }
             }
         }
     }
@@ -1120,6 +1650,28 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         persistStore { st ->
             st.copy(searchHistory = (listOf(clean) + st.searchHistory.filterNot { it == clean }).take(8))
         }
+        if (OfflineMode.enabled) {
+            // Offline search scans the on-device pool: downloads, imports, and liked songs.
+            val needle = clean.lowercase()
+            val local = _uiState.value.allTracks.filter {
+                it.title.lowercase().contains(needle) || it.artist.lowercase().contains(needle) ||
+                    it.album.lowercase().contains(needle)
+            }
+            _uiState.update {
+                it.copy(
+                    searchQuery = clean,
+                    searchLoading = false,
+                    searchYtmResults = YtmSearchResults(),
+                    searchAudiusResults = emptyList(),
+                    searchItunesResults = emptyList(),
+                    searchLocalResults = local.take(30),
+                    searchError = if (local.isEmpty()) {
+                        "Offline — no on-device matches. Connect to search the web."
+                    } else null,
+                )
+            }
+            return
+        }
         val activeFilter = _uiState.value.searchYtmFilter
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(searchQuery = clean, searchLoading = true, searchError = null) }
@@ -1135,6 +1687,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         searchYtmResults = ytm,
                         searchAudiusResults = aud,
                         searchItunesResults = itn,
+                        searchLocalResults = emptyList(),
                         searchLoading = false,
                         searchError = if (ytm.isEmpty() && aud.isEmpty() && itn.isEmpty()) ytm.error else null,
                     )
@@ -1244,19 +1797,207 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportBackupJson(): String = storage.exportJson(_uiState.value.store)
+    fun exportBackupJson(): String {
+        // Never export scrobble credentials: they live in a dedicated private file.
+        return storage.exportJson(_uiState.value.store)
+    }
 
     fun importBackupJson(raw: String): Boolean {
         val parsed = storage.importJson(raw, _uiState.value.store) ?: return false
         persistStore { parsed }
         audioEngine.applyEq(parsed.eq)
         audioEngine.applyFx(parsed.globalFx)
+        audioEngine.setNormalizationEnabled(parsed.settings.volumeNormalization)
+        audioEngine.setSkipSilenceEnabled(parsed.settings.skipSilence)
+        OfflineMode.setEnabled(parsed.settings.offlineMode)
+        audioCache.setCacheLimitMb(parsed.settings.audioCacheLimitMb)
         _uiState.update { it.copy(activeFx = parsed.globalFx) }
         return true
     }
 
+    // ---------- Phase A: sleep timer ----------
+
+    fun setSleepTimerMinutes(minutes: Int?) {
+        val next = minutes?.let { SleepTimerController.forMinutes(it) } ?: SleepTimerState()
+        _uiState.update { it.copy(sleepTimer = next) }
+        showNotice(
+            if (minutes != null) {
+                "Sleep timer set for $minutes min · ${SleepTimerController.formatRemaining(next.remainingMs(System.currentTimeMillis()))} left."
+            } else {
+                "Sleep timer off."
+            },
+        )
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        _uiState.update { it.copy(sleepTimer = SleepTimerController.atEndOfTrack()) }
+        showNotice("Sleep timer will pause at the end of this track.")
+    }
+
+    // ---------- Phase B: radio, voting, scrobble login ----------
+
+    /** Starts a YouTube Music radio mix seeded by [track] and replaces the queue with it. */
+    fun startRadio(track: Track) {
+        val videoId = track.youtubeVideoId
+        if (videoId.isNullOrBlank()) {
+            showNotice("Radio needs a YouTube Music track.")
+            return
+        }
+        if (OfflineMode.enabled) {
+            showNotice("Radio needs an internet connection.")
+            return
+        }
+        _uiState.update { it.copy(radioLoading = true) }
+        viewModelScope.launch {
+            ytmClient.fetchRadio(videoId).fold(
+                onSuccess = { radioTracks ->
+                    _uiState.update { it.copy(radioLoading = false) }
+                    if (radioTracks.isEmpty()) {
+                        showNotice("YouTube Music returned no radio tracks.")
+                        return@launch
+                    }
+                    val queue = (listOf(track) + radioTracks.filterNot { it.id == track.id }).distinctBy { it.id }
+                    playTrack(track, queue)
+                    showNotice("Radio started · ${queue.size} tracks queued.")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(radioLoading = false) }
+                    showNotice(err.message ?: "Could not start radio.")
+                },
+            )
+        }
+    }
+
+    /** Rates the current track on YouTube Music: like / dislike / remove rating. */
+    fun voteCurrentTrack(like: Boolean?) {
+        val track = _uiState.value.currentTrack
+        val videoId = track?.youtubeVideoId
+        if (track == null || videoId.isNullOrBlank()) {
+            showNotice("Only YouTube Music tracks can be rated.")
+            return
+        }
+        viewModelScope.launch {
+            ytmClient.voteTrack(videoId, like).fold(
+                onSuccess = {
+                    _uiState.update { st ->
+                        st.copy(
+                            ytmVoteLikedIds = (st.ytmVoteLikedIds - track.id).let {
+                                if (like == true) it + track.id else it
+                            },
+                            ytmVoteDislikedIds = (st.ytmVoteDislikedIds - track.id).let {
+                                if (like == false) it + track.id else it
+                            },
+                        )
+                    }
+                    showNotice(
+                        when (like) {
+                            true -> "Liked on YouTube Music."
+                            false -> "Disliked on YouTube Music."
+                            null -> "Rating removed on YouTube Music."
+                        },
+                    )
+                },
+                onFailure = { showNotice(it.message ?: "YouTube Music rating failed.") },
+            )
+        }
+    }
+
+    fun loginLastFm(username: String, password: String, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            scrobbleManager.loginLastFm(username, password).fold(
+                onSuccess = { key ->
+                    updateSettings { it.copy(scrobbleEnabled = true, lastFmUsername = username) }
+                    onDone(true, "Signed in to Last.fm.")
+                },
+                onFailure = { onDone(false, it.message ?: "Last.fm sign-in failed.") },
+            )
+        }
+    }
+
+    fun loginListenBrainz(token: String, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            scrobbleManager.loginListenBrainz(token).fold(
+                onSuccess = { name ->
+                    updateSettings { it.copy(listenBrainzEnabled = true) }
+                    onDone(true, if (name.isBlank()) "ListenBrainz connected." else "Signed in as $name.")
+                },
+                onFailure = { onDone(false, it.message ?: "ListenBrainz connection failed.") },
+            )
+        }
+    }
+
+    fun signOutScrobble() {
+        scrobbleManager.clearCredentials()
+        updateSettings { it.copy(scrobbleEnabled = false, listenBrainzEnabled = false, lastFmUsername = "") }
+        updateScrobbleQueueCount()
+        showNotice("Scrobbling disconnected.")
+    }
+
+    fun scrobbleCredentialsStatus(): ScrobbleManagerCredentialsStatus {
+        val creds = scrobbleManager.credentials
+        return ScrobbleManagerCredentialsStatus(
+            lastFm = creds.hasLastFm,
+            lastFmUsername = creds.lastFmUsername,
+            listenBrainz = creds.hasListenBrainz,
+        )
+    }
+
+    // ---------- Phase C: downloads + cache management ----------
+
+    fun enqueueDownload(track: Track) {
+        if (OfflineMode.enabled) {
+            showNotice("Turn off offline mode before downloading.")
+            return
+        }
+        val queued = downloadManager.enqueue(track)
+        showNotice(
+            if (queued) "Queued \"${track.title}\" for download." else "\"${track.title}\" is already downloaded or queued.",
+        )
+        refreshCacheStats()
+    }
+
+    fun removeDownloadedTrack(trackId: String) {
+        val removed = audioCache.remove(trackId)
+        downloadManager.refreshAfterDelete()
+        refreshCacheStats()
+        showNotice(if (removed) "Download removed." else "No download found for this track.")
+    }
+
+    fun clearDownloadQueue() {
+        downloadManager.clearQueue()
+        showNotice("Pending downloads cancelled.")
+    }
+
+    fun clearAudioCache() {
+        val count = audioCache.clearCache()
+        refreshCacheStats()
+        showNotice(if (count > 0) "Cleared $count cached streams." else "Audio cache is already empty.")
+    }
+
+    fun clearDownloads() {
+        val count = audioCache.clearDownloads()
+        downloadManager.refreshAfterDelete()
+        refreshCacheStats()
+        showNotice(if (count > 0) "Removed $count downloads." else "No downloads yet.")
+    }
+
+    fun clearAllAudioStorage() {
+        audioCache.clearAll()
+        downloadManager.refreshAfterDelete()
+        refreshCacheStats()
+        showNotice("Cleared all cached audio and downloads.")
+    }
+
+    // ---------- Phase A: history management ----------
+
+    fun clearPlayHistory() {
+        persistStore { it.copy(playHistory = emptyList(), playCounts = emptyMap()) }
+        showNotice("Play history cleared.")
+    }
+
     override fun onCleared() {
         super.onCleared()
+        savePlaybackSnapshot()
         clockJob?.cancel()
         lyricsJob?.cancel()
         streamResolveJob?.cancel()
@@ -1264,6 +2005,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         browseJob?.cancel()
         ytmFeedJob?.cancel()
         ytmMoodJob?.cancel()
+        suggestionJob?.cancel()
+        preloadJob?.cancel()
         // Shared audioEngine stays alive inside UtmusicApplication / UtmusicPlaybackService for background playback.
     }
 }
+
+data class ScrobbleManagerCredentialsStatus(
+    val lastFm: Boolean,
+    val lastFmUsername: String,
+    val listenBrainz: Boolean,
+)

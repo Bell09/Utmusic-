@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.hls.DefaultHlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -36,6 +37,13 @@ import com.usic.player.data.ytm.SabrStreamHandle
 import com.usic.player.data.ytm.StreamTransport
 import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -51,6 +59,11 @@ class UsicAudioEngine(context: Context) {
     private var reverb: PresetReverb? = null
     private var virtualizer: Virtualizer? = null
     private val spectrumProcessor = SpectrumAudioProcessor()
+    private val normalizationProcessor = NormalizationAudioProcessor()
+    private val silenceSkippingProcessor = SilenceSkippingAudioProcessor().apply { setEnabled(false) }
+    private val recoveryBudget = PlaybackRecoveryBudget()
+    private val fadeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var volumeFadeJob: Job? = null
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     private var currentFx = AudioFx()
@@ -73,6 +86,59 @@ class UsicAudioEngine(context: Context) {
     var onPrevCommand: (() -> Unit)? = null
 
     fun getSpectrumLevels(): FloatArray = spectrumProcessor.getSpectrumSnapshot()
+
+    fun setNormalizationEnabled(enabled: Boolean) {
+        normalizationProcessor.setEnabled(enabled)
+    }
+
+    @OptIn(UnstableApi::class)
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        silenceSkippingProcessor.setEnabled(enabled)
+    }
+
+    fun resetRecoveryBudget() {
+        recoveryBudget.reset()
+    }
+
+    fun recoveryAttemptsRemaining(): Int = recoveryBudget.remaining()
+
+    /** Smoothly ramps ExoPlayer's gain to [targetFraction] of the user volume. */
+    fun fadeVolumeTo(targetFraction: Float, durationMs: Long, onComplete: (() -> Unit)? = null) {
+        val exo = player
+        if (exo == null) {
+            onComplete?.invoke()
+            return
+        }
+        volumeFadeJob?.cancel()
+        val target = (masterVolume * targetFraction.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (durationMs <= 0L) {
+            exo.volume = target
+            onComplete?.invoke()
+            return
+        }
+        volumeFadeJob = fadeScope.launch {
+            val start = exo.volume
+            val steps = maxOf(1, (durationMs / 40L).toInt())
+            for (i in 1..steps) {
+                if (!isActive) return@launch
+                exo.volume = start + (target - start) * (i.toFloat() / steps)
+                delay(40L)
+            }
+            onComplete?.invoke()
+        }
+    }
+
+    fun fadeInCurrent(durationMs: Long = 700L) {
+        val exo = player ?: return
+        volumeFadeJob?.cancel()
+        exo.volume = 0f
+        fadeVolumeTo(1f, durationMs)
+    }
+
+    fun cancelVolumeFadeAndRestore() {
+        volumeFadeJob?.cancel()
+        player?.volume = masterVolume
+    }
 
     @OptIn(UnstableApi::class)
     fun getOrCreatePlayer(): ExoPlayer {
@@ -100,7 +166,7 @@ class UsicAudioEngine(context: Context) {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(spectrumProcessor))
+                    .setAudioProcessors(arrayOf(spectrumProcessor, normalizationProcessor, silenceSkippingProcessor))
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
@@ -181,6 +247,12 @@ class UsicAudioEngine(context: Context) {
                                 maxRefreshAttempts = MAX_STREAM_REFRESH_ATTEMPTS,
                                 attestationRefreshAttempted = attestationRefreshAttempted,
                             )
+                        if (decision.recovery != PlaybackRecovery.REPORT_ERROR && !recoveryBudget.acquire()) {
+                            onPlayStateChange?.invoke(false)
+                            stopSabrInput()
+                            onError?.invoke("Playback recovery limit reached. Tap play to try again.")
+                            return
+                        }
                         when (decision.recovery) {
                             PlaybackRecovery.REFRESH_ATTESTATION -> {
                                 if (track != null) {
@@ -265,6 +337,8 @@ class UsicAudioEngine(context: Context) {
         stopSabrInput()
 
         val exo = getOrCreatePlayer()
+        volumeFadeJob?.cancel()
+        exo.volume = masterVolume
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -524,6 +598,7 @@ class UsicAudioEngine(context: Context) {
     }
 
     fun release() {
+        volumeFadeJob?.cancel()
         stopSabrInput()
         spectrumProcessor.clearSpectrum()
         releaseEffects()
