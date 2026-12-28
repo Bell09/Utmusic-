@@ -1,5 +1,6 @@
 package com.usic.player.data.ytm
 
+import android.content.Context
 import com.usic.player.data.AppHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -24,6 +25,7 @@ class YouTubeMusicClient(
     private val credentialsProvider: () -> YtmSessionCredentials?,
     private val onSessionExpired: (String) -> Unit,
     val streamCache: StreamUrlCache = StreamUrlCache(),
+    private val appContext: Context? = null,
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -48,40 +50,12 @@ class YouTubeMusicClient(
         sendCookies = true,
     )
 
-    private val playerProfiles = listOf(
-        InnerTubeProfile(
-            name = "IOS",
-            clientName = "IOS",
-            clientVersion = "20.10.4",
-            headerId = "5",
-            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
-            host = "https://www.youtube.com",
-            extraFields = mapOf(
-                "deviceMake" to "Apple",
-                "deviceModel" to "iPhone16,2",
-                "osName" to "iPhone",
-                "osVersion" to "18.3.2.22D82",
-            ),
-            sendCookies = false,
-        ),
-        InnerTubeProfile(
-            name = "ANDROID_VR",
-            clientName = "ANDROID_VR",
-            clientVersion = "1.62.27",
-            headerId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            host = "https://www.youtube.com",
-            extraFields = mapOf(
-                "deviceMake" to "Oculus",
-                "deviceModel" to "Quest 3",
-                "osName" to "Android",
-                "osVersion" to "12L",
-                "androidSdkVersion" to 32,
-            ),
-            sendCookies = false,
-        ),
-        webRemixProfile,
-    )
+    private val streamsLazy = lazy {
+        val context = appContext?.applicationContext
+            ?: error("Android application context is required to resolve streams.")
+        InnerTubeXStreams(context, credentialsProvider)
+    }
+    private val streams by streamsLazy
 
     private data class HttpResult(
         val code: Int,
@@ -390,53 +364,18 @@ class YouTubeMusicClient(
             streamCache.invalidate(cleanId)
         }
 
-        var lastError: StreamResolutionResult.Error? = null
+        val result = streams.resolve(cleanId)
+        if (result is StreamResolutionResult.Success) streamCache.put(result.stream)
+        return result
+    }
 
-        for (profile in playerProfiles) {
-            val res = postInnerTube(
-                endpoint = "player",
-                bodyPayload = mapOf(
-                    "videoId" to cleanId,
-                    "contentCheckOk" to true,
-                    "racyCheckOk" to true,
-                ),
-                profile = profile,
-                requireAuth = false,
-                maxRetries = 1,
-            )
-            val body = res.body
-            if (body == null) {
-                lastError = StreamResolutionResult.Error(
-                    reason = res.errorMessage ?: "NETWORK_ERROR",
-                    userMessage = "Could not reach YouTube Music to resolve this stream.",
-                    retryable = true,
-                )
-                continue
-            }
+    /** Clears cached stream URLs and any WebView PO-token attestation after session changes. */
+    suspend fun invalidatePoTokenAttestation() {
+        if (streamsLazy.isInitialized()) streams.invalidatePoTokenAttestation()
+    }
 
-            when (val parsed = InnerTubeParser.parsePlayerStream(cleanId, body, profile.name)) {
-                is StreamResolutionResult.Success -> {
-                    val enriched = parsed.stream.copy(
-                        requestHeaders = mapOf("User-Agent" to profile.userAgent),
-                    )
-                    streamCache.put(enriched)
-                    return StreamResolutionResult.Success(enriched)
-                }
-                is StreamResolutionResult.Error -> {
-                    lastError = parsed
-                    // If the video explicitly requires sign-in and we haven't tried WEB_REMIX yet, keep going.
-                    if (!parsed.retryable && profile == webRemixProfile) {
-                        return parsed
-                    }
-                }
-            }
-        }
-
-        return lastError ?: StreamResolutionResult.Error(
-            reason = "UNRESOLVED",
-            userMessage = "Could not resolve a playable audio stream for this track.",
-            retryable = true,
-        )
+    suspend fun close() {
+        if (streamsLazy.isInitialized()) streams.close()
     }
 
     fun getStreamCacheSize(): Int = streamCache.size()

@@ -29,6 +29,7 @@ class YouTubeAuthManager(context: Context) {
     val client: YouTubeMusicClient = YouTubeMusicClient(
         credentialsProvider = { activeCredentials },
         onSessionExpired = { reason -> markExpired(reason) },
+        appContext = appContext,
     )
 
     fun getActiveProfile(): YtmAccountProfile? = activeCredentials?.profile
@@ -80,11 +81,20 @@ class YouTubeAuthManager(context: Context) {
                 val verified = candidate.copy(lastVerifiedMs = now, profile = profile)
                 activeCredentials = verified
                 vault.save(verified)
+                // Streams and PO tokens are bound to the previous session identity;
+                // InnerTubeXStreams syncs the new fingerprint before its next extraction.
+                client.clearStreamCache()
+                runCatching { client.invalidatePoTokenAttestation() }
                 _authStatus.value = YtmAuthStatus.Authenticated(account = profile, lastVerifiedMs = now)
                 Result.success(profile)
             },
             onFailure = { err ->
+                val hadSession = activeCredentials != null
                 activeCredentials = null
+                if (hadSession) {
+                    client.clearStreamCache()
+                    runCatching { client.invalidatePoTokenAttestation() }
+                }
                 _authStatus.value = YtmAuthStatus.Error(
                     err.message ?: "Could not verify your YouTube Music session.",
                 )
@@ -145,6 +155,7 @@ class YouTubeAuthManager(context: Context) {
         activeCredentials = null
         vault.clear()
         client.clearStreamCache()
+        runCatching { client.invalidatePoTokenAttestation() }
         _authStatus.value = YtmAuthStatus.SignedOut
         withContext(Dispatchers.Main) {
             runCatching {

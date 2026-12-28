@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.usic.player.UtmusicApplication
+import com.usic.player.data.AppleTrackMatcher
 import com.usic.player.data.MusicApi
 import com.usic.player.data.UsicStorage
 import com.usic.player.data.ytm.StreamResolutionResult
@@ -207,6 +208,17 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.onStreamRefreshNeeded = { track, resumePosMs ->
             showNotice("Refreshing stream URL…")
             resolveAndPlayYouTubeTrack(track, nextQueue = null, startMs = resumePosMs, forceRefresh = true, isRefresh = true)
+        }
+        audioEngine.onAttestationRefreshNeeded = { track, resumePosMs ->
+            showNotice("Refreshing stream authorization…")
+            resolveAndPlayYouTubeTrack(
+                track,
+                nextQueue = null,
+                startMs = resumePosMs,
+                forceRefresh = true,
+                isRefresh = true,
+                invalidateAttestation = true,
+            )
         }
 
         viewModelScope.launch {
@@ -546,7 +558,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 val nextQueue = if (hasCurrent) state.queue else feed.tracks
                 val nextTrack = if (hasCurrent) state.currentTrack else feed.tracks.firstOrNull()
                 if (!hasCurrent && nextTrack != null) {
-                    audioEngine.loadTrack(nextTrack, autoPlay = false, startMs = 0L)
+                    // A preview entry is resolved to the full song when play is pressed.
+                    if (nextTrack.source != TrackSource.ITUNES) audioEngine.loadTrack(nextTrack, autoPlay = false, startMs = 0L)
                     fetchLyricsFor(nextTrack)
                 }
                 state.copy(
@@ -618,6 +631,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             ?: if (st.store.settings.audioFxChain) st.store.globalFx else AudioFx()
         audioEngine.applyFx(resolvedFx)
 
+        if (track.source == TrackSource.ITUNES) {
+            playFullVersion(track, nextQueue)
+            return
+        }
+
         if (track.source == TrackSource.YOUTUBE && !track.youtubeVideoId.isNullOrBlank()) {
             resolveAndPlayYouTubeTrack(track, nextQueue = nextQueue, startMs = 0L, forceRefresh = false, isRefresh = false)
             return
@@ -640,12 +658,50 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         fetchLyricsFor(track)
     }
 
+    /** Apple chart entries only carry a 30s preview, so play the full YouTube Music song instead. */
+    private fun playFullVersion(preview: Track, nextQueue: List<Track>?) {
+        streamResolveJob?.cancel()
+        streamResolveJob = viewModelScope.launch {
+            val seenVideoIds = HashSet<String>()
+            var selected: Track? = null
+            for (query in AppleTrackMatcher.queryVariants(preview.title, preview.artist)) {
+                val results = ytmClient.search(query, YtmSearchFilter.SONGS).songs
+                val candidates = results.filter { song ->
+                    val videoId = song.youtubeVideoId
+                    !videoId.isNullOrBlank() && seenVideoIds.add(videoId)
+                }
+                val best = AppleTrackMatcher.selectBest(preview, candidates)
+                if (best != null) {
+                    selected = best.track
+                    break
+                }
+            }
+            val match = selected
+            if (match == null) {
+                showNotice("Couldn't find a matching full song on YouTube Music.")
+                return@launch
+            }
+            // Keep the preview's id so queue position, likes and pins still line up.
+            val full = preview.copy(
+                youtubeVideoId = match.youtubeVideoId,
+                durationMs = match.durationMs,
+                audioUrl = null,
+                source = TrackSource.YOUTUBE,
+                qualityLabel = "YouTube Music",
+            )
+            val queue = (nextQueue?.takeIf { it.isNotEmpty() } ?: _uiState.value.queue)
+                .map { if (it.id == full.id) full else it }
+            playTrack(full, queue)
+        }
+    }
+
     private fun resolveAndPlayYouTubeTrack(
         track: Track,
         nextQueue: List<Track>?,
         startMs: Long,
         forceRefresh: Boolean,
         isRefresh: Boolean,
+        invalidateAttestation: Boolean = false,
     ) {
         val videoId = track.youtubeVideoId ?: return
         streamResolveJob?.cancel()
@@ -670,6 +726,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         streamResolveJob = viewModelScope.launch {
+            if (invalidateAttestation) {
+                runCatching { ytmClient.invalidatePoTokenAttestation() }
+            }
             when (val res = ytmClient.resolveAudioStream(videoId, forceRefresh = forceRefresh)) {
                 is StreamResolutionResult.Success -> {
                     val stream = res.stream
@@ -684,6 +743,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         overrideUrl = stream.audioUrl,
                         requestHeaders = stream.requestHeaders,
                         isRefresh = isRefresh,
+                        rangeChunkBytes = stream.rangeChunkBytes,
+                        contentLength = stream.contentLength,
+                        transport = stream.transport,
+                        mimeType = stream.mimeType,
+                        sabr = stream.sabr,
                     )
                     _uiState.update { state ->
                         if (state.currentTrack?.id == track.id) {
@@ -714,6 +778,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePlayPause() {
         val st = _uiState.value
         if (st.currentTrack == null) return
+        if (!st.isPlaying && st.currentTrack.source == TrackSource.ITUNES) {
+            playTrack(st.currentTrack)
+            return
+        }
         if (st.isPlaying) {
             audioEngine.pause()
             _uiState.update { it.copy(isPlaying = false) }

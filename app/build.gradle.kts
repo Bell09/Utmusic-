@@ -20,7 +20,10 @@ fun readDotEnvValue(key: String): String {
 
 android {
     namespace = "com.usic.player"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.aistudio.usicplayer.kxmzqr"
@@ -63,6 +66,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
+        isCoreLibraryDesugaringEnabled = true
     }
 
     buildFeatures {
@@ -106,7 +110,12 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.haze)
+    implementation(libs.innertubex)
+    implementation(libs.ktor.client.okhttp)
+
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)
