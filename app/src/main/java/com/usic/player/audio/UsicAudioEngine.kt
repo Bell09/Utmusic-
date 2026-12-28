@@ -10,17 +10,22 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.DefaultHlsDataSourceFactory
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -28,8 +33,17 @@ import com.usic.player.model.AudioFx
 import com.usic.player.model.EQ_FREQUENCIES
 import com.usic.player.model.EqSettings
 import com.usic.player.model.EqualizerMode
+import com.usic.player.data.ytm.SabrStreamHandle
+import com.usic.player.data.ytm.StreamTransport
 import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -45,6 +59,11 @@ class UsicAudioEngine(context: Context) {
     private var reverb: PresetReverb? = null
     private var virtualizer: Virtualizer? = null
     private val spectrumProcessor = SpectrumAudioProcessor()
+    private val normalizationProcessor = NormalizationAudioProcessor()
+    private val silenceSkippingProcessor = SilenceSkippingAudioProcessor().apply { setEnabled(false) }
+    private val recoveryBudget = PlaybackRecoveryBudget()
+    private val fadeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var volumeFadeJob: Job? = null
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     private var currentFx = AudioFx()
@@ -52,16 +71,74 @@ class UsicAudioEngine(context: Context) {
     private var masterVolume = 0.85f
     private var activeTrack: Track? = null
     private var refreshAttempts = 0
+    private var attestationRefreshAttempted = false
+    private var activeSabrInput: SabrInputStream? = null
+    @Volatile
+    private var lastPlaybackPositionMs = 0L
 
     var onEnded: (() -> Unit)? = null
     var onPlayStateChange: ((Boolean) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
     var onBufferingChange: ((Boolean) -> Unit)? = null
     var onStreamRefreshNeeded: ((track: Track, resumePositionMs: Long) -> Unit)? = null
+    var onAttestationRefreshNeeded: ((track: Track, resumePositionMs: Long) -> Unit)? = null
     var onNextCommand: (() -> Unit)? = null
     var onPrevCommand: (() -> Unit)? = null
 
     fun getSpectrumLevels(): FloatArray = spectrumProcessor.getSpectrumSnapshot()
+
+    fun setNormalizationEnabled(enabled: Boolean) {
+        normalizationProcessor.setEnabled(enabled)
+    }
+
+    @OptIn(UnstableApi::class)
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        silenceSkippingProcessor.setEnabled(enabled)
+    }
+
+    fun resetRecoveryBudget() {
+        recoveryBudget.reset()
+    }
+
+    fun recoveryAttemptsRemaining(): Int = recoveryBudget.remaining()
+
+    /** Smoothly ramps ExoPlayer's gain to [targetFraction] of the user volume. */
+    fun fadeVolumeTo(targetFraction: Float, durationMs: Long, onComplete: (() -> Unit)? = null) {
+        val exo = player
+        if (exo == null) {
+            onComplete?.invoke()
+            return
+        }
+        volumeFadeJob?.cancel()
+        val target = (masterVolume * targetFraction.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (durationMs <= 0L) {
+            exo.volume = target
+            onComplete?.invoke()
+            return
+        }
+        volumeFadeJob = fadeScope.launch {
+            val start = exo.volume
+            val steps = maxOf(1, (durationMs / 40L).toInt())
+            for (i in 1..steps) {
+                if (!isActive) return@launch
+                exo.volume = start + (target - start) * (i.toFloat() / steps)
+                delay(40L)
+            }
+            onComplete?.invoke()
+        }
+    }
+
+    fun fadeInCurrent(durationMs: Long = 700L) {
+        val exo = player ?: return
+        volumeFadeJob?.cancel()
+        exo.volume = 0f
+        fadeVolumeTo(1f, durationMs)
+    }
+
+    fun cancelVolumeFadeAndRestore() {
+        volumeFadeJob?.cancel()
+        player?.volume = masterVolume
+    }
 
     @OptIn(UnstableApi::class)
     fun getOrCreatePlayer(): ExoPlayer {
@@ -89,7 +166,7 @@ class UsicAudioEngine(context: Context) {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(spectrumProcessor))
+                    .setAudioProcessors(arrayOf(spectrumProcessor, normalizationProcessor, silenceSkippingProcessor))
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
@@ -117,6 +194,7 @@ class UsicAudioEngine(context: Context) {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         if (isPlaying) {
                             refreshAttempts = 0
+                            attestationRefreshAttempted = false
                         }
                         onPlayStateChange?.invoke(isPlaying)
                     }
@@ -129,6 +207,16 @@ class UsicAudioEngine(context: Context) {
                         }
                     }
 
+                    override fun onPositionDiscontinuity(
+                        oldPosition: Player.PositionInfo,
+                        newPosition: Player.PositionInfo,
+                        reason: Int,
+                    ) {
+                        val pos = newPosition.positionMs.coerceAtLeast(0L)
+                        lastPlaybackPositionMs = pos
+                        activeSabrInput?.updatePlaybackPosition(pos)
+                    }
+
                     override fun onAudioSessionIdChanged(audioSessionId: Int) {
                         if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != attachedSessionId) {
                             attachAudioEffects(audioSessionId)
@@ -137,33 +225,60 @@ class UsicAudioEngine(context: Context) {
 
                     override fun onPlayerError(error: PlaybackException) {
                         val track = activeTrack
-                        val shouldRefresh = track?.source == TrackSource.YOUTUBE &&
-                            !track.youtubeVideoId.isNullOrBlank() &&
-                            refreshAttempts < MAX_STREAM_REFRESH_ATTEMPTS &&
-                            (
-                                error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
-                                )
-                        if (shouldRefresh && track != null) {
-                            refreshAttempts++
-                            val pos = exo.currentPosition.coerceAtLeast(0L)
-                            onStreamRefreshNeeded?.invoke(track, pos)
+                        val kind =
+                            when (error.errorCode) {
+                                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> PlaybackFailureKind.BAD_HTTP_STATUS
+                                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> PlaybackFailureKind.FILE_NOT_FOUND
+                                PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> PlaybackFailureKind.IO_UNSPECIFIED
+                                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                                    PlaybackFailureKind.NETWORK_CONNECTION
+                                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                                    PlaybackFailureKind.NETWORK_TIMEOUT
+                                PlaybackException.ERROR_CODE_DECODING_FAILED -> PlaybackFailureKind.DECODING
+                                else -> PlaybackFailureKind.OTHER
+                            }
+                        val decision =
+                            PlaybackFailurePolicy.decide(
+                                kind = kind,
+                                isYouTubeTrack = track?.source == TrackSource.YOUTUBE,
+                                hasVideoId = !track?.youtubeVideoId.isNullOrBlank(),
+                                thrown = error,
+                                refreshAttempts = refreshAttempts,
+                                maxRefreshAttempts = MAX_STREAM_REFRESH_ATTEMPTS,
+                                attestationRefreshAttempted = attestationRefreshAttempted,
+                            )
+                        if (decision.recovery != PlaybackRecovery.REPORT_ERROR && !recoveryBudget.acquire()) {
+                            onPlayStateChange?.invoke(false)
+                            stopSabrInput()
+                            onError?.invoke("Playback recovery limit reached. Tap play to try again.")
                             return
                         }
-                        onPlayStateChange?.invoke(false)
-                        val friendly = when (error.errorCode) {
-                            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-                                "Stream URL was rejected or expired. Tap play to retry."
-                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                            -> "Network interrupted while streaming."
-                            PlaybackException.ERROR_CODE_DECODING_FAILED ->
-                                "This audio format could not be decoded on this device."
-                            else -> "Unable to stream this track right now."
+                        when (decision.recovery) {
+                            PlaybackRecovery.REFRESH_ATTESTATION -> {
+                                if (track != null) {
+                                    attestationRefreshAttempted = true
+                                    refreshAttempts++
+                                    val pos = exo.currentPosition.coerceAtLeast(0L)
+                                    stopSabrInput()
+                                    val callback = onAttestationRefreshNeeded ?: onStreamRefreshNeeded
+                                    callback?.invoke(track, pos)
+                                    return
+                                }
+                            }
+                            PlaybackRecovery.REFRESH_STREAM -> {
+                                if (track != null) {
+                                    refreshAttempts++
+                                    val pos = exo.currentPosition.coerceAtLeast(0L)
+                                    stopSabrInput()
+                                    onStreamRefreshNeeded?.invoke(track, pos)
+                                    return
+                                }
+                            }
+                            PlaybackRecovery.REPORT_ERROR -> Unit
                         }
-                        onError?.invoke(friendly)
+                        onPlayStateChange?.invoke(false)
+                        stopSabrInput()
+                        onError?.invoke(decision.message ?: "Unable to stream this track right now.")
                     }
                 })
                 player = exo
@@ -206,53 +321,130 @@ class UsicAudioEngine(context: Context) {
         overrideUrl: String? = null,
         requestHeaders: Map<String, String> = emptyMap(),
         isRefresh: Boolean = false,
+        rangeChunkBytes: Long? = null,
+        contentLength: Long? = null,
+        transport: StreamTransport =
+            if (rangeChunkBytes != null) StreamTransport.BOUNDED_RANGE else StreamTransport.PROGRESSIVE,
+        mimeType: String? = null,
+        sabr: SabrStreamHandle? = null,
     ) {
+        val safeStartMs = startMs.coerceAtLeast(0L)
+        if (!isRefresh) {
+            refreshAttempts = 0
+            attestationRefreshAttempted = false
+        }
+        lastPlaybackPositionMs = safeStartMs
+        stopSabrInput()
+
+        val exo = getOrCreatePlayer()
+        volumeFadeJob?.cancel()
+        exo.volume = masterVolume
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            .apply {
+                track.artworkUrl
+                    ?.takeIf { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }
+                    ?.let { setArtworkUri(Uri.parse(it)) }
+            }
+            .build()
+
+        if (transport == StreamTransport.SABR) {
+            val handle = sabr
+            if (handle == null) {
+                onError?.invoke("No playable SABR stream for this track.")
+                return
+            }
+            activeTrack = track
+            val input =
+                SabrInputStream(
+                    mediaSize = handle.bootstrap.contentLengthBytes ?: contentLength,
+                    expectedDurationMs =
+                        handle.bootstrap.durationMs.takeIf { it > 0L }
+                            ?: track.durationMs.takeIf { it > 0L },
+                    streamFactory = { initialPlayerTimeMs, playbackPositionMs ->
+                        handle.chunkFlow(initialPlayerTimeMs, playbackPositionMs)
+                    },
+                    tempDirectory = appContext.cacheDir,
+                    initialPlayerTimeMs = safeStartMs,
+                )
+            activeSabrInput = input
+            val uri: Uri =
+                overrideUrl?.takeIf { it.startsWith("sabr://") }?.let(Uri::parse)
+                    ?: Uri.parse("sabr://${track.youtubeVideoId ?: track.id}")
+            val mediaItem =
+                MediaItem.Builder()
+                    .setMediaId(track.id)
+                    .setUri(uri)
+                    .setMimeType(mimeType?.takeIf { it.isNotBlank() } ?: handle.bootstrap.mimeType)
+                    .setMediaMetadata(metadata)
+                    .build()
+            val source =
+                ProgressiveMediaSource.Factory(DataSource.Factory { SabrDataSource(input) })
+                    .createMediaSource(mediaItem)
+            exo.setMediaSource(source, safeStartMs)
+            exo.prepare()
+            applyPlaybackParams(exo, currentFx)
+            exo.playWhenReady = autoPlay
+            if (!autoPlay) exo.pause()
+            return
+        }
+
         val url = overrideUrl ?: track.audioUrl
         if (url.isNullOrBlank()) {
             onError?.invoke("No playable stream URL for this track.")
             return
         }
         activeTrack = track
-        if (!isRefresh) {
-            refreshAttempts = 0
-        }
-
-        val exo = getOrCreatePlayer()
         val uri = if (url.startsWith("file://") || url.startsWith("content://") || url.startsWith("http")) {
             Uri.parse(url)
         } else {
             Uri.parse("file://$url")
         }
-
-        val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(track.album)
-            .apply {
-                track.artworkUrl?.takeIf { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }?.let {
-                    setArtworkUri(Uri.parse(it))
-                }
-            }
-            .build()
-
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() }
+            ?: if (transport == StreamTransport.HLS) MimeTypes.APPLICATION_M3U8 else null
         val mediaItem = MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(uri)
+            .apply { if (resolvedMime != null) setMimeType(resolvedMime) }
             .setMediaMetadata(metadata)
             .build()
 
-        if (requestHeaders.isNotEmpty() && url.startsWith("http")) {
+        val isHttp = url.startsWith("http://") || url.startsWith("https://")
+        val needsCustomDataSource =
+            isHttp && (requestHeaders.isNotEmpty() || rangeChunkBytes != null || transport == StreamTransport.HLS)
+        if (needsCustomDataSource) {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent(requestHeaders["User-Agent"] ?: "UtmusicAndroid/1.0")
                 .setDefaultRequestProperties(requestHeaders)
                 .setConnectTimeoutMs(12_000)
                 .setReadTimeoutMs(18_000)
                 .setAllowCrossProtocolRedirects(true)
-            val source: MediaSource = ProgressiveMediaSource.Factory(httpFactory)
-                .createMediaSource(mediaItem)
-            exo.setMediaSource(source, startMs.coerceAtLeast(0L))
+            val source: MediaSource =
+                when (transport) {
+                    StreamTransport.HLS ->
+                        HlsMediaSource.Factory(DefaultHlsDataSourceFactory(httpFactory))
+                            .setAllowChunklessPreparation(true)
+                            .createMediaSource(mediaItem)
+                    StreamTransport.BOUNDED_RANGE -> {
+                        val chunkSize = rangeChunkBytes
+                        if (chunkSize != null) {
+                            ProgressiveMediaSource.Factory(
+                                DataSource.Factory {
+                                    BoundedRangeDataSource(httpFactory.createDataSource(), chunkSize, contentLength)
+                                },
+                            ).createMediaSource(mediaItem)
+                        } else {
+                            ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
+                        }
+                    }
+                    StreamTransport.SABR, StreamTransport.PROGRESSIVE ->
+                        ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
+                }
+            exo.setMediaSource(source, safeStartMs)
         } else {
-            exo.setMediaItem(mediaItem, startMs.coerceAtLeast(0L))
+            exo.setMediaItem(mediaItem, safeStartMs)
         }
 
         exo.prepare()
@@ -261,6 +453,12 @@ class UsicAudioEngine(context: Context) {
         if (!autoPlay) {
             exo.pause()
         }
+    }
+
+    private fun stopSabrInput() {
+        val input = activeSabrInput
+        activeSabrInput = null
+        if (input != null) runCatching { input.close() }
     }
 
     fun play() {
@@ -277,7 +475,11 @@ class UsicAudioEngine(context: Context) {
         val exo = player ?: return
         val dur = exo.duration.takeIf { it > 0 && it != C.TIME_UNSET }
         val clamped = if (dur != null) ms.coerceIn(0L, dur) else ms.coerceAtLeast(0L)
+        val sabr = activeSabrInput
+        sabr?.beginPlaybackSeek(clamped)
+        lastPlaybackPositionMs = clamped
         exo.seekTo(clamped)
+        sabr?.endPlaybackSeek(clamped)
     }
 
     fun setVolume(volume: Float) {
@@ -285,7 +487,12 @@ class UsicAudioEngine(context: Context) {
         player?.volume = masterVolume
     }
 
-    fun getPositionMs(): Long = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    fun getPositionMs(): Long {
+        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        lastPlaybackPositionMs = pos
+        activeSabrInput?.updatePlaybackPosition(pos)
+        return pos
+    }
 
     fun getDurationMs(fallbackMs: Long = 0L): Long {
         val d = player?.duration ?: C.TIME_UNSET
@@ -391,6 +598,8 @@ class UsicAudioEngine(context: Context) {
     }
 
     fun release() {
+        volumeFadeJob?.cancel()
+        stopSabrInput()
         spectrumProcessor.clearSpectrum()
         releaseEffects()
         player?.release()
@@ -399,6 +608,6 @@ class UsicAudioEngine(context: Context) {
     }
 
     private companion object {
-        const val MAX_STREAM_REFRESH_ATTEMPTS = 2
+        const val MAX_STREAM_REFRESH_ATTEMPTS = 3
     }
 }

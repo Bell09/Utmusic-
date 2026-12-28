@@ -51,9 +51,21 @@ sealed interface YtmAuthStatus {
     data class Error(val message: String) : YtmAuthStatus
 }
 
+/** Redacted, header-safe view of an authenticated YouTube Music session. */
+data class SanitizedSession(
+    val cookieHeader: String,
+    val visitorData: String?,
+    val dataSyncId: String?,
+) {
+    override fun toString(): String =
+        "SanitizedSession(cookieCount=${cookieHeader.count { it == '=' }}, " +
+            "hasVisitorData=${visitorData != null}, hasDataSyncId=${dataSyncId != null})"
+}
+
 object YouTubeCookieUtils {
     private val REQUIRED_SAPISID_KEYS = listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
     private val REQUIRED_SID_KEYS = listOf("SID", "__Secure-3PSID", "__Secure-1PSID", "SSID")
+    private const val MAX_SESSION_HEADER_LENGTH = 4096
 
     private val ALLOWED_AUTH_HOST_SUFFIXES = listOf(
         ".google.com",
@@ -111,15 +123,47 @@ object YouTubeCookieUtils {
         return hasApiSid && hasSid
     }
 
-    /** Builds a clean Cookie header stripping control characters. */
+    internal fun isHeaderSafeValue(value: String): Boolean {
+        if (value.isEmpty() || value.length > MAX_SESSION_HEADER_LENGTH) return false
+        return value.all { ch -> ch.code in 0x21..0x7E }
+    }
+
+    /** Builds a clean Cookie header, dropping entries that are not header-safe ASCII. */
     fun sanitizeCookiesForRequest(cookies: Map<String, String>): String {
-        return cookies.entries
-            .filter { (k, v) ->
-                k.isNotBlank() && v.isNotBlank() &&
-                    !k.contains('\r') && !k.contains('\n') &&
-                    !v.contains('\r') && !v.contains('\n')
-            }
-            .joinToString("; ") { (k, v) -> "${k.trim()}=${v.trim()}" }
+        val lengthBudget = StringBuilder()
+        for ((rawKey, rawValue) in cookies) {
+            val key = rawKey.trim()
+            val value = rawValue.trim()
+            if (!isHeaderSafeValue(key) || !isHeaderSafeValue(value)) continue
+            if ('=' in key || ';' in key || ';' in value) continue
+            val addition = if (lengthBudget.isEmpty()) "$key=$value" else "; $key=$value"
+            if (lengthBudget.length + addition.length > MAX_SESSION_HEADER_LENGTH) continue
+            lengthBudget.append(addition)
+        }
+        return lengthBudget.toString()
+    }
+
+    /** Strips unsafe visitorData/dataSyncId values before they reach request headers or the InnerTube session. */
+    fun sanitizeSessionHeaderValue(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return trimmed.takeIf(::isHeaderSafeValue)
+    }
+
+    /**
+     * Produces the exact session state that may be handed to InnerTubeX. Returns null when no
+     * complete, header-safe authenticated session exists.
+     */
+    fun sanitizeSessionCredentials(credentials: YtmSessionCredentials?): SanitizedSession? {
+        if (credentials == null) return null
+        val parsed = parseCookieHeader(credentials.cookieHeader)
+        if (!hasRequiredSessionCookies(parsed)) return null
+        val safeCookie = sanitizeCookiesForRequest(parsed)
+        if (safeCookie.isBlank() || !hasRequiredSessionCookies(parseCookieHeader(safeCookie))) return null
+        return SanitizedSession(
+            cookieHeader = safeCookie,
+            visitorData = sanitizeSessionHeaderValue(credentials.visitorData),
+            dataSyncId = sanitizeSessionHeaderValue(credentials.dataSyncId),
+        )
     }
 
     /**

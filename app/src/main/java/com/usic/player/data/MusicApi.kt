@@ -56,6 +56,18 @@ object MusicApi {
 
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")
 
+    internal fun parseDurationMs(raw: String?): Long? {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        if (':' in clean) {
+            val parts = clean.split(':').mapNotNull { it.toLongOrNull() }
+            if (parts.size == 2) return (parts[0] * 60L + parts[1]).takeIf { it > 0L }?.times(1_000L)
+            if (parts.size == 3) return (parts[0] * 3600L + parts[1] * 60L + parts[2]).takeIf { it > 0L }?.times(1_000L)
+            return null
+        }
+        return clean.toLongOrNull()?.takeIf { it > 0L }
+    }
+
     private fun getString(url: String): String? {
         val req = Request.Builder()
             .url(url)
@@ -126,6 +138,9 @@ object MusicApi {
                 val album = entry["im:collection"]?.jsonObject?.get("im:name")?.jsonObject?.get("label").str()?.trim().orEmpty().ifEmpty { "Single" }
                 val releaseStr = entry["im:releaseDate"]?.jsonObject?.get("label").str()
                 val year = releaseStr?.take(4)?.toIntOrNull() ?: 2025
+                val durationMs =
+                    parseDurationMs(entry["im:duration"]?.jsonObject?.get("label").str())
+                        ?: 30_000L
                 val (c1, c2) = pickPalette(id)
 
                 Track(
@@ -134,7 +149,7 @@ object MusicApi {
                     artist = artist,
                     album = album,
                     year = year,
-                    durationMs = 30_000L,
+                    durationMs = durationMs,
                     moods = inferMoods(genre, "$title $artist"),
                     genre = genre,
                     accent = c1,
@@ -228,6 +243,9 @@ object MusicApi {
                 val genre = r["primaryGenreName"].str().orEmpty().ifEmpty { "Music" }
                 val art = r["artworkUrl100"].str()?.replace("100x100bb", "600x600bb")
                 val year = r["releaseDate"].str()?.take(4)?.toIntOrNull() ?: 2025
+                val durationMs =
+                    r["trackTimeMillis"].str()?.toLongOrNull()?.takeIf { it > 0L }
+                        ?: 30_000L
                 val (c1, c2) = pickPalette(id)
 
                 Track(
@@ -236,7 +254,7 @@ object MusicApi {
                     artist = artist,
                     album = album,
                     year = year,
-                    durationMs = 30_000L,
+                    durationMs = durationMs,
                     moods = inferMoods(genre, title),
                     genre = genre,
                     accent = c1,

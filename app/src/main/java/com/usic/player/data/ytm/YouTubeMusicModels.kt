@@ -1,7 +1,10 @@
 package com.usic.player.data.ytm
 
+import com.metrolist.innertubex.sabr.SabrBootstrap
+import com.metrolist.innertubex.sabr.SabrChunk
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
+import kotlinx.coroutines.flow.Flow
 
 enum class YtmSearchFilter(val label: String, val innerTubeParams: String?) {
     ALL("All", null),
@@ -95,6 +98,33 @@ data class YtmLibraryData(
     val error: String? = null,
 )
 
+enum class StreamTransport {
+    /** Plain HTTP progressive media file. */
+    PROGRESSIVE,
+
+    /** HTTP media read through bounded Range requests. */
+    BOUNDED_RANGE,
+
+    /** HLS playlist + segments played through Media3's HLS source. */
+    HLS,
+
+    /** InnerTubeX SABR adaptive audio transport. */
+    SABR,
+}
+
+/**
+ * Everything the playback engine needs to open a SABR stream. [chunkFlow] builds a fresh
+ * [SabrChunk] flow for each seek/restart using the shared InnerTubeX HTTP client.
+ */
+class SabrStreamHandle(
+    val bootstrap: SabrBootstrap,
+    val tokenSupplier: (suspend () -> ByteArray?)?,
+    val chunkFlow: (initialPlayerTimeMs: Long, playbackPositionMs: () -> Long) -> Flow<SabrChunk>,
+) {
+    override fun toString(): String =
+        "SabrStreamHandle(videoId=${bootstrap.videoId}, contentLengthBytes=${bootstrap.contentLengthBytes})"
+}
+
 data class ResolvedStream(
     val videoId: String,
     val audioUrl: String,
@@ -105,13 +135,19 @@ data class ResolvedStream(
     val clientUsed: String,
     val qualityLabel: String,
     val requestHeaders: Map<String, String> = emptyMap(),
+    /** Non-null when the CDN requires bounded Range requests of at most this size. */
+    val rangeChunkBytes: Long? = null,
+    val contentLength: Long? = null,
+    val transport: StreamTransport = StreamTransport.PROGRESSIVE,
+    val profileId: String = "",
+    val sabr: SabrStreamHandle? = null,
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis(), safetyMarginMs: Long = 5 * 60_000L): Boolean =
         expiresAtMs > 0L && nowMs >= (expiresAtMs - safetyMarginMs)
 
     /** Redacted to avoid logging signed googlevideo URLs containing session parameters. */
     override fun toString(): String =
-        "ResolvedStream(videoId=$videoId, mimeType=$mimeType, bitrateBps=$bitrateBps, " +
+        "ResolvedStream(videoId=$videoId, mimeType=$mimeType, transport=$transport, bitrateBps=$bitrateBps, " +
             "clientUsed=$clientUsed, expiresAtMs=$expiresAtMs)"
 }
 

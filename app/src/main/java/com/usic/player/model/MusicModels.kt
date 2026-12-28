@@ -93,7 +93,7 @@ enum class NavTab { HOME, EXPLORE, LIBRARY, SEARCH, SETTINGS }
 
 enum class RailSection { QUICK_PICKS, EXPLORE, PLAYLISTS, LIBRARY, SEARCH, SETTINGS }
 
-enum class LibTab { SONGS, PLAYLISTS, ARTISTS, ALBUMS, LIKED, LOCAL }
+enum class LibTab { SONGS, PLAYLISTS, ARTISTS, ALBUMS, LIKED, LOCAL, HISTORY, DOWNLOADS }
 
 @Serializable
 enum class MoodId(val label: String, val colorHex: String) {
@@ -214,6 +214,22 @@ data class AppSettingsState(
     val backgroundMotion: BackgroundMotion = BackgroundMotion.FLOWING,
     val dialColumns: Int = 3,
     val audioFxChain: Boolean = false,
+    // Phase A: offline-first mode
+    val offlineMode: Boolean = false,
+    // Phase B: playback recovery and integrations
+    val autoSkipOnError: Boolean = false,
+    val scrobbleEnabled: Boolean = false,
+    val listenBrainzEnabled: Boolean = false,
+    val lastFmUsername: String = "",
+    // Phase C: audio cache and downloads
+    val audioCacheEnabled: Boolean = true,
+    val audioCacheLimitMb: Int = 512,
+    val downloadWifiOnly: Boolean = false,
+    // Phase D: DSP and transitions
+    val volumeNormalization: Boolean = false,
+    val skipSilence: Boolean = false,
+    val gaplessPlayback: Boolean = false,
+    val crossfadeMs: Int = 0,
 )
 
 @Serializable
@@ -223,6 +239,12 @@ data class AuthUser(
     val email: String? = null,
     val photoUrl: String? = null,
     val isGuest: Boolean = false,
+)
+
+@Serializable
+data class PlayHistoryEntry(
+    val track: Track,
+    val playedAtMs: Long = System.currentTimeMillis(),
 )
 
 @Serializable
@@ -237,6 +259,8 @@ data class StoredState(
     val globalFx: AudioFx = AudioFx(),
     val eq: EqSettings = EqSettings(),
     val localTracks: List<Track> = emptyList(),
+    val playHistory: List<PlayHistoryEntry> = emptyList(),
+    val playCounts: Map<String, Int> = emptyMap(),
 )
 
 val EQ_FREQUENCIES = listOf(60, 170, 400, 1000, 2400, 6000, 14000)

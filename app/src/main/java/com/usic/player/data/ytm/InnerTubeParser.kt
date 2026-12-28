@@ -1,5 +1,6 @@
 package com.usic.player.data.ytm
 
+import com.usic.player.model.LyricLine
 import com.usic.player.model.MoodId
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
@@ -836,5 +837,201 @@ object InnerTubeParser {
             }
             else -> Unit
         }
+    }
+
+    // ---------- Radio queue (Phase B) ----------
+
+    /**
+     * Parses a `/next` radio/mix response (`playlistId = RDAMVM<videoId>`) into playable tracks.
+     * Handles both plain panel items and wrapper-renderer variants.
+     */
+    fun parseRadioTracks(rawJson: String): List<Track> {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val panels = mutableListOf<JsonObject>()
+            collectObjectsByKey(root, "playlistPanelRenderer", panels)
+            val contents = panels.firstOrNull()?.get("contents").arr().orEmpty()
+            val tracks = mutableListOf<Track>()
+            val seen = HashSet<String>()
+            for (item in contents) {
+                val renderer = item.obj()?.get("playlistPanelVideoRenderer").obj()
+                    ?: item.obj()?.get("playlistPanelVideoWrapperRenderer").obj()
+                        ?.get("primaryRenderer").obj()?.get("playlistPanelVideoRenderer").obj()
+                    ?: continue
+                val videoId = renderer["videoId"].str() ?: continue
+                if (!seen.add(videoId)) continue
+                val title = renderer["title"].obj()?.get("runs").arr()
+                    ?.firstOrNull()?.obj()?.get("text").str().orEmpty()
+                if (title.isBlank()) continue
+                val bylineRuns = renderer["longBylineText"].obj()?.get("runs").arr()
+                    ?.mapNotNull { it.obj()?.get("text").str() }.orEmpty()
+                var artist = bylineRuns.firstOrNull { it.isNotBlank() }.orEmpty()
+                if (artist.isBlank()) {
+                    artist = runsText(renderer["shortBylineText"])
+                }
+                val art = bestThumbnail(renderer["thumbnail"])
+                val durationMs = runsText(renderer["lengthText"]).takeIf { it.isNotBlank() }
+                    ?.let { parseDurationMs(it) } ?: 0L
+                val (c1, c2) = pickPalette(videoId)
+                tracks.add(
+                    Track(
+                        id = "ytm-$videoId",
+                        title = title,
+                        artist = artist.ifBlank { "YouTube Music" },
+                        album = "YouTube Music",
+                        durationMs = if (durationMs > 0L) durationMs else 180_000L,
+                        artworkUrl = art,
+                        youtubeVideoId = videoId,
+                        accent = c1,
+                        accentSecondary = c2,
+                        source = TrackSource.YOUTUBE,
+                        qualityLabel = "YouTube Music",
+                    ),
+                )
+            }
+            tracks
+        }.getOrDefault(emptyList())
+    }
+
+    /** Finds the `MPLYt…` browse id for lyrics inside a `/next` watch response. */
+    fun extractLyricsBrowseId(rawJson: String): String? {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val tabs = root["contents"].obj()
+                ?.get("singleColumnMusicWatchNextResultsRenderer").obj()
+                ?.get("tabbedRenderer").obj()
+                ?.get("watchNextTabbedResultsRenderer").obj()
+                ?.get("tabs").arr().orEmpty()
+            for (tab in tabs) {
+                val tabRenderer = tab.obj()?.get("tabRenderer").obj() ?: continue
+                val browseId = tabRenderer["endpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
+                if (!browseId.isNullOrBlank() && browseId.startsWith("MPLYt")) return browseId
+                if (tabRenderer["title"].str() == "Lyrics") {
+                    browseId?.let { return it }
+                }
+            }
+            // Fallback: deep scan for any MPLYt browse id.
+            findFirstObjectByKey(root, "browseEndpoint")?.get("browseId").str()
+                ?.takeIf { it.startsWith("MPLYt") }
+        }.getOrNull()
+    }
+
+    /**
+     * Parses an ANDROID_MUSIC lyrics browse response into timed [LyricLine]s.
+     * Uses `timedLyricsData` cue ranges when present, otherwise the plain description.
+     */
+    fun parseYtmTimedLyrics(rawJson: String, fallbackDurationMs: Long): List<LyricLine>? {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val timed = mutableListOf<Triple<Long, Long, String>>()
+            collectTimedLyricLines(root, timed)
+            if (timed.isNotEmpty()) {
+                timed.sortBy { it.first }
+                val lines = mutableListOf<LyricLine>()
+                timed.forEachIndexed { idx, (startMs, endMs, text) ->
+                    if (text.isBlank()) return@forEachIndexed
+                    val nextStart = timed.getOrNull(idx + 1)?.first
+                    val resolvedEnd = endMs.takeIf { it > startMs }
+                        ?: nextStart?.coerceAtLeast(startMs + 300L)
+                        ?: maxOf(startMs + 4_000L, fallbackDurationMs)
+                    lines.add(
+                        LyricLine(
+                            startMs = startMs.coerceAtLeast(0L),
+                            endMs = resolvedEnd,
+                            text = text,
+                        ),
+                    )
+                }
+                return@runCatching lines.takeIf { it.isNotEmpty() }
+            }
+            // Plain unsynced description fallback → evenly spaced lines.
+            val description = collectDescriptionRunsText(root, StringBuilder())
+            if (description.isNullOrBlank()) {
+                null
+            } else {
+                val split = description.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                if (split.isEmpty()) {
+                    null
+                } else {
+                    val dur = if (fallbackDurationMs > 0L) fallbackDurationMs else 180_000L
+                    val step = maxOf(2_500L, dur / split.size)
+                    split.mapIndexed { idx, text ->
+                        LyricLine(
+                            startMs = idx * step,
+                            endMs = (idx + 1) * step,
+                            text = text,
+                        )
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun collectTimedLyricLines(element: JsonElement, out: MutableList<Triple<Long, Long, String>>) {
+        when (element) {
+            is JsonObject -> {
+                val text = element["lyricLine"].str()
+                val cueRange = element["cueRange"].obj()
+                if (text != null && cueRange != null) {
+                    val startMs = cueRange["startTimeMilliseconds"].str()?.toLongOrNull() ?: 0L
+                    val endMs = cueRange["endTimeMilliseconds"].str()?.toLongOrNull() ?: 0L
+                    out.add(Triple(startMs, endMs, text))
+                }
+                element.values.forEach { collectTimedLyricLines(it, out) }
+            }
+            is JsonArray -> element.forEach { collectTimedLyricLines(it, out) }
+            else -> Unit
+        }
+    }
+
+    private fun collectDescriptionRunsText(element: JsonElement, out: StringBuilder): String? {
+        when (element) {
+            is JsonObject -> {
+                val runs = element["musicDescriptionShelfRenderer"].obj()?.get("description").obj()?.get("runs").arr()
+                if (runs != null && out.isBlank()) {
+                    runs.forEach { run ->
+                        run.obj()?.get("text").str()?.let { out.append(it) }
+                    }
+                    if (out.isNotBlank()) return out.toString()
+                }
+                for (child in element.values) {
+                    val found = collectDescriptionRunsText(child, out)
+                    if (found != null) return found
+                }
+            }
+            is JsonArray -> {
+                for (child in element) {
+                    val found = collectDescriptionRunsText(child, out)
+                    if (found != null) return found
+                }
+            }
+            else -> Unit
+        }
+        return null
+    }
+
+    // ---------- Search suggestions (Phase B) ----------
+
+    /** Parses `music/get_search_suggestions` responses into query strings. */
+    fun parseSearchSuggestions(rawJson: String): List<String> {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val contents = root["contents"].arr().orEmpty()
+            val queries = mutableListOf<String>()
+            for (section in contents) {
+                val sectionContents = section.obj()
+                    ?.get("searchSuggestionsSectionRenderer").obj()
+                    ?.get("contents").arr()
+                    ?: continue
+                for (content in sectionContents) {
+                    val suggestion = content.obj()?.get("searchSuggestionRenderer").obj()
+                        ?.get("suggestion").obj()?.get("runs").arr()
+                        ?: continue
+                    val query = suggestion.mapNotNull { it.obj()?.get("text").str() }.joinToString("")
+                    if (query.isNotBlank()) queries.add(query)
+                }
+            }
+            queries.distinct().take(8)
+        }.getOrDefault(emptyList())
     }
 }

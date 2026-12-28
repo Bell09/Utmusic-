@@ -1,5 +1,6 @@
 package com.usic.player.data.ytm
 
+import android.content.Context
 import com.usic.player.data.AppHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -24,6 +25,7 @@ class YouTubeMusicClient(
     private val credentialsProvider: () -> YtmSessionCredentials?,
     private val onSessionExpired: (String) -> Unit,
     val streamCache: StreamUrlCache = StreamUrlCache(),
+    private val appContext: Context? = null,
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -48,40 +50,24 @@ class YouTubeMusicClient(
         sendCookies = true,
     )
 
-    private val playerProfiles = listOf(
-        InnerTubeProfile(
-            name = "IOS",
-            clientName = "IOS",
-            clientVersion = "20.10.4",
-            headerId = "5",
-            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
-            host = "https://www.youtube.com",
-            extraFields = mapOf(
-                "deviceMake" to "Apple",
-                "deviceModel" to "iPhone16,2",
-                "osName" to "iPhone",
-                "osVersion" to "18.3.2.22D82",
-            ),
-            sendCookies = false,
-        ),
-        InnerTubeProfile(
-            name = "ANDROID_VR",
-            clientName = "ANDROID_VR",
-            clientVersion = "1.62.27",
-            headerId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            host = "https://www.youtube.com",
-            extraFields = mapOf(
-                "deviceMake" to "Oculus",
-                "deviceModel" to "Quest 3",
-                "osName" to "Android",
-                "osVersion" to "12L",
-                "androidSdkVersion" to 32,
-            ),
-            sendCookies = false,
-        ),
-        webRemixProfile,
+    /** ANDROID_MUSIC profile used only for official timed-lyrics browse requests. */
+    private val androidMusicProfile = InnerTubeProfile(
+        name = "ANDROID_MUSIC",
+        clientName = "ANDROID_MUSIC",
+        clientVersion = "8.25.52",
+        headerId = "21",
+        userAgent = "com.google.android.apps.youtube.music/8.25.52 (Linux; U; Android 14) gzip",
+        host = "https://music.youtube.com",
+        sendCookies = true,
+        extraFields = mapOf("androidSdkVersion" to 34),
     )
+
+    private val streamsLazy = lazy {
+        val context = appContext?.applicationContext
+            ?: error("Android application context is required to resolve streams.")
+        InnerTubeXStreams(context, credentialsProvider)
+    }
+    private val streams by streamsLazy
 
     private data class HttpResult(
         val code: Int,
@@ -251,6 +237,111 @@ class YouTubeMusicClient(
         return InnerTubeParser.parseSearchResults(body)
     }
 
+    // ---------- Radio / mix queue (Phase B) ----------
+
+    /** Starts a radio mix (`RDAMVM<videoId>`) and returns the parsed queue tracks. */
+    suspend fun fetchRadio(videoId: String): Result<List<com.usic.player.model.Track>> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty videoId"))
+        val res = postInnerTube(
+            endpoint = "next",
+            bodyPayload = mapOf(
+                "videoId" to cleanId,
+                "playlistId" to "RDAMVM$cleanId",
+            ),
+            profile = webRemixProfile,
+            requireAuth = false,
+        )
+        val body = res.body
+            ?: return Result.failure(IOException(res.errorMessage ?: "Could not start YouTube Music radio."))
+        val tracks = InnerTubeParser.parseRadioTracks(body)
+        return if (tracks.isEmpty()) {
+            Result.failure(IOException("YouTube Music returned no radio tracks."))
+        } else {
+            Result.success(tracks)
+        }
+    }
+
+    // ---------- Search suggestions (Phase B) ----------
+
+    /** Live query suggestions from `music/get_search_suggestions`. */
+    suspend fun fetchSearchSuggestions(query: String): List<String> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val res = postInnerTube(
+            endpoint = "music/get_search_suggestions",
+            bodyPayload = mapOf("input" to clean),
+            profile = webRemixProfile,
+            requireAuth = false,
+            maxRetries = 1,
+        )
+        val body = res.body ?: return emptyList()
+        return InnerTubeParser.parseSearchSuggestions(body)
+    }
+
+    // ---------- Official timed lyrics (Phase B) ----------
+
+    /**
+     * Fetches official YouTube Music timed lyrics: `/next` resolves the `MPLYt…`
+     * browse id, then an ANDROID_MUSIC `browse` returns `timedLyricsData` cue ranges.
+     */
+    suspend fun fetchYtmTimedLyrics(
+        videoId: String,
+        durationMs: Long,
+    ): Result<List<com.usic.player.model.LyricLine>> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty videoId"))
+        val nextRes = postInnerTube(
+            endpoint = "next",
+            bodyPayload = mapOf("videoId" to cleanId),
+            profile = webRemixProfile,
+            requireAuth = false,
+        )
+        val nextBody = nextRes.body
+            ?: return Result.failure(IOException(nextRes.errorMessage ?: "Could not reach YouTube Music."))
+        val lyricsId = InnerTubeParser.extractLyricsBrowseId(nextBody)
+            ?: return Result.failure(IOException("No official lyrics available for this track."))
+        val browseRes = postInnerTube(
+            endpoint = "browse",
+            bodyPayload = mapOf("browseId" to lyricsId),
+            profile = androidMusicProfile,
+            requireAuth = false,
+        )
+        val browseBody = browseRes.body
+            ?: return Result.failure(IOException(browseRes.errorMessage ?: "Could not load official lyrics."))
+        val lines = InnerTubeParser.parseYtmTimedLyrics(browseBody, durationMs)
+            ?: return Result.failure(IOException("YouTube Music returned no lyrics content."))
+        return Result.success(lines)
+    }
+
+    // ---------- Like / dislike voting (Phase B) ----------
+
+    /**
+     * Rates a video on YouTube Music while signed in.
+     * [like] = true → like, false → dislike, null → remove rating.
+     */
+    suspend fun voteTrack(videoId: String, like: Boolean?): Result<Unit> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty videoId"))
+        val endpoint = when (like) {
+            true -> "like/like"
+            false -> "like/dislike"
+            null -> "like/removelike"
+        }
+        val res = postInnerTube(
+            endpoint = endpoint,
+            bodyPayload = mapOf("target" to cleanId),
+            profile = webRemixProfile,
+            requireAuth = true,
+            maxRetries = 1,
+        )
+        return if (res.code in 200..299) {
+            Result.success(Unit)
+        } else {
+            Result.failure(IOException(res.errorMessage ?: "YouTube Music rejected the rating."))
+        }
+    }
+
     suspend fun fetchHome(): YtmHomeData {
         val res = postInnerTube(
             endpoint = "browse",
@@ -390,53 +481,18 @@ class YouTubeMusicClient(
             streamCache.invalidate(cleanId)
         }
 
-        var lastError: StreamResolutionResult.Error? = null
+        val result = streams.resolve(cleanId)
+        if (result is StreamResolutionResult.Success) streamCache.put(result.stream)
+        return result
+    }
 
-        for (profile in playerProfiles) {
-            val res = postInnerTube(
-                endpoint = "player",
-                bodyPayload = mapOf(
-                    "videoId" to cleanId,
-                    "contentCheckOk" to true,
-                    "racyCheckOk" to true,
-                ),
-                profile = profile,
-                requireAuth = false,
-                maxRetries = 1,
-            )
-            val body = res.body
-            if (body == null) {
-                lastError = StreamResolutionResult.Error(
-                    reason = res.errorMessage ?: "NETWORK_ERROR",
-                    userMessage = "Could not reach YouTube Music to resolve this stream.",
-                    retryable = true,
-                )
-                continue
-            }
+    /** Clears cached stream URLs and any WebView PO-token attestation after session changes. */
+    suspend fun invalidatePoTokenAttestation() {
+        if (streamsLazy.isInitialized()) streams.invalidatePoTokenAttestation()
+    }
 
-            when (val parsed = InnerTubeParser.parsePlayerStream(cleanId, body, profile.name)) {
-                is StreamResolutionResult.Success -> {
-                    val enriched = parsed.stream.copy(
-                        requestHeaders = mapOf("User-Agent" to profile.userAgent),
-                    )
-                    streamCache.put(enriched)
-                    return StreamResolutionResult.Success(enriched)
-                }
-                is StreamResolutionResult.Error -> {
-                    lastError = parsed
-                    // If the video explicitly requires sign-in and we haven't tried WEB_REMIX yet, keep going.
-                    if (!parsed.retryable && profile == webRemixProfile) {
-                        return parsed
-                    }
-                }
-            }
-        }
-
-        return lastError ?: StreamResolutionResult.Error(
-            reason = "UNRESOLVED",
-            userMessage = "Could not resolve a playable audio stream for this track.",
-            retryable = true,
-        )
+    suspend fun close() {
+        if (streamsLazy.isInitialized()) streams.close()
     }
 
     fun getStreamCacheSize(): Int = streamCache.size()
