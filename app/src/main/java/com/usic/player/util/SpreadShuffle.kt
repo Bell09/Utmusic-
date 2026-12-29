@@ -40,11 +40,12 @@ object SpreadShuffle {
         var prev = anchor
         for (i in mutable.indices) {
             val cur = mutable[i]
-            if (prev != null && related(prev, cur, counts, albumCounts, mutable.size)) {
+            val previous = prev
+            if (previous != null && related(previous, cur, counts, albumCounts, mutable.size)) {
                 val swapIdx = (i + 1 until minOf(i + 17, mutable.size))
                     .firstOrNull { j ->
                         val candidate = mutable[j]
-                        !related(prev, candidate, counts, albumCounts, mutable.size) &&
+                        !related(previous, candidate, counts, albumCounts, mutable.size) &&
                             (j + 1 >= mutable.size || !related(candidate, mutable.getOrNull(j + 1), counts, albumCounts, mutable.size))
                     } ?: i
                 if (swapIdx != i) {

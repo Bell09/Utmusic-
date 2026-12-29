@@ -95,7 +95,7 @@ object SponsorBlock {
                 out += SponsorSegment(category, (start * 1000).toLong(), (end * 1000).toLong())
             }
         }
-        return out.sortedBy { it.startMs }.fold(mutableListOf()) { acc, seg ->
+        return out.sortedBy { it.startMs }.fold(mutableListOf<SponsorSegment>()) { acc, seg ->
             val prev = acc.lastOrNull()
             if (prev != null && seg.startMs <= prev.endMs) {
                 acc[acc.lastIndex] = prev.copy(endMs = maxOf(prev.endMs, seg.endMs))

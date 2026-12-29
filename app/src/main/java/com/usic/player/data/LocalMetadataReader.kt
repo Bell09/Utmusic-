@@ -35,7 +35,7 @@ object LocalMetadataReader {
             } else null
             LocalAudioMetadata(title, artist, album, duration, artFile)
         } catch (_: Exception) {
-            LocalMetadata(null, null, null, null, null)
+            LocalAudioMetadata(null, null, null, null, null)
         } finally {
             runCatching { retriever.release() }
         }
