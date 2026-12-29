@@ -345,3 +345,123 @@ fun ExpressiveWaveProgressBar(
     }
 }
 
+/**
+ * Sleek borderless straight scrubber matching the user's reference player:
+ * thin translucent track, subtle dot on the right end-cap, glowing gradient active fill,
+ * and a crisp glowing circular thumb dot at the current position.
+ */
+@Composable
+fun MinimalGlowProgressBar(
+    progress: Float,
+    activeColor: Color,
+    secondaryColor: Color,
+    trackColor: Color,
+    onSeek: (Float) -> Unit,
+    onScrubChange: ((Float?) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress) }
+    val displayFraction = (if (dragging) dragFraction else progress).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val f = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    onSeek(f)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        dragging = true
+                        val f = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        dragFraction = f
+                        onScrubChange?.invoke(f)
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        onScrubChange?.invoke(null)
+                        onSeek(dragFraction)
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        onScrubChange?.invoke(null)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val f = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        dragFraction = f
+                        onScrubChange?.invoke(f)
+                    },
+                )
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val midY = size.height / 2f
+            val horizontalPad = 7.dp.toPx()
+            val rightEdge = size.width - 4.dp.toPx()
+            val usableW = (rightEdge - horizontalPad).coerceAtLeast(1f)
+            val activeX = horizontalPad + usableW * displayFraction
+            val trackH = if (dragging) 3.4.dp.toPx() else 2.6.dp.toPx()
+
+            // Flat translucent remaining line
+            drawLine(
+                color = trackColor,
+                start = Offset(horizontalPad, midY),
+                end = Offset(rightEdge, midY),
+                strokeWidth = trackH,
+                cap = StrokeCap.Round,
+            )
+
+            // Small right end-cap dot
+            drawCircle(
+                color = trackColor.copy(alpha = (trackColor.alpha * 1.9f).coerceAtMost(0.75f)),
+                radius = 3.2.dp.toPx(),
+                center = Offset(rightEdge, midY),
+            )
+
+            // Active dynamic-gradient line
+            if (activeX > horizontalPad + 0.5f) {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        0f to secondaryColor.copy(alpha = 0.85f),
+                        0.65f to activeColor,
+                        1f to Color.White,
+                        startX = horizontalPad,
+                        endX = activeX,
+                    ),
+                    start = Offset(horizontalPad, midY),
+                    end = Offset(activeX, midY),
+                    strokeWidth = trackH,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Crisp white glowing thumb dot
+            val thumbCenter = Offset(activeX, midY)
+            val haloR = if (dragging) 17.dp.toPx() else 13.dp.toPx()
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (dragging) 0.58f else 0.40f),
+                        activeColor.copy(alpha = 0.18f),
+                        Color.Transparent,
+                    ),
+                    center = thumbCenter,
+                    radius = haloR,
+                ),
+                radius = haloR,
+                center = thumbCenter,
+            )
+            drawCircle(
+                color = Color.White,
+                radius = if (dragging) 7.2.dp.toPx() else 6.dp.toPx(),
+                center = thumbCenter,
+            )
+        }
+    }
+}
