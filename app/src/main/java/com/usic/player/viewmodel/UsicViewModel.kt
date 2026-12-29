@@ -159,6 +159,7 @@ data class UsicUiState(
     val ytmLibrarySyncing: Boolean = false,
 
     val ytmBrowseOpen: Boolean = false,
+    val ytmBrowseIsArtist: Boolean = false,
     val ytmBrowseLoading: Boolean = false,
     val ytmBrowseDetail: YtmBrowseDetail? = null,
     val ytmBrowseError: String? = null,
@@ -263,6 +264,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var streamResolveJob: Job? = null
     private var searchJob: Job? = null
     private var browseJob: Job? = null
+    private var previousArtistDetail: YtmBrowseDetail? = null
     private var ytmFeedJob: Job? = null
     private var ytmMoodJob: Job? = null
     private var suggestionJob: Job? = null
@@ -892,13 +894,32 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------- YouTube Music Browse (Artists / Albums / Playlists) ----------
 
-    fun openYtmBrowse(browseId: String) {
+    fun openYtmBrowse(browseId: String) = openYtmBrowse(browseId, hintName = null, hintArtworkUrl = null)
+
+    fun openYtmBrowse(browseId: String, hintName: String? = null, hintArtworkUrl: String? = null) {
         browseJob?.cancel()
+        val isArtistTarget = browseId.startsWith("UC") || browseId.startsWith("MPLAUC")
+        val current = _uiState.value
+        if (!isArtistTarget && current.ytmBrowseOpen && current.ytmBrowseIsArtist && current.ytmBrowseDetail?.kind == "artist") {
+            previousArtistDetail = current.ytmBrowseDetail
+        } else if (isArtistTarget) {
+            previousArtistDetail = null
+        }
+        val initialStub = if (isArtistTarget && !hintName.isNullOrBlank()) {
+            YtmBrowseDetail(
+                browseId = browseId,
+                title = hintName,
+                artworkUrl = hintArtworkUrl,
+                kind = "artist",
+            )
+        } else null
+
         _uiState.update {
             it.copy(
                 ytmBrowseOpen = true,
+                ytmBrowseIsArtist = isArtistTarget,
                 ytmBrowseLoading = true,
-                ytmBrowseDetail = null,
+                ytmBrowseDetail = initialStub,
                 ytmBrowseError = null,
             )
         }
@@ -906,8 +927,15 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val res = ytmClient.fetchBrowseDetail(browseId)
             res.fold(
                 onSuccess = { detail ->
+                    val mergedDetail = if (detail.artworkUrl.isNullOrBlank() && !hintArtworkUrl.isNullOrBlank()) {
+                        detail.copy(artworkUrl = hintArtworkUrl)
+                    } else detail
                     _uiState.update {
-                        it.copy(ytmBrowseLoading = false, ytmBrowseDetail = detail)
+                        it.copy(
+                            ytmBrowseLoading = false,
+                            ytmBrowseIsArtist = mergedDetail.kind == "artist" || isArtistTarget,
+                            ytmBrowseDetail = mergedDetail,
+                        )
                     }
                 },
                 onFailure = { err ->
@@ -922,9 +950,136 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun closeYtmBrowse() {
+    fun openArtist(browseIdOrId: String, name: String, artworkUrl: String? = null) {
+        if (browseIdOrId.startsWith("UC") || browseIdOrId.startsWith("MPLAUC")) {
+            openYtmBrowse(browseIdOrId, hintName = name, hintArtworkUrl = artworkUrl)
+            return
+        }
         browseJob?.cancel()
-        _uiState.update { it.copy(ytmBrowseOpen = false, ytmBrowseDetail = null, ytmBrowseError = null) }
+        previousArtistDetail = null
+        val matchingTracks = _uiState.value.allTracks.filter {
+            it.artist.contains(name, ignoreCase = true)
+        }
+        val stub = YtmBrowseDetail(
+            browseId = browseIdOrId,
+            title = name,
+            artworkUrl = artworkUrl ?: matchingTracks.firstOrNull()?.artworkUrl,
+            tracks = matchingTracks,
+            kind = "artist",
+        )
+        _uiState.update {
+            it.copy(
+                ytmBrowseOpen = true,
+                ytmBrowseIsArtist = true,
+                ytmBrowseLoading = true,
+                ytmBrowseDetail = stub,
+                ytmBrowseError = null,
+            )
+        }
+        browseJob = viewModelScope.launch {
+            val results = ytmClient.search(name, YtmSearchFilter.ARTISTS)
+            val matchedArtist = results.artists.firstOrNull {
+                it.name.equals(name, ignoreCase = true)
+            } ?: results.artists.firstOrNull()
+            if (matchedArtist != null && (matchedArtist.browseId.startsWith("UC") || matchedArtist.browseId.startsWith("MPLAUC"))) {
+                val res = ytmClient.fetchBrowseDetail(matchedArtist.browseId)
+                res.fold(
+                    onSuccess = { detail ->
+                        val resolved = detail.copy(
+                            artworkUrl = detail.artworkUrl ?: matchedArtist.artworkUrl ?: stub.artworkUrl,
+                            tracks = detail.tracks.ifEmpty { matchingTracks },
+                            kind = "artist",
+                        )
+                        _uiState.update {
+                            it.copy(ytmBrowseLoading = false, ytmBrowseDetail = resolved, ytmBrowseError = null)
+                        }
+                    },
+                    onFailure = {
+                        _uiState.update { it.copy(ytmBrowseLoading = false) }
+                    },
+                )
+            } else {
+                _uiState.update { it.copy(ytmBrowseLoading = false) }
+            }
+        }
+    }
+
+    fun closeYtmBrowse(forceCloseAll: Boolean = false) {
+        browseJob?.cancel()
+        val prev = if (!forceCloseAll) previousArtistDetail else null
+        if (prev != null) {
+            previousArtistDetail = null
+            _uiState.update {
+                it.copy(
+                    ytmBrowseOpen = true,
+                    ytmBrowseIsArtist = true,
+                    ytmBrowseLoading = false,
+                    ytmBrowseDetail = prev,
+                    ytmBrowseError = null,
+                )
+            }
+            return
+        }
+        previousArtistDetail = null
+        _uiState.update {
+            it.copy(
+                ytmBrowseOpen = false,
+                ytmBrowseIsArtist = false,
+                ytmBrowseDetail = null,
+                ytmBrowseError = null,
+            )
+        }
+    }
+
+    fun toggleBookmarkArtist(browseId: String, name: String, artworkUrl: String?) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        var saved = false
+        persistStore { st ->
+            val exists = st.bookmarkedArtists.any {
+                it.id == browseId || it.name.equals(cleanName, ignoreCase = true)
+            }
+            saved = !exists
+            val next = if (exists) {
+                st.bookmarkedArtists.filterNot {
+                    it.id == browseId || it.name.equals(cleanName, ignoreCase = true)
+                }
+            } else {
+                listOf(
+                    ArtistSummary(
+                        id = browseId.ifBlank { "artist-${cleanName.lowercase().replace(Regex("\\s+"), "-")}" },
+                        name = cleanName,
+                        artworkUrl = artworkUrl,
+                    ),
+                ) + st.bookmarkedArtists
+            }
+            st.copy(bookmarkedArtists = next)
+        }
+        showNotice(if (saved) "Saved $cleanName to bookmarks." else "Removed $cleanName from bookmarks.")
+    }
+
+    fun shuffleArtistTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) {
+            showNotice("No songs available to shuffle.")
+            return
+        }
+        val pool = tracks.shuffled()
+        _uiState.update { it.copy(shuffle = true) }
+        playTrack(pool.first(), pool)
+    }
+
+    fun startArtistRadio(detail: YtmBrowseDetail, fallbackLibraryTracks: List<Track>) {
+        val seed = (detail.tracks + fallbackLibraryTracks).firstOrNull { !it.youtubeVideoId.isNullOrBlank() }
+        if (seed != null) {
+            startRadio(seed)
+            return
+        }
+        val pool = (detail.tracks + fallbackLibraryTracks).distinctBy { it.id }
+        if (pool.isNotEmpty()) {
+            shuffleArtistTracks(pool)
+        } else {
+            showNotice("No tracks available for artist radio.")
+        }
     }
 
     fun loadYtmShelves() {

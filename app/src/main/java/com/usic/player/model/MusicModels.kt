@@ -315,6 +315,7 @@ data class StoredState(
     val playCounts: Map<String, Int> = emptyMap(),
     val blockedTrackIds: List<String> = emptyList(),
     val blockedArtists: List<String> = emptyList(),
+    val bookmarkedArtists: List<ArtistSummary> = emptyList(),
 )
 
 val CROSSFADE_PRESETS_MS = listOf(0, 2000, 4000, 6000, 8000, 12000)

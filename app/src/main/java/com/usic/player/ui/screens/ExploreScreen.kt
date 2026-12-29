@@ -89,7 +89,7 @@ fun ExploreScreen(
     onSelectYtmMood: (YtmMoodCategory) -> Unit,
     onClearYtmMood: () -> Unit,
     onRetryYtmShelves: () -> Unit,
-    onSearchArtist: (String) -> Unit,
+    onOpenArtist: (ArtistSummary) -> Unit,
     onScrollDirectionChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -548,7 +548,7 @@ fun ExploreScreen(
                         ) { artist ->
                             ArtistAvatarCard(
                                 artist = artist,
-                                onClick = { onSearchArtist(artist.name) },
+                                onClick = { onOpenArtist(artist) },
                             )
                         }
                     }

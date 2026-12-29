@@ -118,6 +118,7 @@ fun LibraryScreen(
     onSignInYtm: () -> Unit,
     onSyncYtmLibrary: () -> Unit,
     onOpenYtmBrowse: (String) -> Unit,
+    onOpenArtist: (String, String, String?) -> Unit = { id, _, _ -> onOpenYtmBrowse(id) },
     onScrollDirectionChanged: (Boolean) -> Unit,
     onImportPlaylist: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -172,7 +173,9 @@ fun LibraryScreen(
     val subscribedArtists = remember(uiState.ytmLibrary.artists, isAuthenticated) {
         if (isAuthenticated) uiState.ytmLibrary.artists else emptyList()
     }
+    val bookmarkedArtists = uiState.store.bookmarkedArtists
     val ytmArtistRows = remember(subscribedArtists) { subscribedArtists.chunked(2) }
+    val bookmarkedArtistRows = remember(bookmarkedArtists) { bookmarkedArtists.chunked(2) }
     val ytmAlbumRows = remember(uiState.ytmLibrary.albums) { uiState.ytmLibrary.albums.chunked(2) }
     val albumGroupRows = remember(albumGroups) { albumGroups.chunked(2) }
     val isDedicatedSidebarPage = uiState.libraryTab == LibTab.PLAYLISTS || uiState.libraryTab == LibTab.ARTISTS
@@ -181,7 +184,7 @@ fun LibraryScreen(
     val countSubtitle = when (uiState.libraryTab) {
         LibTab.SONGS -> "${uiState.allTracks.size} songs"
         LibTab.PLAYLISTS -> if (isAuthenticated) "${likedPlaylistOnly.size + ownPlaylists.size} playlists" else "0 playlists"
-        LibTab.ARTISTS -> "${subscribedArtists.size} subscribed"
+        LibTab.ARTISTS -> "${bookmarkedArtists.size + subscribedArtists.size} saved"
         LibTab.ALBUMS -> "${albumGroups.size} albums"
         LibTab.LIKED -> "${likedTracks.size} liked"
         LibTab.LOCAL -> "${uiState.store.localTracks.size} local · ${formatBytes(uiState.localAudioBytes)}"
@@ -631,11 +634,65 @@ fun LibraryScreen(
             }
 
             LibTab.ARTISTS -> {
-                if (!isAuthenticated) {
-                    item { EmptyLibState("Sign in to see artists you've subscribed to.") }
-                } else if (subscribedArtists.isEmpty()) {
-                    item { EmptyLibState("No subscribed artists yet.") }
-                } else {
+                if (bookmarkedArtists.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Bookmarked artists",
+                            color = tokens.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    items(bookmarkedArtistRows, key = { row -> "bmar_${row.joinToString("_") { it.id }}" }, contentType = { "artist_row" }) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().animateItem(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            row.forEach { artist ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .tapScale(pressedScale = 0.92f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.Transparent)
+                                        .clickable { onOpenArtist(artist.id, artist.name, artist.artworkUrl) }
+                                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ArtworkCard(
+                                        artworkUrl = artist.artworkUrl,
+                                        accentHex = "#fa2d48",
+                                        accentSecondaryHex = "#6366f1",
+                                        title = artist.name,
+                                        modifier = Modifier.size(84.dp).clip(CircleShape),
+                                    )
+                                    Text(
+                                        text = artist.name,
+                                        color = tokens.text,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Bookmarked",
+                                        color = tokens.textMuted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (!isAuthenticated && bookmarkedArtists.isEmpty()) {
+                    item { EmptyLibState("Bookmark artists or sign in to see your saved artists.") }
+                } else if (subscribedArtists.isEmpty() && bookmarkedArtists.isEmpty()) {
+                    item { EmptyLibState("No saved artists yet.") }
+                } else if (subscribedArtists.isNotEmpty()) {
                     item {
                         Text(
                             text = "Subscribed artists",
@@ -656,7 +713,7 @@ fun LibraryScreen(
                                         .tapScale(pressedScale = 0.92f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Color.Transparent)
-                                        .clickable { onOpenYtmBrowse(artist.browseId) }
+                                        .clickable { onOpenArtist(artist.browseId, artist.name, artist.artworkUrl) }
                                         .padding(horizontal = 6.dp, vertical = 10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(8.dp),

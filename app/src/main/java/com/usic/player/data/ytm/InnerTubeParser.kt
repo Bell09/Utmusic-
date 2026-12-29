@@ -631,20 +631,58 @@ object InnerTubeParser {
             }
 
             val albums = mutableListOf<YtmAlbumItem>()
+            val singles = mutableListOf<YtmAlbumItem>()
+            val seenReleaseIds = HashSet<String>()
+
+            val carousels = mutableListOf<JsonObject>()
+            collectObjectsByKey(root, "musicCarouselShelfRenderer", carousels)
+            for (carousel in carousels) {
+                val shelfTitle = runsText(
+                    carousel["header"].obj()
+                        ?.get("musicCarouselShelfBasicHeaderRenderer").obj()
+                        ?.get("title"),
+                ).trim()
+                val isSingleShelf = shelfTitle.contains("single", ignoreCase = true) ||
+                    shelfTitle.contains("ep", ignoreCase = true)
+                val isAlbumShelf = shelfTitle.contains("album", ignoreCase = true)
+                val shelfContents = carousel["contents"].arr().orEmpty()
+                for (entry in shelfContents) {
+                    val item = entry.obj()?.get("musicTwoRowItemRenderer").obj() ?: continue
+                    val bId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
+                    val itemTitle = runsText(item["title"]).trim()
+                    val itemSub = runsText(item["subtitle"]).trim()
+                    val itemArt = bestThumbnail(item["thumbnailRenderer"])
+                    if (!bId.isNullOrBlank() && bId.startsWith("MPREb_") && itemTitle.isNotBlank() && seenReleaseIds.add(bId)) {
+                        val release = YtmAlbumItem(bId, itemTitle, title, itemSub, itemArt)
+                        val looksLikeSingle = isSingleShelf ||
+                            (!isAlbumShelf && (
+                                itemSub.contains("Single", ignoreCase = true) ||
+                                    itemSub.contains("EP", ignoreCase = true)
+                                ))
+                        if (looksLikeSingle) singles.add(release) else albums.add(release)
+                    }
+                }
+            }
+
             val twoRow = mutableListOf<JsonObject>()
             collectObjectsByKey(root, "musicTwoRowItemRenderer", twoRow)
             for (item in twoRow) {
                 val bId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
-                val itemTitle = runsText(item["title"])
-                val itemSub = runsText(item["subtitle"])
+                val itemTitle = runsText(item["title"]).trim()
+                val itemSub = runsText(item["subtitle"]).trim()
                 val itemArt = bestThumbnail(item["thumbnailRenderer"])
-                if (!bId.isNullOrBlank() && bId.startsWith("MPREb_") && itemTitle.isNotBlank()) {
-                    albums.add(YtmAlbumItem(bId, itemTitle, title, itemSub, itemArt))
+                if (!bId.isNullOrBlank() && bId.startsWith("MPREb_") && itemTitle.isNotBlank() && seenReleaseIds.add(bId)) {
+                    val release = YtmAlbumItem(bId, itemTitle, title, itemSub, itemArt)
+                    if (itemSub.contains("Single", ignoreCase = true) || itemSub.contains("EP", ignoreCase = true)) {
+                        singles.add(release)
+                    } else {
+                        albums.add(release)
+                    }
                 }
             }
 
             val kind = when {
-                browseId.startsWith("UC") -> "artist"
+                browseId.startsWith("UC") || browseId.startsWith("MPLAUC") -> "artist"
                 browseId.startsWith("MPREb_") -> "album"
                 else -> "playlist"
             }
@@ -656,6 +694,7 @@ object InnerTubeParser {
                 artworkUrl = art,
                 tracks = tracks.distinctBy { it.youtubeVideoId ?: it.id },
                 albums = albums.distinctBy { it.browseId },
+                singles = singles.distinctBy { it.browseId },
                 kind = kind,
             )
         }.getOrElse {

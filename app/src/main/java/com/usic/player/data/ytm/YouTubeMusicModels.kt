@@ -47,6 +47,7 @@ data class YtmBrowseDetail(
     val artworkUrl: String? = null,
     val tracks: List<Track> = emptyList(),
     val albums: List<YtmAlbumItem> = emptyList(),
+    val singles: List<YtmAlbumItem> = emptyList(),
     val kind: String = "collection", // "artist", "album", "playlist"
 )
 

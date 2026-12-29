@@ -113,6 +113,7 @@ import com.usic.player.ui.modals.EqualizerModal
 import com.usic.player.ui.modals.PlaylistModal
 import com.usic.player.ui.modals.YtmBrowseModal
 import com.usic.player.ui.modals.YtmSignInDialog
+import com.usic.player.ui.screens.ArtistScreen
 import com.usic.player.ui.screens.ExploreScreen
 import com.usic.player.ui.screens.HomeScreen
 import com.usic.player.ui.screens.LibraryScreen
@@ -547,9 +548,8 @@ private fun UsicApp(
                                         onSelectYtmMood = vm::selectYtmMood,
                                         onClearYtmMood = vm::clearYtmMood,
                                         onRetryYtmShelves = vm::loadYtmShelves,
-                                        onSearchArtist = { name ->
-                                            vm.selectSection(RailSection.SEARCH)
-                                            vm.runSearch(name)
+                                        onOpenArtist = { artist ->
+                                            vm.openArtist(artist.id, artist.name, artist.artworkUrl)
                                         },
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
                                     )
@@ -581,6 +581,7 @@ private fun UsicApp(
                                         onSignInYtm = vm::openYtmSignIn,
                                         onSyncYtmLibrary = vm::syncYtmLibrary,
                                         onOpenYtmBrowse = vm::openYtmBrowse,
+                                        onOpenArtist = vm::openArtist,
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
                                     )
 
@@ -629,6 +630,70 @@ private fun UsicApp(
                             }
                         }
                         }
+
+                        // Dedicated full-screen Artist screen overlay (keeps MiniPlayer visible at bottom)
+                        AnimatedVisibility(
+                            visible = uiState.ytmBrowseOpen && uiState.ytmBrowseIsArtist,
+                            enter = fadeIn(tween(240, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it / 10 }, animationSpec = utSpring(0.88f, 360f)),
+                            exit = fadeOut(tween(190, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it / 10 }, animationSpec = tween(190, easing = UtEasing)),
+                        ) {
+                            val artistDetail = uiState.ytmBrowseDetail
+                            val artistName = artistDetail?.title.orEmpty()
+                            val isBookmarked = remember(uiState.store.bookmarkedArtists, artistDetail) {
+                                artistDetail != null && uiState.store.bookmarkedArtists.any {
+                                    it.id == artistDetail.browseId || it.name.equals(artistName, ignoreCase = true)
+                                }
+                            }
+                            val artistLibTracks = remember(uiState.allTracks, artistName) {
+                                if (artistName.isBlank()) emptyList()
+                                else uiState.allTracks.filter { it.artist.contains(artistName, ignoreCase = true) }
+                            }
+                            ArtistScreen(
+                                detail = artistDetail,
+                                isLoading = uiState.ytmBrowseLoading,
+                                errorMessage = uiState.ytmBrowseError,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                radioLoading = uiState.radioLoading,
+                                isBookmarked = isBookmarked,
+                                libraryTracks = artistLibTracks,
+                                likedTrackIds = likedSet,
+                                accent = accentColor,
+                                isDark = isDarkTheme,
+                                ambientBackgroundEnabled = settings.ambientBackground,
+                                backgroundMotion = settings.backgroundMotion,
+                                hasMiniPlayer = uiState.currentTrack != null,
+                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                onShuffleTracks = vm::shuffleArtistTracks,
+                                onStartRadio = {
+                                    artistDetail?.let { vm.startArtistRadio(it, artistLibTracks) }
+                                },
+                                onOpenAlbum = vm::openYtmBrowse,
+                                onToggleLike = vm::toggleLike,
+                                onToggleBookmark = {
+                                    artistDetail?.let {
+                                        vm.toggleBookmarkArtist(it.browseId, it.title, it.artworkUrl)
+                                    }
+                                },
+                                onShare = {
+                                    val title = artistDetail?.title?.takeIf { it.isNotBlank() } ?: "Artist"
+                                    val shareBody = if (artistDetail?.browseId?.startsWith("UC") == true) {
+                                        "Listen to $title on YouTube Music\nhttps://music.youtube.com/channel/${artistDetail.browseId}"
+                                    } else {
+                                        "Listen to $title on Utmusic"
+                                    }
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, title)
+                                        putExtra(Intent.EXTRA_TEXT, shareBody)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share $title"))
+                                },
+                                onDismiss = { vm.closeYtmBrowse(forceCloseAll = true) },
+                            )
+                        }
                     }
 
                     // Bottom floating Search FAB + MiniPlayer stack
@@ -650,7 +715,7 @@ private fun UsicApp(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         AnimatedVisibility(
-                            visible = !fabHidden && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
+                            visible = !fabHidden && !uiState.ytmBrowseOpen && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
                             enter = fadeIn(tween(220, easing = UtEasing)) +
                                 scaleIn(initialScale = 0.78f, animationSpec = utSpring(0.76f, 400f)) +
                                 slideInVertically(initialOffsetY = { it / 2 }, animationSpec = utSpring(0.84f, 380f)),
@@ -971,8 +1036,8 @@ private fun UsicApp(
                     }
 
                     AnimatedModalOverlay(
-                        visible = uiState.ytmBrowseOpen,
-                        onDismiss = vm::closeYtmBrowse,
+                        visible = uiState.ytmBrowseOpen && !uiState.ytmBrowseIsArtist,
+                        onDismiss = { vm.closeYtmBrowse() },
                     ) {
                         YtmBrowseModal(
                             detail = uiState.ytmBrowseDetail,
@@ -985,7 +1050,7 @@ private fun UsicApp(
                             onPlayTrack = { t, q -> vm.playTrack(t, q) },
                             onOpenAlbum = vm::openYtmBrowse,
                             onToggleLike = vm::toggleLike,
-                            onDismiss = vm::closeYtmBrowse,
+                            onDismiss = { vm.closeYtmBrowse() },
                         )
                     }
 
