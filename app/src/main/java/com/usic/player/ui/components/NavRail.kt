@@ -135,9 +135,9 @@ fun VerticalNavRail(
                     label = "rail_scale_$label",
                 )
                 val labelShadow = if (active) {
-                    headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 20f, alpha = 0.82f)
+                    headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 12f, alpha = 0.36f)
                 } else {
-                    headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.30f)
+                    headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 6f, alpha = 0.14f)
                 }
 
                 Box(
@@ -147,11 +147,11 @@ fun VerticalNavRail(
                         .tapScale(pressedScale = 0.86f)
                         .drawBehind {
                             if (active) {
-                                val r = 24.dp.toPx()
+                                val r = 22.dp.toPx()
                                 drawCircle(
                                     brush = Brush.radialGradient(
-                                        0f to accent.copy(alpha = if (tokens.isLight) 0.18f else 0.36f),
-                                        0.5f to accent.copy(alpha = if (tokens.isLight) 0.08f else 0.14f),
+                                        0f to accent.copy(alpha = if (tokens.isLight) 0.10f else 0.18f),
+                                        0.5f to accent.copy(alpha = if (tokens.isLight) 0.04f else 0.07f),
                                         1f to Color.Transparent,
                                         center = center,
                                         radius = r,

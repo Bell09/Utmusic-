@@ -137,6 +137,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
 import com.usic.player.audio.CrossfadeMath
+import com.usic.player.data.lyrics.sungFraction
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.CROSSFADE_PRESETS_MS
 import com.usic.player.model.EqSettings
@@ -173,8 +174,8 @@ private fun findActiveWordIndex(words: List<LyricWord>, positionMs: Long): Int {
 
 private fun Modifier.glowHalo(
     color: Color,
-    alpha: Float = 0.34f,
-    radiusDp: Dp = 24.dp,
+    alpha: Float = 0.18f,
+    radiusDp: Dp = 22.dp,
 ): Modifier = drawBehind {
     if (alpha > 0.01f) {
         val r = radiusDp.toPx().coerceAtLeast(1f)
@@ -466,7 +467,7 @@ fun NowPlayingSheet(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .tapScale(pressedScale = 0.84f)
-                            .glowHalo(primaryColor, alpha = 0.24f, radiusDp = 24.dp)
+                            .glowHalo(primaryColor, alpha = 0.10f, radiusDp = 20.dp)
                             .graphicsLayer {
                                 val p = (dismissOffset.value.coerceAtLeast(0f) / (dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
                                 translationY = p * 5.dp.toPx()
@@ -514,7 +515,7 @@ fun NowPlayingSheet(
                             onClick = onCycleRepeat,
                             modifier = Modifier
                                 .tapScale(pressedScale = 0.82f)
-                                .glowHalo(primaryColor, alpha = if (repeatActive) 0.44f else 0.16f, radiusDp = 22.dp)
+                                .glowHalo(primaryColor, alpha = if (repeatActive) 0.24f else 0.10f, radiusDp = 22.dp)
                                 .testTag("np_repeat_button"),
                         ) {
                             Icon(
@@ -540,7 +541,7 @@ fun NowPlayingSheet(
                                 .tapScale(pressedScale = 0.82f)
                                 .glowHalo(
                                     color = if (showInlineEq) secondaryColor else primaryColor,
-                                    alpha = if (showInlineEq) 0.52f else if (uiState.store.eq.enabled) 0.38f else 0.16f,
+                                    alpha = if (showInlineEq || uiState.store.eq.enabled) 0.24f else 0.10f,
                                     radiusDp = 22.dp,
                                 )
                                 .testTag("np_dock_eq_button"),
@@ -557,7 +558,7 @@ fun NowPlayingSheet(
                                 onClick = { showMoreMenu = true },
                                 modifier = Modifier
                                     .tapScale(pressedScale = 0.82f)
-                                    .glowHalo(secondaryColor, alpha = 0.18f, radiusDp = 22.dp)
+                                    .glowHalo(secondaryColor, alpha = 0.10f, radiusDp = 20.dp)
                                     .testTag("np_dock_more_button"),
                             ) {
                                 Icon(
@@ -825,9 +826,9 @@ fun NowPlayingSheet(
                                                         letterSpacing = (-0.6).sp,
                                                         lineHeight = 36.sp,
                                                         shadow = Shadow(
-                                                            color = primaryColor.copy(alpha = 0.62f),
+                                                            color = primaryColor.copy(alpha = 0.28f),
                                                             offset = Offset.Zero,
-                                                            blurRadius = 24f,
+                                                            blurRadius = 14f,
                                                         ),
                                                     ),
                                                     maxLines = 1,
@@ -842,9 +843,9 @@ fun NowPlayingSheet(
                                                         fontWeight = FontWeight.Medium,
                                                         letterSpacing = 0.8.sp,
                                                         shadow = Shadow(
-                                                            color = secondaryColor.copy(alpha = 0.48f),
+                                                            color = secondaryColor.copy(alpha = 0.20f),
                                                             offset = Offset.Zero,
-                                                            blurRadius = 14f,
+                                                            blurRadius = 8f,
                                                         ),
                                                     ),
                                                     maxLines = 1,
@@ -890,7 +891,7 @@ fun NowPlayingSheet(
                                     onClick = { onToggleLike(track.id) },
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.80f)
-                                        .glowHalo(primaryColor, alpha = if (isLiked) 0.52f else 0.22f, radiusDp = 24.dp)
+                                        .glowHalo(primaryColor, alpha = if (isLiked) 0.24f else 0.10f, radiusDp = 22.dp)
                                         .testTag("np_like_button"),
                                 ) {
                                     Icon(
@@ -906,7 +907,7 @@ fun NowPlayingSheet(
                                         onClick = { showAddPlaylistMenu = true },
                                         modifier = Modifier
                                             .tapScale(pressedScale = 0.82f)
-                                            .glowHalo(secondaryColor, alpha = 0.22f, radiusDp = 24.dp)
+                                            .glowHalo(secondaryColor, alpha = 0.10f, radiusDp = 20.dp)
                                             .testTag("np_dock_add_button"),
                                     ) {
                                         Icon(
@@ -956,7 +957,7 @@ fun NowPlayingSheet(
                                     onClick = onToggleShuffle,
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.82f)
-                                        .glowHalo(primaryColor, alpha = if (uiState.shuffle) 0.48f else 0.20f, radiusDp = 24.dp)
+                                        .glowHalo(primaryColor, alpha = if (uiState.shuffle) 0.24f else 0.10f, radiusDp = 22.dp)
                                         .testTag("np_shuffle_button"),
                                 ) {
                                     Icon(
@@ -979,7 +980,7 @@ fun NowPlayingSheet(
                                     },
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.82f)
-                                        .glowHalo(secondaryColor, alpha = if (queueActive) 0.48f else 0.20f, radiusDp = 24.dp)
+                                        .glowHalo(secondaryColor, alpha = if (queueActive) 0.24f else 0.10f, radiusDp = 22.dp)
                                         .testTag("np_dock_queue_button"),
                                 ) {
                                     Icon(
@@ -990,17 +991,17 @@ fun NowPlayingSheet(
                                     )
                                 }
 
-                                // Borderless serif PLAY / PAUSE button with glowing dynamic gradient text
+                                // Borderless serif PLAY / PAUSE button with normalized dynamic glow
                                 val playHaloAlpha by animateFloatAsState(
-                                    targetValue = if (uiState.isPlaying) 0.48f else 0.30f,
+                                    targetValue = if (uiState.isPlaying) 0.22f else 0.14f,
                                     animationSpec = tween(260, easing = UtEasing),
                                     label = "np_play_halo_alpha",
                                 )
                                 val playGlowShadow = remember(primaryColor, uiState.isPlaying) {
                                     Shadow(
-                                        color = lerp(primaryColor, Color.White, 0.20f).copy(alpha = if (uiState.isPlaying) 0.82f else 0.56f),
+                                        color = lerp(primaryColor, Color.White, 0.16f).copy(alpha = if (uiState.isPlaying) 0.34f else 0.22f),
                                         offset = Offset.Zero,
-                                        blurRadius = if (uiState.isPlaying) 24f else 16f,
+                                        blurRadius = if (uiState.isPlaying) 14f else 10f,
                                     )
                                 }
                                 Box(
@@ -1079,7 +1080,7 @@ fun NowPlayingSheet(
                                     onClick = onNext,
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.80f)
-                                        .glowHalo(primaryColor, alpha = 0.34f, radiusDp = 26.dp)
+                                        .glowHalo(primaryColor, alpha = 0.16f, radiusDp = 22.dp)
                                         .testTag("np_next_button"),
                                 ) {
                                     Icon(
@@ -1107,7 +1108,7 @@ fun NowPlayingSheet(
                                     onClick = onPrev,
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.80f)
-                                        .glowHalo(primaryColor, alpha = 0.34f, radiusDp = 26.dp)
+                                        .glowHalo(primaryColor, alpha = 0.16f, radiusDp = 22.dp)
                                         .testTag("np_prev_button"),
                                 ) {
                                     Icon(
@@ -1146,9 +1147,9 @@ fun NowPlayingSheet(
                                     ) {
                                         val timeGlowShadow = remember(primaryColor) {
                                             Shadow(
-                                                color = primaryColor.copy(alpha = 0.44f),
+                                                color = primaryColor.copy(alpha = 0.18f),
                                                 offset = Offset.Zero,
-                                                blurRadius = 10f,
+                                                blurRadius = 6f,
                                             )
                                         }
                                         Text(
@@ -1846,15 +1847,26 @@ private fun PopUpLyricLineRow(
 
                     Text(
                         text = w.text,
-                        color = wordColor,
+                        color = if (current && w.syllables.isNotEmpty()) Color.Unspecified else wordColor,
                         fontSize = 15.5.sp,
                         fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
-                        style = if (current) {
+                        style = if (current && w.syllables.isNotEmpty()) {
+                            syllableFill(
+                                word = w,
+                                positionMs = positionMs,
+                                lit = Color.White,
+                                shadow = Shadow(
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    offset = Offset(0f, 1f),
+                                    blurRadius = 6f,
+                                ),
+                            )
+                        } else if (current) {
                             TextStyle(
                                 shadow = Shadow(
-                                    color = Color.White.copy(alpha = 0.32f),
+                                    color = Color.White.copy(alpha = 0.18f),
                                     offset = Offset(0f, 1f),
-                                    blurRadius = 8f,
+                                    blurRadius = 6f,
                                 ),
                             )
                         } else {
@@ -1889,6 +1901,21 @@ private fun PopUpLyricLineRow(
     }
 }
 
+/** Sweeps the highlight across a word as each of its syllables is sung. */
+private fun syllableFill(
+    word: LyricWord,
+    positionMs: Long,
+    lit: Color,
+    shadow: Shadow? = null,
+): TextStyle {
+    val at = sungFraction(word, positionMs)
+    val dim = Color.White.copy(alpha = 0.42f)
+    return TextStyle(
+        brush = Brush.horizontalGradient(0f to lit, at to lit, at to dim, 1f to dim),
+        shadow = shadow,
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WordHighlightText(
@@ -1918,9 +1945,9 @@ private fun WordHighlightText(
                 fontWeight = FontWeight.ExtraBold,
                 textAlign = textAlign,
                 shadow = Shadow(
-                    color = accent.copy(alpha = 0.56f),
+                    color = accent.copy(alpha = 0.28f),
                     offset = Offset.Zero,
-                    blurRadius = 18f,
+                    blurRadius = 12f,
                 ),
             ),
             maxLines = maxLines,
@@ -1967,21 +1994,34 @@ private fun WordHighlightText(
 
             val wordShadow = if (current) {
                 Shadow(
-                    color = accent.copy(alpha = 0.68f),
+                    color = accent.copy(alpha = 0.30f),
                     offset = Offset.Zero,
-                    blurRadius = 18f,
+                    blurRadius = 12f,
                 )
             } else {
                 null
             }
+            val hasSyllables = current && w.syllables.isNotEmpty()
             Text(
                 text = w.text,
-                style = TextStyle(
-                    color = wordColor,
-                    fontSize = fontSize.sp,
-                    fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Bold,
-                    shadow = wordShadow,
-                ),
+                style = if (hasSyllables) {
+                    syllableFill(
+                        word = w,
+                        positionMs = positionMs,
+                        lit = accent,
+                        shadow = wordShadow,
+                    ).copy(
+                        fontSize = fontSize.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                } else {
+                    TextStyle(
+                        color = wordColor,
+                        fontSize = fontSize.sp,
+                        fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Bold,
+                        shadow = wordShadow,
+                    )
+                },
                 modifier = Modifier.graphicsLayer {
                     translationY = popY.dp.toPx()
                     scaleX = popScale

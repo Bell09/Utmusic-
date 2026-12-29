@@ -151,6 +151,7 @@ data class LyricWord(
     val text: String,
     val startMs: Long,
     val endMs: Long,
+    val syllables: List<LyricWord> = emptyList(),
 )
 
 @Serializable

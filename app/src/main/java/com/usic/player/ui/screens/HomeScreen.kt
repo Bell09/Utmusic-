@@ -183,7 +183,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.8).sp,
                         textAlign = TextAlign.End,
-                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 26f, alpha = 0.64f),
+                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 14f, alpha = 0.30f),
                     ),
                 )
             }
@@ -214,7 +214,7 @@ fun HomeScreen(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.3).sp,
-                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.24f),
                     ),
                 )
 
@@ -341,7 +341,7 @@ fun HomeScreen(
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.3).sp,
-                                shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                                shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.24f),
                             ),
                         )
                         if (pages.size > 1) {
@@ -491,7 +491,7 @@ fun HomeScreen(
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.3).sp,
-                            shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                            shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.24f),
                         ),
                     )
                     LazyRow(
@@ -750,7 +750,7 @@ private fun FeaturedPlaylistShowcaseShelf(
                     fontSize = 21.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.3).sp,
-                    shadow = headingGlowShadow(tokens.accentSoft, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.48f),
+                    shadow = headingGlowShadow(tokens.accentSoft, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.22f),
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -866,7 +866,7 @@ private fun TransparentPlaylistCard(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.3).sp,
-                        shadow = headingGlowShadow(tokens.accentSoft, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.48f),
+                        shadow = headingGlowShadow(tokens.accentSoft, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.22f),
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

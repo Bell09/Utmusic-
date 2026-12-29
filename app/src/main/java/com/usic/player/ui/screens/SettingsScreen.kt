@@ -1512,7 +1512,7 @@ private fun CrossfadeSettingsCard(
                     color = tokens.textHeading,
                     fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
-                    style = TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 14f, alpha = 0.55f)),
+                    style = TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 10f, alpha = 0.24f)),
                 )
                 Text(
                     text = if (enabled) {
@@ -1538,7 +1538,7 @@ private fun CrossfadeSettingsCard(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     style = if (enabled) {
-                        TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 12f, alpha = 0.65f))
+                        TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 8f, alpha = 0.28f))
                     } else TextStyle.Default,
                     modifier = Modifier.padding(start = 10.dp),
                 )

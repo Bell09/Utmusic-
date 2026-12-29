@@ -224,7 +224,7 @@ fun LibraryScreen(
                             fontSize = 36.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.8).sp,
-                            shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 26f, alpha = 0.62f),
+                            shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 14f, alpha = 0.30f),
                         ),
                     )
                 }

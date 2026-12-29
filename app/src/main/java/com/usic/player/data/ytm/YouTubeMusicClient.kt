@@ -8,8 +8,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
@@ -495,6 +501,36 @@ class YouTubeMusicClient(
 
     suspend fun close() {
         if (streamsLazy.isInitialized()) streams.close()
+    }
+
+    /** Caption track of a video as LRC (line timed), or null. */
+    suspend fun fetchCaptionLrc(videoId: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = postInnerTube(
+                endpoint = "player",
+                bodyPayload = mapOf("videoId" to videoId),
+                profile = webRemixProfile,
+                requireAuth = false,
+            ).body ?: return@runCatching null
+            val tracks = Json.parseToJsonElement(body).jsonObject["captions"]?.jsonObject
+                ?.get("playerCaptionsTracklistRenderer")?.jsonObject
+                ?.get("captionTracks")?.jsonArray?.map { it.jsonObject }.orEmpty()
+            // Uploaded captions only: auto-generated speech recognition is unreliable for singing.
+            val url = tracks.firstOrNull { it["kind"]?.jsonPrimitive?.contentOrNull != "asr" }
+                ?.get("baseUrl")?.jsonPrimitive?.contentOrNull ?: return@runCatching null
+            val request = Request.Builder().url(url.replace(Regex("&fmt=[^&]*"), "") + "&fmt=json3").build()
+            val raw = AppHttpClient.client.newCall(request).execute().use { it.body?.string() }
+                ?: return@runCatching null
+            Json.parseToJsonElement(raw).jsonObject["events"]?.jsonArray.orEmpty().mapNotNull { el ->
+                val event = el.jsonObject
+                val start = event["tStartMs"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val text = event["segs"]?.jsonArray.orEmpty()
+                    .joinToString("") { it.jsonObject["utf8"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+                    .replace('\n', ' ').trim('♪', ' ')
+                if (text.isBlank()) return@mapNotNull null
+                "[%02d:%02d.%03d]%s".format(java.util.Locale.US, start / 60000, start / 1000 % 60, start % 1000, text)
+            }.joinToString("\n").ifBlank { null }
+        }.getOrNull()
     }
 
     fun getStreamCacheSize(): Int = streamCache.size()

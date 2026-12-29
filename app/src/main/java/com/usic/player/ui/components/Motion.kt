@@ -52,17 +52,17 @@ val UtBounceSpring = spring<Float>(
     stiffness = 460f,
 )
 
-/** Soft dynamic-theme text glow for headings and active navigation labels. */
+/** Normalized, subtle dynamic-theme text glow for headings and active navigation labels. */
 fun headingGlowShadow(
     accent: Color,
     isLight: Boolean = false,
-    blurRadius: Float = 20f,
-    alpha: Float = 0.56f,
+    blurRadius: Float = 12f,
+    alpha: Float = 0.28f,
 ): Shadow = Shadow(
-    color = if (isLight) accent.copy(alpha = alpha * 0.42f)
-    else lerp(accent, Color.White, 0.16f).copy(alpha = alpha),
+    color = if (isLight) accent.copy(alpha = alpha * 0.40f)
+    else lerp(accent, Color.White, 0.14f).copy(alpha = alpha),
     offset = Offset.Zero,
-    blurRadius = if (isLight) blurRadius * 0.7f else blurRadius,
+    blurRadius = if (isLight) blurRadius * 0.65f else blurRadius,
 )
 
 /**

@@ -95,7 +95,7 @@ fun YtmShelfSection(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.3).sp,
-                    shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                    shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.24f),
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

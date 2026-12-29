@@ -1161,13 +1161,19 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
         lyricsJob = viewModelScope.launch {
             val videoId = track.youtubeVideoId
-            val result = lyricsRepository.fetch(track) {
-                if (videoId.isNullOrBlank()) {
-                    null
-                } else {
-                    ytmClient.fetchYtmTimedLyrics(videoId, track.durationMs).getOrNull()
-                }
-            }
+            val result = lyricsRepository.fetch(
+                track = track,
+                captions = videoId?.takeIf { it.isNotBlank() }?.let { id ->
+                    suspend { ytmClient.fetchCaptionLrc(id) }
+                },
+                remoteLyrics = {
+                    if (videoId.isNullOrBlank()) {
+                        null
+                    } else {
+                        ytmClient.fetchYtmTimedLyrics(videoId, track.durationMs).getOrNull()
+                    }
+                },
+            )
             _uiState.update { st ->
                 if (st.currentTrack?.id == track.id) {
                     st.copy(

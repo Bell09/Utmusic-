@@ -6,14 +6,20 @@ import com.usic.player.data.AppHttpClient
 import com.usic.player.model.LyricLine
 import com.usic.player.model.LyricWord
 import com.usic.player.model.Track
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
@@ -37,6 +43,7 @@ data class CachedLyrics(
 private data class ParsedLyrics(
     val lines: List<LyricLine>,
     val wordSynced: Boolean,
+    val credit: String = "",
 )
 
 @Serializable
@@ -125,6 +132,7 @@ class LyricsRepository(context: Context) {
     suspend fun fetch(
         track: Track,
         force: Boolean = false,
+        captions: (suspend () -> String?)? = null,
         remoteLyrics: (suspend () -> List<LyricLine>?)? = null,
     ): LyricsFetchResult = withContext(Dispatchers.IO) {
         val cached = synchronized(lock) {
@@ -138,49 +146,59 @@ class LyricsRepository(context: Context) {
 
         val (cleanTitle, cleanArtist) = cleanQuery(track.title, track.artist)
         val durationMs = track.durationMs.coerceAtLeast(1_000L)
+        val videoId = track.youtubeVideoId.orEmpty()
+        // In priority order: among equally detailed results, the earlier one wins.
         val providers: List<Pair<String, suspend () -> ParsedLyrics?>> = buildList {
-            if (!track.youtubeVideoId.isNullOrBlank()) {
-                add("SimpMusic" to { fetchSimpMusic(track.youtubeVideoId.orEmpty(), durationMs) })
-            }
+            add("Unison" to { fetchUnison(videoId, cleanTitle, cleanArtist, durationMs) })
+            if (videoId.isNotBlank()) add("Limusic" to { fetchLimusic(videoId, durationMs) })
+            add("Paxsenix" to { fetchPaxsenix(cleanTitle, cleanArtist, durationMs) })
             add("BetterLyrics" to { fetchBetterLyrics(cleanTitle, cleanArtist, track.album, durationMs) })
             add("lrc.red" to { fetchLrcred(cleanTitle, cleanArtist, durationMs) })
-            add("LRCLIB" to { fetchLrclib(cleanTitle, cleanArtist, durationMs) })
+            if (videoId.isNotBlank()) add("SimpMusic" to { fetchSimpMusic(videoId, durationMs) })
             add("KuGou" to { fetchKugou(cleanTitle, cleanArtist, track.album, durationMs) })
+            add("LRCLIB" to { fetchLrclib(cleanTitle, cleanArtist, durationMs) })
             if (remoteLyrics != null) {
                 add("YouTube Music" to {
-                    runCatching { remoteLyrics.invoke() }.getOrNull()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.let { lines ->
-                            val hasRealWords = lines.any { it.words.size >= 2 }
-                            ParsedLyrics(
-                                lines = if (hasRealWords) lines else addWordTimings(lines, durationMs).lines,
-                                wordSynced = hasRealWords,
-                            )
-                        }
+                    remoteLyrics.invoke()?.takeIf { it.isNotEmpty() }?.let { lines ->
+                        val hasRealWords = lines.any { it.words.size >= 2 }
+                        ParsedLyrics(
+                            lines = if (hasRealWords) lines else addWordTimings(lines, durationMs).lines,
+                            wordSynced = hasRealWords,
+                        )
+                    }
                 })
             }
+            if (captions != null) {
+                add("YouTube captions" to { captions.invoke()?.let { parseLrc(it, durationMs) } })
+            }
         }
 
+        // Ask every source at once, then keep the most detailed answer.
         var found: ParsedLyrics? = null
         var foundProvider = ""
-        var bestLineSynced: Pair<String, ParsedLyrics>? = null
-
-        for ((name, fn) in providers) {
-            val parsed = runCatching { fn() }.getOrNull() ?: continue
-            if (parsed.lines.isEmpty()) continue
-            if (parsed.wordSynced) {
-                found = parsed
-                foundProvider = name
-                break
+        var bestQuality = -1
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val jobs = providers.map { (name, load) ->
+                name to scope.async { runCatching { load() }.getOrNull() }
             }
-            if (bestLineSynced == null) {
-                bestLineSynced = name to parsed
+            for ((name, job) in jobs) {
+                val parsed = withTimeoutOrNull(12_000L) { job.await() } ?: continue
+                if (parsed.lines.isEmpty()) continue
+                val quality = when {
+                    parsed.lines.any { line -> line.words.any { it.syllables.isNotEmpty() } } -> 2
+                    parsed.wordSynced -> 1
+                    else -> 0
+                }
+                if (quality > bestQuality) {
+                    bestQuality = quality
+                    found = parsed
+                    foundProvider = if (parsed.credit.isBlank()) name else "$name · ${parsed.credit}"
+                }
+                if (quality == 2) break
             }
-        }
-
-        if (found == null && bestLineSynced != null) {
-            foundProvider = bestLineSynced.first
-            found = bestLineSynced.second
+        } finally {
+            scope.cancel()
         }
 
         val finalLines = found?.lines.orEmpty()
@@ -247,6 +265,100 @@ class LyricsRepository(context: Context) {
             }
         }
         return title to artist
+    }
+
+    private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.number(key: String): Long? = text(key)?.toDoubleOrNull()?.toLong()
+    private fun JsonObject.objects(key: String): List<JsonObject> =
+        (this[key] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+
+    private fun getJson(url: String): JsonObject? =
+        get(url)?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+
+    private fun timedResult(lines: List<LyricLine>, durationMs: Long): ParsedLyrics? {
+        if (lines.isEmpty()) return null
+        val sorted = lines.sortedBy { it.startMs }
+        return if (sorted.any { it.words.size >= 2 }) {
+            ParsedLyrics(
+                sorted.map { if (it.words.isEmpty()) LyricTiming.retime(it) else it },
+                wordSynced = true,
+            )
+        } else {
+            addWordTimings(sorted, durationMs)
+        }
+    }
+
+    // ---------- Unison (community lyrics, credit is required) ----------
+
+    private fun fetchUnison(videoId: String, title: String, artist: String, durationMs: Long): ParsedLyrics? {
+        val base = "https://unison.betterlyrics.org/lyrics"
+        val root = videoId.takeIf { it.isNotBlank() }?.let { getJson("$base?v=${encode(it)}") }
+            ?: getJson("$base?song=${encode(title)}&artist=${encode(artist)}&duration=${durationMs / 1000}")
+            ?: return null
+        val data = root["data"] as? JsonObject ?: return null
+        val body = data.text("lyrics") ?: return null
+        val parsed = when (data.text("format")) {
+            "ttml" -> parseTtml(body, durationMs)
+            "lrc" -> parseLrc(body, durationMs)
+            else -> parsePlain(body, durationMs)
+        }
+        val by = (data["submitter"] as? JsonObject)?.text("displayName")
+        return parsed?.copy(credit = by.orEmpty())
+    }
+
+    // ---------- Limusic ----------
+
+    private fun fetchLimusic(videoId: String, durationMs: Long): ParsedLyrics? {
+        val root = getJson("https://lyrics.limusic.app/v1/lyrics/${encode(videoId)}") ?: return null
+        if (root.text("video_id") != videoId) return null
+        val lines = root.objects("lines").mapNotNull { line ->
+            val text = line.text("text").orEmpty().trim()
+            val all = line.objects("words")
+            val chunks = all.filter { it.text("bg") != "true" }.ifEmpty { all }.mapNotNull { w ->
+                LyricWord(
+                    text = w.text("text") ?: return@mapNotNull null,
+                    startMs = w.number("start_ms") ?: return@mapNotNull null,
+                    endMs = w.number("end_ms") ?: return@mapNotNull null,
+                )
+            }
+            val start = line.number("time_ms") ?: chunks.firstOrNull()?.startMs ?: return@mapNotNull null
+            if (text.isBlank()) return@mapNotNull null
+            val end = line.number("end_time_ms") ?: chunks.lastOrNull()?.endMs ?: (start + 4_000L)
+            LyricLine(start, end, text, splitByLineText(text, chunks))
+        }
+        return timedResult(lines, durationMs)
+    }
+
+    // ---------- Paxsenix (the public iTunes search gives the Apple Music song id) ----------
+
+    private fun fetchPaxsenix(title: String, artist: String, durationMs: Long): ParsedLyrics? {
+        if (title.isBlank() || artist.isBlank()) return null
+        val search = getJson(
+            "https://itunes.apple.com/search?entity=song&limit=10&term=${encode("$artist $title")}",
+        ) ?: return null
+        val match = search.objects("results")
+            .filter { it.text("artistName").orEmpty().contains(artist.substringBefore(',').substringBefore('&').trim(), true) }
+            .filter { it.text("trackName").orEmpty().contains(title, true) }
+            .minByOrNull { abs((it.number("trackTimeMillis") ?: 0L) - durationMs) } ?: return null
+        // A different length means a different recording, whose timings would not fit.
+        if (durationMs > 10_000L && abs((match.number("trackTimeMillis") ?: 0L) - durationMs) > 4_000L) return null
+        val id = match.text("trackId") ?: return null
+        val root = getJson("https://lyrics.paxsenix.org/apple-music/lyrics?id=$id") ?: return null
+        root.text("ttmlContent")?.let { ttml -> parseTtml(ttml, durationMs)?.let { return it } }
+        val lines = root.objects("content").mapNotNull { line ->
+            val chunks = line.objects("text").mapNotNull { w ->
+                val text = w.text("text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val from = w.number("timestamp") ?: return@mapNotNull null
+                val to = w.number("endtime") ?: return@mapNotNull null
+                LyricWord(text.trim(), from, to) to (w.text("part") != "true" || text.endsWith(' '))
+            }
+            val words = joinSyllables(chunks)
+            val start = line.number("timestamp") ?: return@mapNotNull null
+            if (words.isEmpty()) return@mapNotNull null
+            val end = line.number("endtime")?.takeIf { it > start } ?: words.last().endMs
+            LyricLine(start, end, words.joinToString(" ") { it.text }, words)
+        }
+        return timedResult(lines, durationMs) ?: root.text("elrc")?.let { parseLrc(it, durationMs) }
     }
 
     // ---------- LRCLIB ----------
@@ -442,6 +554,10 @@ class LyricsRepository(context: Context) {
             val pEnd = endRegex.find(attrs)?.groupValues?.get(1)?.let(::parseTtmlTime)
             val innerHtml = m.groupValues[2]
                 .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
+                .replace(
+                    Regex("<span\\b[^>]*ttm:role=\"x-bg\"[^>]*>(?:\\s*<span\\b[^>]*>[^<]*</span>)+\\s*</span>"),
+                    "",
+                )
 
             // Extract real timed <span> chunks, ignoring background echo blocks.
             val timedWords = mutableListOf<LyricWord>()
@@ -467,10 +583,12 @@ class LyricsRepository(context: Context) {
 
                 if (timedWords.isNotEmpty() && !hasSpaceBefore) {
                     val prev = timedWords.removeAt(timedWords.lastIndex)
+                    val head = prev.syllables.ifEmpty { listOf(prev) }
                     timedWords.add(
                         prev.copy(
                             text = prev.text + cleanChunk,
                             endMs = maxOf(prev.endMs, effectiveEnd),
+                            syllables = head + LyricWord(cleanChunk, sBegin, effectiveEnd),
                         ),
                     )
                 } else {
@@ -631,7 +749,15 @@ class LyricsRepository(context: Context) {
                 val shouldMergeWithPrev = enhancedWords.isNotEmpty() && !startsWithSpace && !prevChunkEndedWithSpace
                 if (shouldMergeWithPrev) {
                     val prev = enhancedWords.removeAt(enhancedWords.lastIndex)
-                    enhancedWords.add(prev.copy(text = prev.text + cleanChunk, endMs = nextStart ?: (ws + 350L)))
+                    val syllableEnd = nextStart ?: (ws + 350L)
+                    val head = prev.syllables.ifEmpty { listOf(prev.copy(endMs = ws)) }
+                    enhancedWords.add(
+                        prev.copy(
+                            text = prev.text + cleanChunk,
+                            endMs = syllableEnd,
+                            syllables = head + LyricWord(cleanChunk, ws, syllableEnd),
+                        ),
+                    )
                 } else {
                     enhancedWords.add(LyricWord(cleanChunk, ws, nextStart ?: (ws + 350L)))
                 }
@@ -705,6 +831,6 @@ class LyricsRepository(context: Context) {
 
     private companion object {
         const val MAX_CACHE_ENTRIES = 200
-        const val CACHE_VERSION = 2
+        const val CACHE_VERSION = 3
     }
 }
