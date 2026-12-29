@@ -21,7 +21,7 @@ class AppleTrackMatcherTest {
         title = title,
         artist = artist,
         durationMs = durationMs,
-        source = TrackSource.ITUNES,
+        source = TrackSource.YOUTUBE,
     )
 
     private fun youtube(
