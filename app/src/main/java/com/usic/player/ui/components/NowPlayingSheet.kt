@@ -124,6 +124,8 @@ import kotlinx.coroutines.launch
 
 private enum class NowPlayingTab { ART, LYRICS, QUEUE }
 
+private const val LYRIC_LEAD_MS = 150L
+
 @Composable
 fun NowPlayingSheet(
     uiState: UsicUiState,
@@ -169,7 +171,8 @@ fun NowPlayingSheet(
     val durMs = uiState.durationMs.coerceAtLeast(1L)
     val effectivePosMs = scrubFraction?.let { (it * durMs).toLong() } ?: uiState.positionMs
     val progress = (effectivePosMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-    val syncedPosMs = uiState.positionMs + uiState.lyricOffsetMs
+    // Highlight slightly early to cover the clock tick and animation time.
+    val syncedPosMs = uiState.positionMs + uiState.lyricOffsetMs + LYRIC_LEAD_MS
 
     val activeLyricIndex = remember(uiState.lyrics, syncedPosMs) {
         if (uiState.lyrics.isEmpty()) -1
@@ -1165,7 +1168,7 @@ private fun PopUpLyricLineRow(
                         targetValue = if (current) -3.5f else 0f,
                         animationSpec = spring(
                             dampingRatio = 0.56f,
-                            stiffness = 540f,
+                            stiffness = 900f,
                         ),
                         label = "lyric_word_y_$idx",
                     )
@@ -1173,7 +1176,7 @@ private fun PopUpLyricLineRow(
                         targetValue = if (current) 1.13f else 1.0f,
                         animationSpec = spring(
                             dampingRatio = 0.56f,
-                            stiffness = 540f,
+                            stiffness = 900f,
                         ),
                         label = "lyric_word_scale_$idx",
                     )
@@ -1183,7 +1186,7 @@ private fun PopUpLyricLineRow(
                             reached -> Color.White.copy(alpha = 0.78f)
                             else -> Color.White.copy(alpha = 0.42f)
                         },
-                        animationSpec = tween(140, easing = UtEasing),
+                        animationSpec = tween(70, easing = UtEasing),
                         label = "lyric_word_color_$idx",
                     )
 

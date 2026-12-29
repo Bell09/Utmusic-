@@ -437,7 +437,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 if (now - lastSnapshotSaveMs >= 5_000L) {
                     savePlaybackSnapshot()
                 }
-                delay(if (st.isPlaying && st.playerExpanded) 80L else 400L)
+                delay(if (st.isPlaying && st.playerExpanded) 40L else 400L)
             }
         }
     }

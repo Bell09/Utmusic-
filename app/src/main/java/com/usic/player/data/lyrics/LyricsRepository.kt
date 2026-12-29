@@ -125,7 +125,7 @@ class LyricsRepository(context: Context) {
             if (force) null else disk.entries[track.id]
         }
         if (cached != null) {
-            return@withContext LyricsFetchResult(cached.lines, cached.provider, getOffset(track.id))
+            return@withContext LyricsFetchResult(cached.lines.map(LyricTiming::retime), cached.provider, getOffset(track.id))
         }
 
         val (cleanTitle, cleanArtist) = cleanQuery(track.title, track.artist)
@@ -496,20 +496,15 @@ class LyricsRepository(context: Context) {
             val endMs = if (line.endMs > line.startMs) line.endMs else {
                 lines.getOrNull(idx + 1)?.startMs ?: maxOf(line.startMs + 3000L, durationMs)
             }
-            val words = if (line.words.isNotEmpty()) {
-                line.words.mapIndexed { wi, w ->
+            if (line.words.isEmpty()) {
+                LyricTiming.retime(line.copy(endMs = endMs))
+            } else {
+                val words = line.words.mapIndexed { wi, w ->
                     val wEnd = if (wi + 1 < line.words.size) line.words[wi + 1].startMs else endMs
                     w.copy(endMs = maxOf(w.startMs + 60L, wEnd))
                 }
-            } else {
-                val split = line.text.split(Regex("\\s+")).filter { it.isNotBlank() }
-                val span = maxOf(400L, endMs - line.startMs)
-                val perWord = span.toFloat() / split.size.coerceAtLeast(1)
-                split.mapIndexed { wi, w ->
-                    LyricWord(w, line.startMs + (wi * perWord).toLong(), line.startMs + ((wi + 1) * perWord).toLong())
-                }
+                LyricTiming.retime(line.copy(endMs = endMs, words = words))
             }
-            line.copy(endMs = endMs, words = words)
         }
 
     private companion object {
