@@ -188,7 +188,11 @@ data class UsicUiState(
             NavTab.EXPLORE -> RailSection.EXPLORE
             NavTab.SEARCH -> RailSection.SEARCH
             NavTab.SETTINGS -> RailSection.SETTINGS
-            NavTab.LIBRARY -> if (libraryTab == LibTab.PLAYLISTS) RailSection.PLAYLISTS else RailSection.LIBRARY
+            NavTab.LIBRARY -> when (libraryTab) {
+                LibTab.PLAYLISTS -> RailSection.PLAYLISTS
+                LibTab.ARTISTS -> RailSection.ARTISTS
+                else -> RailSection.LIBRARY
+            }
         }
 
     val allTracks: List<Track>
@@ -1213,6 +1217,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     activeTab = NavTab.SETTINGS,
                 )
                 RailSection.PLAYLISTS -> state.copy(libraryTab = LibTab.PLAYLISTS, activeTab = NavTab.LIBRARY)
+                RailSection.ARTISTS -> state.copy(libraryTab = LibTab.ARTISTS, activeTab = NavTab.LIBRARY)
                 RailSection.LIBRARY -> state.copy(libraryTab = LibTab.SONGS, activeTab = NavTab.LIBRARY)
             }
         }

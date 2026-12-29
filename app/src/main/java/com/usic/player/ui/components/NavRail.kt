@@ -40,6 +40,7 @@ private val PRIMARY_RAIL_ITEMS = listOf(
     RailSection.QUICK_PICKS to "Home",
     RailSection.EXPLORE to "Explore",
     RailSection.PLAYLISTS to "Playlists",
+    RailSection.ARTISTS to "Artists",
     RailSection.LIBRARY to "Library",
 )
 
@@ -86,7 +87,7 @@ fun VerticalNavRail(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             PRIMARY_RAIL_ITEMS.forEach { (section, label) ->
@@ -100,7 +101,7 @@ fun VerticalNavRail(
                 Box(
                     modifier = Modifier
                         .width(34.dp)
-                        .height(62.dp)
+                        .height(56.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onSelectSection(section) }
                         .testTag("nav_${section.name.lowercase()}"),

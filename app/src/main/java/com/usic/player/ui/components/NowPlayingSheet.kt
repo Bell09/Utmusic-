@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -25,6 +26,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,8 +77,6 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -93,6 +93,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,10 +109,12 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -264,9 +267,59 @@ fun NowPlayingSheet(
         )
     }
 
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density) { with(density) { 110.dp.toPx() } }
+    val dismissOffset = remember { Animatable(0f) }
+    val dismissScope = rememberCoroutineScope()
+    var lastDragDelta by remember { mutableFloatStateOf(0f) }
+    val dragShape = remember { RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) }
+
+    val swipeToDismissModifier = Modifier.pointerInput(onCollapse, dismissThresholdPx) {
+        detectVerticalDragGestures(
+            onDragStart = { lastDragDelta = 0f },
+            onDragEnd = {
+                if (dismissOffset.value > dismissThresholdPx || lastDragDelta > 26f) {
+                    onCollapse()
+                } else {
+                    dismissScope.launch {
+                        dismissOffset.animateTo(0f, utSpring(0.84f, 380f))
+                    }
+                }
+                lastDragDelta = 0f
+            },
+            onDragCancel = {
+                lastDragDelta = 0f
+                dismissScope.launch {
+                    dismissOffset.animateTo(0f, utSpring(0.84f, 380f))
+                }
+            },
+            onVerticalDrag = { change, dragAmount ->
+                change.consume()
+                lastDragDelta = dragAmount
+                val target = (dismissOffset.value + dragAmount).coerceAtLeast(0f)
+                dismissScope.launch {
+                    dismissOffset.snapTo(target)
+                }
+            },
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val y = dismissOffset.value.coerceAtLeast(0f)
+                translationY = y
+                val progress = (y / (dismissThresholdPx * 3f)).coerceIn(0f, 1f)
+                alpha = 1f - progress * 0.14f
+                val scale = 1f - progress * 0.03f
+                scaleX = scale
+                scaleY = scale
+                if (y > 1f) {
+                    shape = dragShape
+                    clip = true
+                }
+            }
             .background(tokens.bg)
             .testTag("now_playing_sheet"),
     ) {
@@ -287,10 +340,11 @@ fun NowPlayingSheet(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // Top bar with minimize chevron
+            // Top bar with minimize chevron (swipe down anywhere here on all tabs)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(swipeToDismissModifier)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 IconButton(
@@ -474,6 +528,7 @@ fun NowPlayingSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .then(swipeToDismissModifier)
                                 .padding(horizontal = 16.dp),
                             horizontalAlignment = Alignment.Start,
                         ) {
@@ -559,67 +614,17 @@ fun NowPlayingSheet(
                                         overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Start,
                                     )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text(
-                                            text = currentTrack.artist,
-                                            style = TextStyle(
-                                                brush = dynamicMutedTextBrush,
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                letterSpacing = 0.8.sp,
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        val votes = uiState.rydVotes
-                                        if (settings.rydEnabled && votes != null && !currentTrack.youtubeVideoId.isNullOrBlank()) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.testTag("np_ryd_votes"),
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.ThumbUp,
-                                                        contentDescription = "Likes",
-                                                        tint = expressiveTitleColor.copy(alpha = 0.56f),
-                                                        modifier = Modifier.size(12.dp),
-                                                    )
-                                                    Text(
-                                                        text = formatVoteCount(votes.likes),
-                                                        color = expressiveTitleColor.copy(alpha = 0.56f),
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                    )
-                                                }
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.ThumbDown,
-                                                        contentDescription = "Dislikes",
-                                                        tint = expressiveTitleColor.copy(alpha = 0.56f),
-                                                        modifier = Modifier.size(12.dp),
-                                                    )
-                                                    Text(
-                                                        text = formatVoteCount(votes.dislikes),
-                                                        color = expressiveTitleColor.copy(alpha = 0.56f),
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    Text(
+                                        text = currentTrack.artist,
+                                        style = TextStyle(
+                                            brush = dynamicMutedTextBrush,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            letterSpacing = 0.8.sp,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
 
@@ -843,11 +848,17 @@ fun NowPlayingSheet(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(0.dp),
                                 ) {
-                                    MinimalGlowProgressBar(
+                                    val waveActiveColor = remember(primaryColor) {
+                                        lerp(primaryColor, Color.White, 0.34f)
+                                    }
+                                    val waveTrackColor = remember(waveActiveColor) {
+                                        waveActiveColor.copy(alpha = 0.36f)
+                                    }
+                                    ExpressiveWaveProgressBar(
                                         progress = progress,
-                                        activeColor = lerp(Color.White, primaryColor, 0.25f),
-                                        secondaryColor = lerp(Color.White, secondaryColor, 0.35f),
-                                        trackColor = expressiveTitleColor.copy(alpha = 0.28f),
+                                        waveColor = waveActiveColor,
+                                        trackColor = waveTrackColor,
+                                        isPlaying = uiState.isPlaying,
                                         onSeek = onSeekFraction,
                                         onScrubChange = { scrubFraction = it },
                                         modifier = Modifier.testTag("np_progress_bar"),
@@ -1584,12 +1595,6 @@ private fun QueuePane(
             }
         }
     }
-}
-
-private fun formatVoteCount(count: Long): String = when {
-    count >= 1_000_000L -> String.format("%.1fM", count / 1_000_000.0)
-    count >= 1_000L -> String.format("%.1fK", count / 1_000.0)
-    else -> count.toString()
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

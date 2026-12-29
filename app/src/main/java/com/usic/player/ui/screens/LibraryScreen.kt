@@ -12,9 +12,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,8 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -74,6 +78,7 @@ import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.model.formatBytes
 import com.usic.player.ui.components.ArtworkCard
+import com.usic.player.ui.components.PlaylistMosaicArtwork
 import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
@@ -139,8 +144,13 @@ fun LibraryScreen(
     val albumGroups = remember(uiState.allTracks) {
         uiState.allTracks.groupBy { it.album }.entries.toList().sortedByDescending { it.value.size }
     }
-    val smartPlaylistRows = remember(uiState.smartPlaylists) { uiState.smartPlaylists.chunked(2) }
-    val allPlaylistRows = remember(uiState.allPlaylists) { uiState.allPlaylists.chunked(2) }
+    val trackById = remember(uiState.allTracks) { uiState.allTracks.associateBy { it.id } }
+    val ownerName = when (val auth = uiState.ytmAuthStatus) {
+        is YtmAuthStatus.Authenticated -> auth.account.displayName
+        else -> null
+    }
+    val smartPlaylistRows = remember(uiState.smartPlaylists) { uiState.smartPlaylists.chunked(3) }
+    val allPlaylistRows = remember(uiState.allPlaylists) { uiState.allPlaylists.chunked(3) }
     val ytmArtistRows = remember(uiState.ytmLibrary.artists) { uiState.ytmLibrary.artists.chunked(2) }
     val artistGroupRows = remember(artistGroups) { artistGroups.chunked(2) }
     val ytmAlbumRows = remember(uiState.ytmLibrary.albums) { uiState.ytmLibrary.albums.chunked(2) }
@@ -150,7 +160,10 @@ fun LibraryScreen(
     val countSubtitle = when (uiState.libraryTab) {
         LibTab.SONGS -> "${uiState.allTracks.size} songs"
         LibTab.PLAYLISTS -> "${uiState.allPlaylists.size + uiState.smartPlaylists.size} playlists"
-        LibTab.ARTISTS -> "${artistGroups.size} artists"
+        LibTab.ARTISTS -> {
+            val ytmCount = uiState.ytmLibrary.artists.size
+            if (ytmCount > 0) "$ytmCount subscribed" else "${artistGroups.size} artists"
+        }
         LibTab.ALBUMS -> "${albumGroups.size} albums"
         LibTab.LIKED -> "${likedTracks.size} liked"
         LibTab.LOCAL -> "${uiState.store.localTracks.size} local · ${formatBytes(uiState.localAudioBytes)}"
@@ -521,16 +534,21 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { pl ->
+                                val mosaicUrls = remember(pl.tracks, pl.trackIds, trackById) {
+                                    val resolved = if (pl.tracks.isNotEmpty()) pl.tracks else pl.trackIds.mapNotNull { trackById[it] }
+                                    resolved.mapNotNull { it.artworkUrl }.distinct().take(4)
+                                }
                                 LibraryPlaylistCard(
                                     playlist = pl,
-                                    accent = accent,
+                                    artworkUrls = mosaicUrls,
+                                    ownerLabel = ownerName,
                                     onOpen = { onOpenPlaylist(pl) },
                                     onPlay = { onPlayPlaylist(pl) },
                                     onDelete = null,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -549,16 +567,21 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { pl ->
+                                val mosaicUrls = remember(pl.tracks, pl.trackIds, trackById) {
+                                    val resolved = if (pl.tracks.isNotEmpty()) pl.tracks else pl.trackIds.mapNotNull { trackById[it] }
+                                    resolved.mapNotNull { it.artworkUrl }.distinct().take(4)
+                                }
                                 LibraryPlaylistCard(
                                     playlist = pl,
-                                    accent = accent,
+                                    artworkUrls = mosaicUrls,
+                                    ownerLabel = ownerName,
                                     onOpen = { onOpenPlaylist(pl) },
                                     onPlay = { onPlayPlaylist(pl) },
                                     onDelete = if (pl.source == "local") ({ onDeletePlaylist(pl.id) }) else null,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -571,7 +594,7 @@ fun LibraryScreen(
                 if (uiState.ytmLibrary.artists.isNotEmpty()) {
                     item {
                         Text(
-                            text = "YouTube Music Artists",
+                            text = "Subscribed artists",
                             color = tokens.text,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
@@ -892,89 +915,101 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryPlaylistCard(
     playlist: Playlist,
-    accent: Color,
+    artworkUrls: List<String>,
+    ownerLabel: String?,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.Transparent)
-            .clickable { onOpen() }
-            .padding(horizontal = 2.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
+    var showMenu by remember { mutableStateOf(false) }
+    val count = playlist.itemCount ?: playlist.tracks.size.takeIf { it > 0 } ?: playlist.trackIds.size
+    val subtitle = remember(playlist.source, playlist.description, ownerLabel, count) {
+        when {
+            playlist.source == "local" && !ownerLabel.isNullOrBlank() -> ownerLabel
+            playlist.description.isNotBlank() -> playlist.description
+            else -> "$count ${if (count == 1) "song" else "songs"}"
+        }
+    }
+
+    Box(modifier = modifier) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Transparent)
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = { showMenu = true },
+                )
+                .padding(bottom = 8.dp)
+                .testTag("playlist_grid_card_${playlist.id}"),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            ArtworkCard(
-                artworkUrl = playlist.artworkUrl,
+            PlaylistMosaicArtwork(
+                artworkUrls = artworkUrls,
+                fallbackArtworkUrl = playlist.artworkUrl,
                 accentHex = playlist.accent,
                 accentSecondaryHex = playlist.accentSecondary,
                 title = playlist.name,
-                iconSize = 32.dp,
-                modifier = Modifier.fillMaxSize(),
-            )
-            IconButton(
-                onClick = onPlay,
+                iconSize = 28.dp,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(2.dp)
-                    .testTag("play_pl_${playlist.id}"),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(accent),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, "Play playlist", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-            }
-        }
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(14.dp)),
+            )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
                 Text(
                     text = playlist.name,
                     color = tokens.text,
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val count = playlist.itemCount ?: playlist.tracks.size.takeIf { it > 0 } ?: playlist.trackIds.size
                 Text(
-                    text = "$count songs",
-                    color = tokens.textMuted,
-                    fontSize = 11.sp,
+                    text = subtitle,
+                    color = tokens.textMuted.copy(alpha = 0.78f),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("Play playlist") },
+                leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                onClick = {
+                    showMenu = false
+                    onPlay()
+                },
+            )
             if (onDelete != null) {
-                IconButton(
-                    onClick = onDelete,
+                DropdownMenuItem(
+                    text = { Text("Delete playlist", color = Color(0xFFFCA5A5)) },
+                    leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFFCA5A5)) },
+                    onClick = {
+                        showMenu = false
+                        onDelete()
+                    },
                     modifier = Modifier.testTag("delete_pl_${playlist.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Delete playlist",
-                        tint = Color(0xFFFCA5A5),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                )
             }
         }
     }

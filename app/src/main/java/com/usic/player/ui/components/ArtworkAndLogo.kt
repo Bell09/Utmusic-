@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -157,6 +158,81 @@ fun ArtworkCard(
                     .align(Alignment.BottomEnd)
                     .padding(4.dp),
             )
+        }
+    }
+}
+
+/**
+ * Renders a crisp edge-to-edge 2x2 album artwork collage when a playlist has 2+ covers,
+ * matching the reference playlist grid look. Falls back cleanly to a single ArtworkCard.
+ */
+@Composable
+fun PlaylistMosaicArtwork(
+    artworkUrls: List<String>,
+    fallbackArtworkUrl: String?,
+    accentHex: String,
+    accentSecondaryHex: String,
+    title: String,
+    iconSize: Dp = 28.dp,
+    modifier: Modifier = Modifier,
+) {
+    val covers = remember(artworkUrls) {
+        artworkUrls.filter { it.isNotBlank() }.distinct().take(4)
+    }
+    if (covers.size < 2) {
+        ArtworkCard(
+            artworkUrl = fallbackArtworkUrl ?: covers.firstOrNull(),
+            accentHex = accentHex,
+            accentSecondaryHex = accentSecondaryHex,
+            title = title,
+            iconSize = iconSize,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val context = LocalContext.current
+    val tileUrls = remember(covers) {
+        List(4) { idx -> covers[idx % covers.size] }
+    }
+    val c1 = remember(accentHex) { parseHexColor(accentHex) }
+    val c2 = remember(accentSecondaryHex) { parseHexColor(accentSecondaryHex, Color(0xFF312E81)) }
+    val bg = remember(c1, c2) { Brush.linearGradient(colors = listOf(c1, c2)) }
+
+    Column(modifier = modifier.background(bg)) {
+        Row(modifier = Modifier.weight(1f)) {
+            for (i in 0..1) {
+                val url = tileUrls[i]
+                val request = remember(context, url) {
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(180)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = if (i == 0) title else null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+        Row(modifier = Modifier.weight(1f)) {
+            for (i in 2..3) {
+                val url = tileUrls[i]
+                val request = remember(context, url) {
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(180)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
         }
     }
 }
