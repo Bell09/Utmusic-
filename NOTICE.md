@@ -23,6 +23,25 @@ In accordance with Section 7 of the GNU General Public License v3.0, the followi
 
 ---
 
+## Metrolist attribution
+
+This project adapts feature implementations and UI patterns from **Metrolist** (<https://github.com/MetrolistGroup/Metrolist>), licensed under the **GNU General Public License v3.0**. Adapted areas include:
+
+- SponsorBlock segment fetching and playback skipping
+- Return YouTube Dislike vote display
+- Spread shuffle queue ordering
+- Pause-on-mute controller
+- Content filters and blocked tracks/artists
+- Smart playlists and local listening statistics
+- Audio quality preference handling
+- Lyrics text sizing, auto-scroll, keep-screen-on, translation and romanization
+- Local metadata reading, M3U/text playlist import, and shared music link resolution
+- Update checker UI and behavior
+
+All adaptations remain under GPL-3.0 and preserve the original project attribution.
+
+---
+
 ## Third-party data: SponsorBlock
 
 Dial's SponsorBlock feature (Settings › SponsorBlock, off by default) uses SponsorBlock data licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) from https://sponsor.ajay.app/ (project: https://github.com/ajayyy/SponsorBlock). Dial is a read-only client written for Dial: it asks for skip segments by a short hash prefix of the video ID, keeps the answers on the device for a week, and never submits segments, votes or sends a user ID. No code from the SponsorBlock project is included.

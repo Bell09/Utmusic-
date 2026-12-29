@@ -81,14 +81,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.usic.player.BuildConfig
 import com.usic.player.R
+import com.usic.player.data.LyricsTranslation
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.model.ACCENT_SWATCHES
 import com.usic.player.model.AppFont
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.AppStyle
+import com.usic.player.model.AudioQualityPreference
 import com.usic.player.model.BackgroundMotion
 import com.usic.player.model.DialTileStyle
+import com.usic.player.model.LyricsTextSize
 import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.QuickThemeId
 import com.usic.player.model.ThemeMode
@@ -109,7 +113,19 @@ enum class SettingsSection(val label: String) {
     PLAYER("Player"),
     CACHE("Cache"),
     DATABASE("Database"),
+    STATS("Stats"),
 }
+
+private val SPONSOR_CATEGORY_PRESETS: List<Pair<String, List<String>>> = listOf(
+    "Sponsor only" to listOf("sponsor"),
+    "Standard" to listOf("sponsor", "selfpromo", "interaction"),
+    "Extended" to listOf("sponsor", "selfpromo", "interaction", "intro", "outro"),
+    "All categories" to listOf(
+        "sponsor", "selfpromo", "interaction", "intro", "outro", "music_offtopic", "preview", "filler",
+    ),
+)
+
+private val DURATION_FILTER_OPTIONS = listOf(30, 45, 60, 90)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -132,6 +148,9 @@ fun SettingsScreen(
     onVerifyYtmSession: () -> Unit,
     onSyncYtmLibrary: () -> Unit,
     onSignOutYtm: () -> Unit,
+    onClearBlockedContent: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUrl: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
@@ -301,7 +320,7 @@ fun SettingsScreen(
                                     )
                                     Text(
                                         text = profile?.email ?: profile?.handle
-                                            ?: "Audius, iTunes previews, LRCLIB & local audio",
+                                            ?: "YouTube Music, LRCLIB lyrics & local audio",
                                         color = tokens.textMuted,
                                         fontSize = 12.sp,
                                     )
@@ -892,6 +911,135 @@ fun SettingsScreen(
                             testTag = "settings_open_eq",
                         )
                     }
+                    item {
+                        SettingsCycleRow(
+                            title = "Audio quality",
+                            value = settings.audioQuality.label,
+                            accent = accent,
+                            onClick = {
+                                val next = when (settings.audioQuality) {
+                                    AudioQualityPreference.AUTO -> AudioQualityPreference.HIGH
+                                    AudioQualityPreference.HIGH -> AudioQualityPreference.LOW
+                                    AudioQualityPreference.LOW -> AudioQualityPreference.AUTO
+                                }
+                                onUpdateSettings { it.copy(audioQuality = next) }
+                            },
+                            testTag = "settings_audio_quality",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "SponsorBlock",
+                            subtitle = "Skip sponsor and promo segments automatically",
+                            checked = settings.sponsorBlockEnabled,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(sponsorBlockEnabled = v) } },
+                            testTag = "settings_sponsorblock_toggle",
+                        )
+                    }
+                    item {
+                        SettingsCycleRow(
+                            title = "SponsorBlock categories",
+                            value = sponsorCategoryLabel(settings.sponsorBlockCategories),
+                            accent = accent,
+                            onClick = {
+                                val currentIdx = SPONSOR_CATEGORY_PRESETS.indexOfFirst {
+                                    it.second.toSet() == settings.sponsorBlockCategories.toSet()
+                                }
+                                val next = SPONSOR_CATEGORY_PRESETS[(currentIdx + 1).mod(SPONSOR_CATEGORY_PRESETS.size)].second
+                                onUpdateSettings { it.copy(sponsorBlockCategories = next) }
+                            },
+                            testTag = "settings_sponsorblock_categories",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Return YouTube Dislike",
+                            subtitle = "Show like and dislike counts on the player",
+                            checked = settings.rydEnabled,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(rydEnabled = v) } },
+                            testTag = "settings_ryd_toggle",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Spread shuffle",
+                            subtitle = "Keep songs by the same artist apart in shuffled queues",
+                            checked = settings.spreadShuffle,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(spreadShuffle = v) } },
+                            testTag = "settings_spread_shuffle_toggle",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Pause on mute",
+                            subtitle = "Pause playback when device media volume is muted",
+                            checked = settings.pauseOnMute,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(pauseOnMute = v) } },
+                            testTag = "settings_pause_on_mute_toggle",
+                        )
+                    }
+                    item {
+                        SettingsCycleRow(
+                            title = "Lyrics text size",
+                            value = settings.lyricsTextSize.label,
+                            accent = accent,
+                            onClick = {
+                                val next = when (settings.lyricsTextSize) {
+                                    LyricsTextSize.SMALL -> LyricsTextSize.MEDIUM
+                                    LyricsTextSize.MEDIUM -> LyricsTextSize.LARGE
+                                    LyricsTextSize.LARGE -> LyricsTextSize.SMALL
+                                }
+                                onUpdateSettings { it.copy(lyricsTextSize = next) }
+                            },
+                            testTag = "settings_lyrics_text_size",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Lyrics auto-scroll",
+                            subtitle = "Follow the active synced lyric line",
+                            checked = settings.lyricsAutoScroll,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(lyricsAutoScroll = v) } },
+                            testTag = "settings_lyrics_autoscroll_toggle",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Keep screen on for lyrics",
+                            subtitle = "Prevent the display from sleeping in lyrics view",
+                            checked = settings.lyricsKeepScreenOn,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(lyricsKeepScreenOn = v) } },
+                            testTag = "settings_lyrics_screen_on_toggle",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Romanize lyrics",
+                            subtitle = "Show romanized text under foreign-language lines",
+                            checked = settings.lyricsRomanize,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(lyricsRomanize = v) } },
+                            testTag = "settings_lyrics_romanize_toggle",
+                        )
+                    }
+                    item {
+                        SettingsCycleRow(
+                            title = "Translate lyrics",
+                            value = LyricsTranslation.languageLabel(settings.lyricsTranslationLanguage),
+                            accent = accent,
+                            onClick = {
+                                val next = LyricsTranslation.nextLanguage(settings.lyricsTranslationLanguage)
+                                onUpdateSettings { it.copy(lyricsTranslationLanguage = next) }
+                            },
+                            testTag = "settings_lyrics_translation_language",
+                        )
+                    }
                 }
 
                 SettingsSection.CACHE -> {
@@ -1001,6 +1149,143 @@ fun SettingsScreen(
                             onClick = { onImportBackup() },
                             testTag = "settings_backup_import",
                         )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Hide explicit tracks",
+                            subtitle = "Filter explicit songs from feeds and search",
+                            checked = settings.contentFilterExplicit,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(contentFilterExplicit = v) } },
+                            testTag = "settings_filter_explicit_toggle",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
+                            title = "Hide short tracks",
+                            subtitle = "Filter tracks shorter than the minimum duration",
+                            checked = settings.contentFilterShort,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(contentFilterShort = v) } },
+                            testTag = "settings_filter_short_toggle",
+                        )
+                    }
+                    item {
+                        SettingsCycleRow(
+                            title = "Minimum track duration",
+                            value = "${settings.contentFilterMinDurationSec}s",
+                            accent = accent,
+                            onClick = {
+                                val idx = DURATION_FILTER_OPTIONS.indexOf(settings.contentFilterMinDurationSec)
+                                val next = DURATION_FILTER_OPTIONS[(idx + 1).mod(DURATION_FILTER_OPTIONS.size)]
+                                onUpdateSettings { it.copy(contentFilterMinDurationSec = next) }
+                            },
+                            testTag = "settings_filter_min_duration",
+                        )
+                    }
+                    item {
+                        SettingsActionRow(
+                            title = "Blocked tracks & artists",
+                            subtitle = "${uiState.store.blockedTrackIds.size} tracks · ${uiState.store.blockedArtists.size} artists blocked",
+                            trailing = { Text("Clear", color = tokens.textMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                            onClick = {
+                                onClearBlockedContent()
+                                toast = "Blocked tracks and artists cleared."
+                            },
+                            testTag = "settings_clear_blocked",
+                        )
+                    }
+                    item {
+                        SettingsActionRow(
+                            title = "Check for updates",
+                            subtitle = when {
+                                uiState.updateChecking -> "Checking GitHub releases…"
+                                uiState.updateInfo != null -> "Update ${uiState.updateInfo?.version.orEmpty()} available (current ${BuildConfig.VERSION_NAME})"
+                                !uiState.updateError.isNullOrBlank() -> uiState.updateError
+                                else -> "Current version ${BuildConfig.VERSION_NAME}"
+                            },
+                            trailing = {
+                                if (uiState.updateChecking) {
+                                    CircularProgressIndicator(
+                                        color = accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, null, tint = accent, modifier = Modifier.size(20.dp))
+                                }
+                            },
+                            onClick = onCheckForUpdates,
+                            testTag = "settings_check_updates",
+                        )
+                    }
+                    uiState.updateInfo?.let { info ->
+                        item {
+                            SettingsActionRow(
+                                title = "Open update ${info.version}",
+                                subtitle = info.url,
+                                trailing = { Icon(Icons.Rounded.UploadFile, null, tint = accent, modifier = Modifier.size(20.dp)) },
+                                onClick = { onOpenUrl(info.url) },
+                                testTag = "settings_open_update",
+                            )
+                        }
+                    }
+                }
+
+                SettingsSection.STATS -> {
+                    val stats = uiState.listeningStats
+                    item {
+                        SettingsCard {
+                            Text("Overview", color = tokens.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            statLine("Tracks", stats.totalTracks.toString(), tokens)
+                            statLine("Artists", stats.totalArtists.toString(), tokens)
+                            statLine("Albums", stats.totalAlbums.toString(), tokens)
+                            statLine("Liked songs", stats.likedCount.toString(), tokens)
+                            statLine("Playlists", stats.playlistCount.toString(), tokens)
+                            statLine("Local songs", stats.localCount.toString(), tokens)
+                            statLine("Total plays", stats.totalPlays.toString(), tokens)
+                            statLine("Listening time", formatListeningDuration(stats.totalListeningMs), tokens)
+                        }
+                    }
+                    if (stats.topArtists.isNotEmpty()) {
+                        item {
+                            SettingsCard {
+                                Text("Top artists", color = tokens.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                stats.topArtists.forEachIndexed { idx, artist ->
+                                    statLine("${idx + 1}. ${artist.artist}", "${artist.plays} plays", tokens)
+                                }
+                            }
+                        }
+                    }
+                    if (stats.topTracks.isNotEmpty()) {
+                        item {
+                            SettingsCard {
+                                Text("Top tracks", color = tokens.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                stats.topTracks.forEachIndexed { idx, stat ->
+                                    statLine(
+                                        "${idx + 1}. ${stat.track.title}",
+                                        "${stat.track.artist} · ${stat.plays} plays",
+                                        tokens,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        SettingsCard {
+                            Text("Recently played", color = tokens.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            if (stats.recentTracks.isEmpty()) {
+                                Text("No listening history yet.", color = tokens.textMuted, fontSize = 12.5.sp)
+                            } else {
+                                stats.recentTracks.forEach { track ->
+                                    statLine(track.title, track.artist, tokens)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1112,4 +1397,42 @@ private fun SettingsToggleRow(
             ),
         )
     }
+}
+
+@Composable
+private fun statLine(label: String, value: String, tokens: com.usic.player.ui.theme.UsicTokens) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = tokens.text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = value,
+            color = tokens.textMuted,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun sponsorCategoryLabel(categories: List<String>): String =
+    SPONSOR_CATEGORY_PRESETS.firstOrNull { it.second.toSet() == categories.toSet() }?.first
+        ?: if (categories.isEmpty()) "None" else "${categories.size} categories"
+
+private fun formatListeningDuration(ms: Long): String {
+    val totalMinutes = (ms / 60_000L).coerceAtLeast(0L)
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
 }

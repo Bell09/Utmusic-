@@ -82,13 +82,16 @@ class InnerTubeXStreams(
     }
 
     @OptIn(ExperimentalSabrApi::class)
-    suspend fun resolve(videoId: String): StreamResolutionResult = withContext(Dispatchers.IO) {
+    suspend fun resolve(
+        videoId: String,
+        audioQuality: AudioQuality = AudioQuality.HIGH,
+    ): StreamResolutionResult = withContext(Dispatchers.IO) {
         try {
             syncSession()
             val stream = extractor.extract(
                 videoId = videoId,
                 hints = HINTS,
-                audioQuality = AudioQuality.HIGH,
+                audioQuality = audioQuality,
             ) ?: return@withContext failure("NO_PLAYABLE_STREAM", "No playable audio for this track.")
 
             val transport = transportFor(stream)

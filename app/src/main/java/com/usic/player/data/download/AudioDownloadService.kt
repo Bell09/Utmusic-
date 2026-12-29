@@ -16,7 +16,6 @@ import com.usic.player.R
 import com.usic.player.UtmusicApplication
 import com.usic.player.data.OfflineMode
 import com.usic.player.data.ytm.StreamResolutionResult
-import com.usic.player.data.ytm.YtmSearchFilter
 import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
 import com.usic.player.audio.UtmusicPlaybackService
@@ -114,20 +113,6 @@ class AudioDownloadService : Service() {
         val streamResult: StreamResolutionResult = when {
             track.source == TrackSource.YOUTUBE && !track.youtubeVideoId.isNullOrBlank() ->
                 ytm.resolveAudioStream(track.youtubeVideoId!!, forceRefresh = true)
-
-            track.source == TrackSource.ITUNES -> {
-                val found = ytm.search("${track.title} ${track.artist}", YtmSearchFilter.SONGS).songs
-                    .firstOrNull { !it.youtubeVideoId.isNullOrBlank() }
-                val videoId = found?.youtubeVideoId
-                if (videoId.isNullOrBlank()) {
-                    StreamResolutionResult.Error(
-                        reason = "NO_MATCH",
-                        userMessage = "Couldn't find a full YouTube Music match for this preview.",
-                    )
-                } else {
-                    ytm.resolveAudioStream(videoId, forceRefresh = true)
-                }
-            }
 
             !track.audioUrl.isNullOrBlank() && track.audioUrl.startsWith("http") -> {
                 val fileResult = cache.downloadFromUrl(

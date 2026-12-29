@@ -1,6 +1,7 @@
 package com.usic.player.data.ytm
 
 import android.content.Context
+import com.metrolist.innertubex.extraction.AudioQuality
 import com.usic.player.data.AppHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -464,6 +465,7 @@ class YouTubeMusicClient(
     suspend fun resolveAudioStream(
         videoId: String,
         forceRefresh: Boolean = false,
+        quality: AudioQuality = AudioQuality.HIGH,
     ): StreamResolutionResult {
         val cleanId = videoId.trim()
         if (cleanId.isEmpty()) {
@@ -481,7 +483,7 @@ class YouTubeMusicClient(
             streamCache.invalidate(cleanId)
         }
 
-        val result = streams.resolve(cleanId)
+        val result = streams.resolve(cleanId, quality)
         if (result is StreamResolutionResult.Success) streamCache.put(result.stream)
         return result
     }

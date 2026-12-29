@@ -1,5 +1,9 @@
 package com.usic.player.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -57,6 +61,7 @@ import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
@@ -71,6 +76,8 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,6 +91,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,6 +111,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -112,7 +122,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
+import com.usic.player.model.AppSettingsState
 import com.usic.player.model.LyricLine
+import com.usic.player.model.LyricsTextSize
 import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
 import com.usic.player.model.formatTime
@@ -149,6 +161,9 @@ fun NowPlayingSheet(
     onClearQueue: () -> Unit,
     onAddTrackToPlaylist: (String, String) -> Unit = { _, _ -> },
     onCreatePlaylist: (String, String) -> Unit = { _, _ -> },
+    onBlockTrack: (String) -> Unit = {},
+    onBlockArtist: (String) -> Unit = {},
+    onUpdateSettings: ((AppSettingsState) -> AppSettingsState) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = uiState.currentTrack ?: return
@@ -191,6 +206,24 @@ fun NowPlayingSheet(
     val tokens = LocalUsicTokens.current
     val isDark = !tokens.isLight
     val settings = uiState.store.settings
+    val localView = LocalView.current
+    val localContext = LocalContext.current
+    val keepScreenOn = innerTab == NowPlayingTab.LYRICS && settings.lyricsKeepScreenOn
+    DisposableEffect(keepScreenOn, localView) {
+        val window = localContext.findActivity()?.window
+        if (window != null) {
+            if (keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        onDispose {
+            if (window != null && keepScreenOn) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
     val fallbackPrimary = remember(track.accent) { parseHexColor(track.accent) }
     val fallbackSecondary = remember(track.accentSecondary) { parseHexColor(track.accentSecondary, Color(0xFF4F46E5)) }
     val primaryColor = activePalette?.primary ?: fallbackPrimary
@@ -368,6 +401,49 @@ fun NowPlayingSheet(
                                             overflow = TextOverflow.Ellipsis,
                                             textAlign = TextAlign.Center,
                                         )
+                                        val votes = uiState.rydVotes
+                                        if (settings.rydEnabled && votes != null && !currentTrack.youtubeVideoId.isNullOrBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.testTag("np_ryd_votes"),
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ThumbUp,
+                                                        contentDescription = "Likes",
+                                                        tint = Color.White.copy(alpha = 0.62f),
+                                                        modifier = Modifier.size(13.dp),
+                                                    )
+                                                    Text(
+                                                        text = formatVoteCount(votes.likes),
+                                                        color = Color.White.copy(alpha = 0.62f),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    )
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ThumbDown,
+                                                        contentDescription = "Dislikes",
+                                                        tint = Color.White.copy(alpha = 0.62f),
+                                                        modifier = Modifier.size(13.dp),
+                                                    )
+                                                    Text(
+                                                        text = formatVoteCount(votes.dislikes),
+                                                        color = Color.White.copy(alpha = 0.62f),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -590,6 +666,22 @@ fun NowPlayingSheet(
                             accent = accent,
                             onAdjustOffset = onAdjustLyricOffset,
                             onSeekFraction = onSeekFraction,
+                            translations = uiState.lyricTranslations,
+                            romanizations = uiState.lyricRomanizations,
+                            translating = uiState.lyricsTranslating,
+                            textSize = settings.lyricsTextSize,
+                            autoScrollDefault = settings.lyricsAutoScroll,
+                            onCycleTextSize = {
+                                onUpdateSettings { s ->
+                                    s.copy(
+                                        lyricsTextSize = when (s.lyricsTextSize) {
+                                            LyricsTextSize.SMALL -> LyricsTextSize.MEDIUM
+                                            LyricsTextSize.MEDIUM -> LyricsTextSize.LARGE
+                                            LyricsTextSize.LARGE -> LyricsTextSize.SMALL
+                                        },
+                                    )
+                                }
+                            },
                         )
                     }
 
@@ -817,6 +909,24 @@ fun NowPlayingSheet(
                                     onOpenEq()
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text("Block this track") },
+                                leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onBlockTrack(track.id)
+                                },
+                                modifier = Modifier.testTag("np_block_track"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Block artist") },
+                                leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onBlockArtist(track.artist)
+                                },
+                                modifier = Modifier.testTag("np_block_artist"),
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -891,10 +1001,26 @@ private fun LyricsPane(
     accent: Color,
     onAdjustOffset: (Long) -> Unit,
     onSeekFraction: (Float) -> Unit,
+    translations: List<String> = emptyList(),
+    romanizations: List<String> = emptyList(),
+    translating: Boolean = false,
+    textSize: LyricsTextSize = LyricsTextSize.MEDIUM,
+    autoScrollDefault: Boolean = true,
+    onCycleTextSize: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var autoScroll by remember { mutableStateOf(true) }
+    var autoScroll by remember(autoScrollDefault) { mutableStateOf(autoScrollDefault) }
+    val activeFont = when (textSize) {
+        LyricsTextSize.SMALL -> 19f
+        LyricsTextSize.MEDIUM -> 23f
+        LyricsTextSize.LARGE -> 27f
+    }
+    val inactiveFont = when (textSize) {
+        LyricsTextSize.SMALL -> 15f
+        LyricsTextSize.MEDIUM -> 19f
+        LyricsTextSize.LARGE -> 23f
+    }
 
     LaunchedEffect(activeIndex, autoScroll) {
         if (autoScroll && activeIndex >= 0 && activeIndex < lyrics.size) {
@@ -910,15 +1036,37 @@ private fun LyricsPane(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Timing offset controls
+            // Timing offset controls + font size cycle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Synced lyrics", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Lyrics", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onCycleTextSize)
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                            .testTag("lyrics_text_size"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Aa", color = Color.White.copy(0.85f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (translating) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .size(14.dp),
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { onAdjustOffset(-500L) }, modifier = Modifier.testTag("lyrics_offset_minus")) {
                         Text("-0.5s", color = Color.White.copy(0.8f), fontSize = 12.sp)
@@ -956,6 +1104,10 @@ private fun LyricsPane(
                     ) {
                         itemsIndexed(lyrics, key = { idx, l -> "lyr_${idx}_${l.startMs}" }) { idx, line ->
                             val isActive = idx == activeIndex
+                            val translated = translations.getOrNull(idx)?.trim()
+                                ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
+                            val romanized = romanizations.getOrNull(idx)?.trim()
+                                ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) && it != translated }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -967,23 +1119,48 @@ private fun LyricsPane(
                                     .padding(vertical = 4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (isActive) {
-                                    WordHighlightText(
-                                        line = line,
-                                        positionMs = syncedPosMs,
-                                        accent = accent,
-                                        fontSize = 23f,
-                                        maxLines = 4,
-                                    )
-                                } else {
-                                    Text(
-                                        text = line.text,
-                                        color = Color.White.copy(alpha = if (idx < activeIndex) 0.42f else 0.56f),
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        lineHeight = 26.sp,
-                                    )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (isActive) {
+                                        WordHighlightText(
+                                            line = line,
+                                            positionMs = syncedPosMs,
+                                            accent = accent,
+                                            fontSize = activeFont,
+                                            maxLines = 4,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = line.text,
+                                            color = Color.White.copy(alpha = if (idx < activeIndex) 0.42f else 0.56f),
+                                            fontSize = inactiveFont.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            lineHeight = (inactiveFont * 1.36f).sp,
+                                        )
+                                    }
+                                    if (romanized != null) {
+                                        Text(
+                                            text = romanized,
+                                            color = Color.White.copy(alpha = if (isActive) 0.72f else 0.38f),
+                                            fontSize = (inactiveFont * 0.78f).sp,
+                                            fontWeight = FontWeight.Medium,
+                                            textAlign = TextAlign.Center,
+                                            lineHeight = (inactiveFont * 1.06f).sp,
+                                        )
+                                    }
+                                    if (translated != null) {
+                                        Text(
+                                            text = translated,
+                                            color = Color.White.copy(alpha = if (isActive) 0.88f else 0.48f),
+                                            fontSize = (inactiveFont * 0.9f).sp,
+                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                            textAlign = TextAlign.Center,
+                                            lineHeight = (inactiveFont * 1.22f).sp,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1401,4 +1578,16 @@ private fun QueuePane(
             }
         }
     }
+}
+
+private fun formatVoteCount(count: Long): String = when {
+    count >= 1_000_000L -> String.format("%.1fM", count / 1_000_000.0)
+    count >= 1_000L -> String.format("%.1fK", count / 1_000.0)
+    else -> count.toString()
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

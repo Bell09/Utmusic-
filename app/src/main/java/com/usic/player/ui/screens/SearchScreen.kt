@@ -108,8 +108,7 @@ fun SearchScreen(
     }
     val ytmResults = uiState.searchYtmResults
     val hasResults = !ytmResults.isEmpty() ||
-        uiState.searchAudiusResults.isNotEmpty() ||
-        uiState.searchItunesResults.isNotEmpty() ||
+        uiState.searchLocalResults.isNotEmpty() ||
         matchingPlaylists.isNotEmpty()
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
 
@@ -559,47 +558,24 @@ fun SearchScreen(
             }
         }
 
-        if (uiState.searchAudiusResults.isNotEmpty()) {
+        if (uiState.searchLocalResults.isNotEmpty()) {
             item {
                 Text(
-                    text = "Full-Length MP3 Streams",
+                    text = "On this device",
                     color = tokens.text,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
             }
-            items(uiState.searchAudiusResults, key = { "aud_${it.id}" }) { track ->
+            items(uiState.searchLocalResults, key = { "loc_${it.id}" }) { track ->
                 TrackRowItem(
                     track = track,
                     isActive = uiState.currentTrack?.id == track.id,
                     isPlaying = uiState.isPlaying,
                     isLiked = track.id in likedSet,
                     accent = accent,
-                    subtitleExtra = "Full stream",
-                    onClick = { onPlayTrack(track, uiState.searchAudiusResults) },
-                    onToggleLike = { onToggleLike(track.id) },
-                )
-            }
-        }
-
-        if (uiState.searchItunesResults.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Catalog Previews (30s)",
-                    color = tokens.text,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                )
-            }
-            items(uiState.searchItunesResults, key = { "itn_${it.id}" }) { track ->
-                TrackRowItem(
-                    track = track,
-                    isActive = uiState.currentTrack?.id == track.id,
-                    isPlaying = uiState.isPlaying,
-                    isLiked = track.id in likedSet,
-                    accent = accent,
-                    subtitleExtra = "30s preview",
-                    onClick = { onPlayTrack(track, uiState.searchItunesResults) },
+                    subtitleExtra = "Local",
+                    onClick = { onPlayTrack(track, uiState.searchLocalResults) },
                     onToggleLike = { onToggleLike(track.id) },
                 )
             }

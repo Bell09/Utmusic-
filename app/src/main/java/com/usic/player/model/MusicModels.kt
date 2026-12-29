@@ -112,7 +112,21 @@ enum class RepeatMode { OFF, ALL, ONE }
 enum class EqualizerMode { DYNAMIC, MANUAL }
 
 @Serializable
-enum class TrackSource { YOUTUBE, AUDIUS, ITUNES, PODCAST, LOCAL }
+enum class AudioQualityPreference(val label: String) {
+    AUTO("Auto"),
+    HIGH("High"),
+    LOW("Low"),
+}
+
+@Serializable
+enum class LyricsTextSize(val label: String) {
+    SMALL("Small"),
+    MEDIUM("Medium"),
+    LARGE("Large"),
+}
+
+@Serializable
+enum class TrackSource { YOUTUBE, PODCAST, LOCAL }
 
 @Serializable
 data class LyricWord(
@@ -144,9 +158,10 @@ data class Track(
     val artworkUrl: String? = null,
     val audioUrl: String? = null,
     val youtubeVideoId: String? = null,
-    val source: TrackSource = TrackSource.ITUNES,
+    val source: TrackSource = TrackSource.YOUTUBE,
     val isLocal: Boolean = false,
     val isPodcastEpisode: Boolean = false,
+    val isExplicit: Boolean = false,
     val qualityLabel: String = "High Quality",
     val sizeBytes: Long = 0L,
 )
@@ -230,6 +245,21 @@ data class AppSettingsState(
     val skipSilence: Boolean = false,
     val gaplessPlayback: Boolean = false,
     val crossfadeMs: Int = 0,
+    // Metrolist-inspired playback, content filters and lyrics controls
+    val sponsorBlockEnabled: Boolean = false,
+    val sponsorBlockCategories: List<String> = listOf("sponsor", "selfpromo", "interaction"),
+    val rydEnabled: Boolean = true,
+    val spreadShuffle: Boolean = true,
+    val pauseOnMute: Boolean = true,
+    val audioQuality: AudioQualityPreference = AudioQualityPreference.AUTO,
+    val contentFilterExplicit: Boolean = false,
+    val contentFilterShort: Boolean = false,
+    val contentFilterMinDurationSec: Int = 45,
+    val lyricsTextSize: LyricsTextSize = LyricsTextSize.MEDIUM,
+    val lyricsAutoScroll: Boolean = true,
+    val lyricsKeepScreenOn: Boolean = false,
+    val lyricsRomanize: Boolean = false,
+    val lyricsTranslationLanguage: String = "",
 )
 
 @Serializable
@@ -261,6 +291,8 @@ data class StoredState(
     val localTracks: List<Track> = emptyList(),
     val playHistory: List<PlayHistoryEntry> = emptyList(),
     val playCounts: Map<String, Int> = emptyMap(),
+    val blockedTrackIds: List<String> = emptyList(),
+    val blockedArtists: List<String> = emptyList(),
 )
 
 val EQ_FREQUENCIES = listOf(60, 170, 400, 1000, 2400, 6000, 14000)

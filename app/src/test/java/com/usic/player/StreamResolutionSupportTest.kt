@@ -149,7 +149,7 @@ class StreamResolutionSupportTest {
     }
 
     @Test
-    fun parsesItunesDurationFormats() {
+    fun parsesDurationFormats() {
         assertEquals(30_000L, MusicApi.parseDurationMs("30000"))
         assertEquals(200_000L, MusicApi.parseDurationMs("3:20"))
         assertEquals(3_723_000L, MusicApi.parseDurationMs("1:02:03"))

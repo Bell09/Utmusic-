@@ -392,7 +392,7 @@ fun ExploreScreen(
             }
         }
 
-        // Existing New releases horizontal shelf (from live Audius/iTunes catalog)
+        // New releases horizontal shelf (from live YouTube Music catalog)
         if (filteredTracks.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

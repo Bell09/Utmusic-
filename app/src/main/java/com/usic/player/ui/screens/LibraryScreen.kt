@@ -111,6 +111,7 @@ fun LibraryScreen(
     onSyncYtmLibrary: () -> Unit,
     onOpenYtmBrowse: (String) -> Unit,
     onScrollDirectionChanged: (Boolean) -> Unit,
+    onImportPlaylist: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
@@ -142,7 +143,7 @@ fun LibraryScreen(
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
     val countSubtitle = when (uiState.libraryTab) {
         LibTab.SONGS -> "${uiState.allTracks.size} songs"
-        LibTab.PLAYLISTS -> "${uiState.allPlaylists.size} playlists"
+        LibTab.PLAYLISTS -> "${uiState.allPlaylists.size + uiState.smartPlaylists.size} playlists"
         LibTab.ARTISTS -> "${artistGroups.size} artists"
         LibTab.ALBUMS -> "${albumGroups.size} albums"
         LibTab.LIKED -> "${likedTracks.size} liked"
@@ -231,6 +232,27 @@ fun LibraryScreen(
                     Spacer(Modifier.width(6.dp))
                     Text("New playlist", fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+
+        // Playlist file import (M3U / M3U8 / plain text)
+        item {
+            OutlinedButton(
+                onClick = onImportPlaylist,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .testTag("import_playlist_button"),
+            ) {
+                Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Import playlist file (.m3u / .txt)",
+                    color = tokens.text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
 
@@ -478,9 +500,43 @@ fun LibraryScreen(
             }
 
             LibTab.PLAYLISTS -> {
-                if (uiState.allPlaylists.isEmpty()) {
-                    item { EmptyLibState("No playlists yet. Tap New playlist to create one.") }
-                } else {
+                if (uiState.smartPlaylists.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Smart playlists",
+                            color = tokens.text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    items(uiState.smartPlaylists.chunked(2)) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            row.forEach { pl ->
+                                LibraryPlaylistCard(
+                                    playlist = pl,
+                                    accent = accent,
+                                    onOpen = { onOpenPlaylist(pl) },
+                                    onPlay = { onPlayPlaylist(pl) },
+                                    onDelete = null,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (uiState.allPlaylists.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Your playlists",
+                            color = tokens.text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                     items(uiState.allPlaylists.chunked(2)) { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -499,6 +555,9 @@ fun LibraryScreen(
                             if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
+                }
+                if (uiState.smartPlaylists.isEmpty() && uiState.allPlaylists.isEmpty()) {
+                    item { EmptyLibState("No playlists yet. Tap New playlist to create one.") }
                 }
             }
 

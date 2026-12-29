@@ -1,5 +1,7 @@
 package com.usic.player.data
 
+import com.usic.player.data.ytm.YtmExploreData
+import com.usic.player.data.ytm.YtmHomeData
 import com.usic.player.model.ArtistSummary
 import com.usic.player.model.LyricLine
 import com.usic.player.model.LyricWord
@@ -9,17 +11,13 @@ import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
 import com.usic.player.model.pickPalette
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -36,8 +34,6 @@ data class GuestMusicFeed(
 )
 
 object MusicApi {
-    private const val AUDIUS_BASE = "https://discoveryprovider.audius.co/v1"
-    private const val AUDIUS_APP = "UsicMusic"
     private const val MAX_LYRICS_CACHE = 25
 
     private val client get() = AppHttpClient.client
@@ -100,293 +96,57 @@ object MusicApi {
 
     private fun JsonElement?.str(): String? = runCatching { this?.jsonPrimitive?.contentOrNull }.getOrNull()
 
-    suspend fun fetchItunesTopSongs(limit: Int = 30, genreId: Int? = null): List<Track> = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = if (genreId != null) {
-                "https://itunes.apple.com/us/rss/topsongs/limit=$limit/genre=$genreId/json"
-            } else {
-                "https://itunes.apple.com/us/rss/topsongs/limit=$limit/json"
-            }
-            val body = getString(url) ?: return@withContext emptyList()
-            val root = json.parseToJsonElement(body).jsonObject
-            val entries = root["feed"]?.jsonObject?.get("entry")?.jsonArray ?: return@withContext emptyList()
-            entries.mapNotNull { entryEl ->
-                val entry = entryEl as? JsonObject ?: return@mapNotNull null
-                val id = entry["id"]?.jsonObject?.get("attributes")?.jsonObject?.get("im:id").str()
-                    ?: return@mapNotNull null
-                val linkEl = entry["link"]
-                val links = when (linkEl) {
-                    is JsonArray -> linkEl.mapNotNull { it as? JsonObject }
-                    is JsonObject -> listOf(linkEl)
-                    else -> emptyList()
-                }
-                val enclosure = links.firstOrNull { l ->
-                    val attrs = l["attributes"]?.jsonObject
-                    attrs?.get("rel").str() == "enclosure" ||
-                        attrs?.get("type").str()?.startsWith("audio/") == true
-                }
-                val audioUrl = enclosure?.get("attributes")?.jsonObject?.get("href").str()
-                    ?: return@mapNotNull null
-
-                val images = entry["im:image"]?.jsonArray
-                val bestImg = images?.lastOrNull()?.jsonObject?.get("label").str()
-                val artworkUrl = bestImg?.replace(Regex("/\\d+x\\d+bb\\.(png|jpg)$", RegexOption.IGNORE_CASE), "/600x600bb.$1")
-                val genre = entry["category"]?.jsonObject?.get("attributes")?.jsonObject?.get("term").str()
-                    ?: "Pop"
-                val title = entry["im:name"]?.jsonObject?.get("label").str()?.trim().orEmpty().ifEmpty { "Untitled" }
-                val artist = entry["im:artist"]?.jsonObject?.get("label").str()?.trim().orEmpty().ifEmpty { "Artist" }
-                val album = entry["im:collection"]?.jsonObject?.get("im:name")?.jsonObject?.get("label").str()?.trim().orEmpty().ifEmpty { "Single" }
-                val releaseStr = entry["im:releaseDate"]?.jsonObject?.get("label").str()
-                val year = releaseStr?.take(4)?.toIntOrNull() ?: 2025
-                val durationMs =
-                    parseDurationMs(entry["im:duration"]?.jsonObject?.get("label").str())
-                        ?: 30_000L
-                val (c1, c2) = pickPalette(id)
-
-                Track(
-                    id = "itn-$id",
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    year = year,
-                    durationMs = durationMs,
-                    moods = inferMoods(genre, "$title $artist"),
-                    genre = genre,
-                    accent = c1,
-                    accentSecondary = c2,
-                    artworkUrl = artworkUrl,
-                    audioUrl = audioUrl,
-                    source = TrackSource.ITUNES,
-                    qualityLabel = "Apple Preview · DSP Ready",
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun fetchAudiusTrending(genre: String? = null): List<Track> = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = if (!genre.isNullOrBlank()) {
-                "$AUDIUS_BASE/tracks/trending?genre=${encode(genre)}&limit=25&app_name=$AUDIUS_APP"
-            } else {
-                "$AUDIUS_BASE/tracks/trending?limit=30&app_name=$AUDIUS_APP"
-            }
-            val body = getString(url) ?: return@withContext emptyList()
-            parseAudiusList(body)
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun searchAudiusTracks(query: String): List<Track> = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = "$AUDIUS_BASE/tracks/search?query=${encode(query)}&app_name=$AUDIUS_APP"
-            val body = getString(url) ?: return@withContext emptyList()
-            parseAudiusList(body).take(15)
-        }.getOrDefault(emptyList())
-    }
-
-    private fun parseAudiusList(body: String): List<Track> {
-        val root = json.parseToJsonElement(body).jsonObject
-        val data = root["data"]?.jsonArray ?: return emptyList()
-        return data.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            val id = obj["id"].str() ?: return@mapNotNull null
-            val streamable = obj["is_streamable"]?.jsonPrimitive?.booleanOrNull ?: true
-            val accessStream = obj["access"]?.jsonObject?.get("stream")?.jsonPrimitive?.booleanOrNull ?: true
-            val hasConditions = obj["stream_conditions"] != null && obj["stream_conditions"].toString() != "null"
-            if (!streamable || !accessStream || hasConditions) return@mapNotNull null
-
-            val durSec = obj["duration"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-            if (durSec < 25 || durSec > 900) return@mapNotNull null
-
-            val title = obj["title"].str()?.trim().orEmpty().ifEmpty { "Untitled Track" }
-            val artist = obj["user"]?.jsonObject?.get("name").str()?.trim().orEmpty().ifEmpty { "Independent Artist" }
-            val genre = obj["genre"].str().orEmpty().ifEmpty { "Electronic" }
-            val mood = obj["mood"].str().orEmpty()
-            val artObj = obj["artwork"]?.jsonObject
-            val artworkUrl = artObj?.get("480x480").str()
-                ?: artObj?.get("1000x1000").str()
-                ?: artObj?.get("150x150").str()
-            val year = obj["release_date"].str()?.take(4)?.toIntOrNull() ?: 2025
-            val (c1, c2) = pickPalette(id)
-
-            Track(
-                id = "aud-$id",
-                title = title,
-                artist = artist,
-                album = genre,
-                year = year,
-                durationMs = durSec * 1000L,
-                moods = inferMoods(genre, "$title $mood"),
-                genre = genre,
-                accent = c1,
-                accentSecondary = c2,
-                artworkUrl = artworkUrl,
-                audioUrl = "$AUDIUS_BASE/tracks/${encode(id)}/stream?app_name=$AUDIUS_APP",
-                source = TrackSource.AUDIUS,
-                qualityLabel = "MP3 Stream · DSP Ready",
-            )
-        }
-    }
-
-    suspend fun searchItunesTracks(query: String): List<Track> = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = "https://itunes.apple.com/search?term=${encode(query)}&media=music&entity=song&limit=12"
-            val body = getString(url) ?: return@withContext emptyList()
-            val root = json.parseToJsonElement(body).jsonObject
-            val results = root["results"]?.jsonArray ?: return@withContext emptyList()
-            results.mapNotNull { el ->
-                val r = el as? JsonObject ?: return@mapNotNull null
-                val previewUrl = r["previewUrl"].str() ?: return@mapNotNull null
-                val id = r["trackId"].str() ?: return@mapNotNull null
-                val title = r["trackName"].str().orEmpty().ifEmpty { "Untitled" }
-                val artist = r["artistName"].str().orEmpty().ifEmpty { "Artist" }
-                val album = r["collectionName"].str().orEmpty().ifEmpty { "Single" }
-                val genre = r["primaryGenreName"].str().orEmpty().ifEmpty { "Music" }
-                val art = r["artworkUrl100"].str()?.replace("100x100bb", "600x600bb")
-                val year = r["releaseDate"].str()?.take(4)?.toIntOrNull() ?: 2025
-                val durationMs =
-                    r["trackTimeMillis"].str()?.toLongOrNull()?.takeIf { it > 0L }
-                        ?: 30_000L
-                val (c1, c2) = pickPalette(id)
-
-                Track(
-                    id = "itn-$id",
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    year = year,
-                    durationMs = durationMs,
-                    moods = inferMoods(genre, title),
-                    genre = genre,
-                    accent = c1,
-                    accentSecondary = c2,
-                    artworkUrl = art,
-                    audioUrl = previewUrl,
-                    source = TrackSource.ITUNES,
-                    qualityLabel = "AAC 30s Preview · DSP Ready",
-                )
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun fetchGuestMusicFeed(): GuestMusicFeed = coroutineScope {
-        val topChartsDef = async { fetchItunesTopSongs(30) }
-        val popDef = async { fetchItunesTopSongs(15, 14) }
-        val hipHopDef = async { fetchItunesTopSongs(15, 18) }
-        val electroDef = async { fetchItunesTopSongs(15, 7) }
-        val audiusDef = async { fetchAudiusTrending() }
-
-        val topCharts = topChartsDef.await()
-        val popHits = popDef.await()
-        val hipHopHits = hipHopDef.await()
-        val electronicHits = electroDef.await()
-        val audius = audiusDef.await()
-
+    /**
+     * Builds the anonymous guest home feed from live YouTube Music Home + Explore data.
+     */
+    fun buildGuestMusicFeed(home: YtmHomeData, explore: YtmExploreData): GuestMusicFeed {
+        val homeTracks = (home.quickPicks + home.trending + home.shelves.flatMap { it.tracks })
+            .distinctBy { it.youtubeVideoId ?: it.id }
+        val exploreTracks = (explore.tracks + explore.shelves.flatMap { it.tracks })
+            .distinctBy { it.youtubeVideoId ?: it.id }
         val seen = HashSet<String>()
-        fun dedupe(list: List<Track>): List<Track> = list.filter { seen.add(it.id) }
+        val allTracks = (homeTracks + exploreTracks).filter { seen.add(it.id) }
+        val quickPicks = (home.quickPicks + homeTracks).distinctBy { it.id }.take(24).ifEmpty { allTracks.take(24) }
+        val quickIds = quickPicks.map { it.id }.toSet()
+        val trending = (home.trending + exploreTracks + homeTracks)
+            .distinctBy { it.id }
+            .filterNot { it.id in quickIds }
+            .ifEmpty { allTracks.drop(quickIds.size) }
+            .take(30)
 
-        val uniqueCharts = dedupe(topCharts)
-        val uniquePop = dedupe(popHits)
-        val uniqueHipHop = dedupe(hipHopHits)
-        val uniqueElectronic = dedupe(electronicHits)
-        val uniqueAudius = dedupe(audius)
+        val playlists = (home.playlists + explore.playlists + explore.shelves.flatMap { it.playlists })
+            .distinctBy { it.id }
+            .take(20)
 
-        val allTracks = uniqueCharts + uniquePop + uniqueHipHop + uniqueElectronic + uniqueAudius
-        val quickPicks = uniqueCharts.take(12) + uniquePop.take(6) + uniqueAudius.take(6)
-        val trending = uniqueCharts.drop(12) + uniqueHipHop.take(8) + uniqueAudius.take(10)
-
-        val playlists = mutableListOf<Playlist>()
-        val now = System.currentTimeMillis()
-        if (uniqueCharts.isNotEmpty()) {
-            val subset = uniqueCharts.take(20)
-            playlists.add(
-                Playlist(
-                    id = "guest-top-charts",
-                    name = "Today's Top Hits",
-                    description = "Live top-charting tracks right now",
-                    trackIds = uniqueCharts.map { it.id },
-                    tracks = subset,
-                    itemCount = subset.size,
-                    artworkUrl = uniqueCharts.firstOrNull()?.artworkUrl,
-                    accent = "#fa2d48",
-                    accentSecondary = "#8f1d4e",
-                    createdAt = now,
-                    source = "local",
+        val artists = linkedMapOf<String, ArtistSummary>()
+        for (a in explore.artists) {
+            val key = a.browseId.ifBlank { a.name.lowercase() }
+            if (!artists.containsKey(key)) {
+                artists[key] = ArtistSummary(
+                    id = a.browseId.ifBlank { "artist-${a.name.lowercase().replace(Regex("\\s+"), "-")}" },
+                    name = a.name,
+                    artworkUrl = a.artworkUrl,
                 )
-            )
+            }
         }
-        val popMix = (uniquePop + popHits).distinctBy { it.id }.take(15)
-        if (popMix.isNotEmpty()) {
-            playlists.add(
-                Playlist(
-                    id = "guest-pop-mix",
-                    name = "Pop Replay",
-                    description = "Popular pop hits & rising favorites",
-                    trackIds = popMix.map { it.id },
-                    tracks = popMix,
-                    itemCount = popMix.size,
-                    artworkUrl = popMix.firstOrNull()?.artworkUrl,
-                    accent = "#38bdf8",
-                    accentSecondary = "#312e81",
-                    createdAt = now - 1000L,
-                    source = "local",
-                )
-            )
-        }
-        val hipHopMix = (uniqueHipHop + hipHopHits).distinctBy { it.id }.take(15)
-        if (hipHopMix.isNotEmpty()) {
-            playlists.add(
-                Playlist(
-                    id = "guest-hiphop-mix",
-                    name = "Hip-Hop & Rap Wave",
-                    description = "Trending hip-hop & rap chart selections",
-                    trackIds = hipHopMix.map { it.id },
-                    tracks = hipHopMix,
-                    itemCount = hipHopMix.size,
-                    artworkUrl = hipHopMix.firstOrNull()?.artworkUrl,
-                    accent = "#f97316",
-                    accentSecondary = "#dc2626",
-                    createdAt = now - 2000L,
-                    source = "local",
-                )
-            )
-        }
-        val electroMix = (uniqueElectronic + uniqueAudius).distinctBy { it.id }.take(15)
-        if (electroMix.isNotEmpty()) {
-            playlists.add(
-                Playlist(
-                    id = "guest-electronic-mix",
-                    name = "Electronic & Full Streams",
-                    description = "Full-length Audius streams & electronic hits",
-                    trackIds = electroMix.map { it.id },
-                    tracks = electroMix,
-                    itemCount = electroMix.size,
-                    artworkUrl = electroMix.firstOrNull()?.artworkUrl,
-                    accent = "#a855f7",
-                    accentSecondary = "#4c1d95",
-                    createdAt = now - 3000L,
-                    source = "local",
-                )
-            )
-        }
-
-        val artistMap = LinkedHashMap<String, ArtistSummary>()
         for (t in allTracks) {
-            if (!artistMap.containsKey(t.artist)) {
-                artistMap[t.artist] = ArtistSummary(
-                    id = "artist-${t.artist.lowercase().replace(Regex("\\s+"), "-")}",
+            val key = t.artist.lowercase()
+            if (key.isNotBlank() && !artists.containsKey(key)) {
+                artists[key] = ArtistSummary(
+                    id = "artist-${key.replace(Regex("\\s+"), "-")}",
                     name = t.artist,
                     artworkUrl = t.artworkUrl,
                 )
             }
-            if (artistMap.size >= 16) break
+            if (artists.size >= 16) break
         }
 
-        GuestMusicFeed(
+        return GuestMusicFeed(
             tracks = allTracks,
-            quickPicks = quickPicks.ifEmpty { allTracks },
-            trending = trending.ifEmpty { allTracks },
+            quickPicks = quickPicks,
+            trending = trending,
             playlists = playlists,
-            artists = artistMap.values.toList(),
+            artists = artists.values.toList(),
         )
     }
 

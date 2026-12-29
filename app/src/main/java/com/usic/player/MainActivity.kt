@@ -1,9 +1,12 @@
 package com.usic.player
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -49,6 +52,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,6 +101,8 @@ import com.usic.player.ui.theme.defaultGradientColors
 import com.usic.player.ui.theme.gradientColorsFromHexPair
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -104,20 +110,57 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 class MainActivity : ComponentActivity() {
+    private val pendingLink = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureLinkIntent(intent)
         setContent {
-            UsicApp()
+            UsicApp(
+                pendingLink = pendingLink,
+                onConsumeLink = { pendingLink.value = null },
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureLinkIntent(intent)
+    }
+
+    private fun captureLinkIntent(intent: Intent?) {
+        if (intent == null) return
+        val link = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> if (intent.type?.startsWith("text/") == true) {
+                intent.getStringExtra(Intent.EXTRA_TEXT)
+            } else null
+            else -> null
+        }?.trim()?.takeIf { it.isNotEmpty() }
+        if (link != null) pendingLink.value = link
     }
 }
 
 @Composable
-private fun UsicApp(vm: UsicViewModel = viewModel()) {
+private fun UsicApp(
+    vm: UsicViewModel = viewModel(),
+    pendingLink: StateFlow<String?>? = null,
+    onConsumeLink: () -> Unit = {},
+) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val settings = uiState.store.settings
+    val linkFlow = pendingLink ?: remember { MutableStateFlow<String?>(null) }
+    val incomingLink by linkFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingLink) {
+        val link = incomingLink
+        if (!link.isNullOrBlank()) {
+            vm.handleIncomingLink(link)
+            onConsumeLink()
+        }
+    }
 
     val isDarkTheme = settings.themeMode != ThemeMode.LIGHT
     val fallbackPalette = remember(uiState.effectiveAccentHex, uiState.currentTrack?.accentSecondary, isDarkTheme) {
@@ -261,6 +304,35 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                 ).show()
             }.onFailure {
                 Toast.makeText(context, "Could not read backup file.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importPlaylistLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                var displayName: String? = null
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = cursor.getString(idx)
+                    }
+                }
+                val raw = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+                vm.importPlaylistText(raw, displayName?.substringBeforeLast('.'))
+            }.onFailure {
+                Toast.makeText(context, "Could not read playlist file.", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -421,6 +493,16 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         accent = accentColor,
                                         onSelectTab = vm::setLibraryTab,
                                         onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
+                                        onImportPlaylist = {
+                                            importPlaylistLauncher.launch(
+                                                arrayOf(
+                                                    "audio/x-mpegurl",
+                                                    "application/vnd.apple.mpegurl",
+                                                    "text/plain",
+                                                    "*/*",
+                                                ),
+                                            )
+                                        },
                                         onCreatePlaylist = vm::createPlaylist,
                                         onOpenPlaylist = vm::openPlaylist,
                                         onPlayPlaylist = vm::playPlaylist,
@@ -468,6 +550,13 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                                         onVerifyYtmSession = vm::verifyYtmSession,
                                         onSyncYtmLibrary = vm::syncYtmLibrary,
                                         onSignOutYtm = vm::signOutYtm,
+                                        onClearBlockedContent = vm::clearBlockedContent,
+                                        onCheckForUpdates = { vm.checkForUpdates() },
+                                        onOpenUrl = { url ->
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
                                     )
                                 }
                                 }
@@ -620,6 +709,9 @@ private fun UsicApp(vm: UsicViewModel = viewModel()) {
                             onClearQueue = vm::clearQueue,
                             onAddTrackToPlaylist = vm::addTrackToPlaylist,
                             onCreatePlaylist = vm::createPlaylist,
+                            onBlockTrack = vm::blockTrack,
+                            onBlockArtist = vm::blockArtist,
+                            onUpdateSettings = vm::updateSettings,
                         )
                     }
 
