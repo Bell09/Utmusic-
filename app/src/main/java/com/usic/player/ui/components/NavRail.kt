@@ -143,17 +143,10 @@ fun VerticalNavRail(
                     headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 6f, alpha = 0.14f)
                 }
 
-                val pillBg by animateColorAsState(
-                    targetValue = if (active) accent.copy(alpha = if (tokens.isLight) 0.14f else 0.18f) else Color.Transparent,
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                    label = "rail_pill_$label",
-                )
-
                 Box(
                     modifier = Modifier
                         .width(34.dp)
-                        .height(62.dp)
-                        .padding(horizontal = 3.dp)
+                        .height(56.dp)
                         .tapScale(pressedScale = 0.86f)
                         .drawBehind {
                             if (active) {
@@ -175,8 +168,7 @@ fun VerticalNavRail(
                             scaleX = activeScale
                             scaleY = activeScale
                         }
-                        .clip(RoundedCornerShape(17.dp))
-                        .background(pillBg)
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { onSelectSection(section) }
                         .testTag("nav_${section.name.lowercase()}"),
                     contentAlignment = Alignment.Center,
@@ -187,16 +179,6 @@ fun VerticalNavRail(
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         shadow = labelShadow,
                     )
-                    if (active) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 5.dp)
-                                .size(4.dp)
-                                .clip(CircleShape)
-                                .background(accent),
-                        )
-                    }
                 }
             }
         }

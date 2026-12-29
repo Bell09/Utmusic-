@@ -221,42 +221,20 @@ fun SettingsScreen(
                         animationSpec = UtColorTween,
                         label = "sec_color_${sec.name}",
                     )
-                    val pillBg by animateColorAsState(
-                        targetValue = if (active) accent.copy(alpha = if (tokens.isLight) 0.14f else 0.18f) else Color.Transparent,
-                        animationSpec = tween(220, easing = FastOutSlowInEasing),
-                        label = "sec_pill_${sec.name}",
-                    )
                     Box(
                         modifier = Modifier
                             .width(34.dp)
-                            .height(74.dp)
-                            .padding(horizontal = 3.dp)
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(pillBg)
+                            .height(68.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { section = sec }
                             .testTag("settings_sec_${sec.name.lowercase()}"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            VerticalLabel(
-                                text = sec.label,
-                                color = secColor,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        }
-                        if (active) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 5.dp)
-                                    .size(4.dp)
-                                    .clip(CircleShape)
-                                    .background(accent),
-                            )
-                        }
+                        VerticalLabel(
+                            text = sec.label,
+                            color = secColor,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        )
                     }
                 }
             }
@@ -535,7 +513,6 @@ fun SettingsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(
                                     QuickThemeId.DEFAULT to "Utmusic",
-                                    QuickThemeId.APPLE to "Glass",
                                     QuickThemeId.GOOGLE to "Vibrant",
                                 ).forEach { (preset, label) ->
                                     val active = settings.quickTheme == preset
