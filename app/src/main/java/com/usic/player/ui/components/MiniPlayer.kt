@@ -208,7 +208,7 @@ fun MiniPlayer(
             .testTag("mini_player"),
     ) {
         // Layer 1: Strong upward ambient underglow cast by the progress bar behind the controls
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
             val w = size.width
             val h = size.height
             val activeX = (w * smoothProgress).coerceIn(0f, w)
@@ -305,6 +305,7 @@ fun MiniPlayer(
         ) {
             AnimatedContent(
                 targetState = track,
+                contentKey = { it.id },
                 transitionSpec = {
                     (fadeIn(UtQuickTween) + slideInHorizontally { it / 4 }) togetherWith
                         (fadeOut(tween(150)) + slideOutHorizontally { -it / 4 })
@@ -375,14 +376,14 @@ fun MiniPlayer(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(14.dp),
+                .height(14.dp)
+                .graphicsLayer(),
         ) {
             val w = size.width
             val h = size.height
             val activeX = (w * smoothProgress).coerceIn(0f, w)
             val trackH = 2.6.dp.toPx()
             val barH = 3.2.dp.toPx()
-            val haloH = 9.dp.toPx()
             val featherPx = 32.dp.toPx()
             val drawEndX = (activeX + featherPx).coerceAtMost(w)
 

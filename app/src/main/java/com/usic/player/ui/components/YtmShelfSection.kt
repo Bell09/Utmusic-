@@ -1,5 +1,6 @@
 package com.usic.player.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -145,7 +147,11 @@ fun YtmShelfSection(
                         flingBehavior = rememberSnapFlingBehavior(lazyListState = rowState),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(pages, key = { idx, _ -> "${shelf.id}_pg_$idx" }) { _, columnTracks ->
+                        itemsIndexed(
+                            items = pages,
+                            key = { idx, _ -> "${shelf.id}_pg_$idx" },
+                            contentType = { _, _ -> "ytm_track_page" },
+                        ) { _, columnTracks ->
                             Column(
                                 modifier = Modifier.width(288.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -153,16 +159,27 @@ fun YtmShelfSection(
                                 columnTracks.forEach { track ->
                                     val active = track.id == currentTrackId
                                     val liked = track.id in likedSet
+                                    val rowBg by animateColorAsState(
+                                        targetValue = if (active) accent.copy(alpha = 0.12f) else Color.Transparent,
+                                        animationSpec = UtColorTween,
+                                        label = "ytm_row_bg",
+                                    )
+                                    val rowBorder by animateColorAsState(
+                                        targetValue = if (active) accent.copy(alpha = 0.28f) else Color.Transparent,
+                                        animationSpec = UtColorTween,
+                                        label = "ytm_row_border",
+                                    )
+                                    val titleColor by animateColorAsState(
+                                        targetValue = if (active) accent else tokens.text,
+                                        animationSpec = UtColorTween,
+                                        label = "ytm_row_title",
+                                    )
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (active) accent.copy(alpha = 0.12f) else Color.Transparent)
-                                            .border(
-                                                1.dp,
-                                                if (active) accent.copy(alpha = 0.28f) else Color.Transparent,
-                                                RoundedCornerShape(12.dp),
-                                            )
+                                            .background(rowBg)
+                                            .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
                                             .clickable { onPlayTrack(track, shelf.tracks) }
                                             .padding(start = 6.dp, end = 2.dp, top = 5.dp, bottom = 5.dp)
                                             .testTag("ytm_shelf_track_${track.id}"),
@@ -180,7 +197,7 @@ fun YtmShelfSection(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = track.title,
-                                                color = if (active) accent else tokens.text,
+                                                color = titleColor,
                                                 fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
@@ -232,7 +249,11 @@ fun YtmShelfSection(
         // Albums
         if (shelf.albums.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(shelf.albums, key = { "${shelf.id}_al_${it.browseId}" }) { album ->
+                items(
+                    items = shelf.albums,
+                    key = { "${shelf.id}_al_${it.browseId}" },
+                    contentType = { "ytm_album" },
+                ) { album ->
                     Column(
                         modifier = Modifier
                             .width(136.dp)
@@ -279,7 +300,11 @@ fun YtmShelfSection(
         // Playlists
         if (shelf.playlists.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(shelf.playlists, key = { "${shelf.id}_pl_${it.id}" }) { pl ->
+                items(
+                    items = shelf.playlists,
+                    key = { "${shelf.id}_pl_${it.id}" },
+                    contentType = { "ytm_playlist" },
+                ) { pl ->
                     Column(
                         modifier = Modifier
                             .width(142.dp)
@@ -325,7 +350,11 @@ fun YtmShelfSection(
         // Artists
         if (shelf.artists.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(shelf.artists, key = { "${shelf.id}_ar_${it.browseId}" }) { artist ->
+                items(
+                    items = shelf.artists,
+                    key = { "${shelf.id}_ar_${it.browseId}" },
+                    contentType = { "ytm_artist" },
+                ) { artist ->
                     Column(
                         modifier = Modifier
                             .width(96.dp)

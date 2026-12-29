@@ -3,6 +3,7 @@ package com.usic.player.data.ytm
 import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
+import android.view.View
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -352,6 +353,8 @@ internal class WebViewPoTokenRuntime private constructor(
     val userAgent: String = webView.settings.userAgentString
 
     init {
+        webView.setWillNotDraw(true)
+        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         webView.settings.javaScriptEnabled = true
         webView.settings.apply {
             blockNetworkLoads = true

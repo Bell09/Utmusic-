@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -57,7 +58,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -65,17 +65,16 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
@@ -108,6 +107,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -116,6 +116,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -226,8 +228,38 @@ fun NowPlayingSheet(
     }
     val fallbackPrimary = remember(track.accent) { parseHexColor(track.accent) }
     val fallbackSecondary = remember(track.accentSecondary) { parseHexColor(track.accentSecondary, Color(0xFF4F46E5)) }
-    val primaryColor = activePalette?.primary ?: fallbackPrimary
-    val secondaryColor = activePalette?.secondary ?: fallbackSecondary
+    val targetPrimary = activePalette?.primary ?: fallbackPrimary
+    val targetSecondary = activePalette?.secondary ?: fallbackSecondary
+    val primaryColor by animateColorAsState(
+        targetValue = targetPrimary,
+        animationSpec = tween(420, easing = UtEasing),
+        label = "np_primary_color",
+    )
+    val secondaryColor by animateColorAsState(
+        targetValue = targetSecondary,
+        animationSpec = tween(420, easing = UtEasing),
+        label = "np_secondary_color",
+    )
+    val expressiveTitleColor = remember(primaryColor) {
+        lerp(Color(0xFFF3EAE7), primaryColor, 0.16f)
+    }
+    val expressivePillColor = remember(primaryColor) {
+        lerp(Color.White, primaryColor, 0.25f).copy(alpha = 0.12f)
+    }
+    val expressivePillBorder = remember(primaryColor) {
+        lerp(Color.White, primaryColor, 0.20f).copy(alpha = 0.26f)
+    }
+    val expressiveOnPillColor = remember(primaryColor) {
+        lerp(Color(0xFFF7F2F0), primaryColor, 0.12f)
+    }
+    val expressiveActiveBtnBg = remember(primaryColor) {
+        lerp(Color.White, primaryColor, 0.35f).copy(alpha = 0.24f)
+    }
+    val expressiveActiveBtnBorder = remember(primaryColor) {
+        lerp(Color.White, primaryColor, 0.28f).copy(alpha = 0.54f)
+    }
+    val expressiveSurfaceBtn = Color.White.copy(alpha = 0.06f)
+    val expressiveSurfaceBtnBorder = Color.White.copy(alpha = 0.15f)
 
     Box(
         modifier = modifier
@@ -282,15 +314,121 @@ fun NowPlayingSheet(
                         .clickable { onCollapse() },
                 )
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = innerTab != NowPlayingTab.ART,
-                    enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.7f, animationSpec = UtBounceSpring),
-                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.7f),
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                ) {
+                if (innerTab == NowPlayingTab.ART) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val eqActive = uiState.store.eq.enabled
+                        IconButton(
+                            onClick = onOpenEq,
+                            modifier = Modifier.testTag("np_dock_eq_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Equalizer",
+                                tint = if (eqActive) expressivePillColor else Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showMoreMenu = true },
+                                modifier = Modifier.testTag("np_dock_more_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreHoriz,
+                                    contentDescription = stringResource(R.string.cd_more),
+                                    tint = Color.White.copy(alpha = 0.84f),
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                                modifier = Modifier.width(220.dp),
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (innerTab == NowPlayingTab.LYRICS) "Show artwork" else "Synced lyrics") },
+                                    leadingIcon = { Icon(Icons.Rounded.Lyrics, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (uiState.shuffle) "Shuffle: On" else "Shuffle: Off") },
+                                    leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = if (uiState.shuffle) accent else Color.Unspecified) },
+                                    onClick = {
+                                        onToggleShuffle()
+                                        showMoreMenu = false
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Audio effects") },
+                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onOpenEffects()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Equalizer") },
+                                    leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onOpenEq()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Block this track") },
+                                    leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onBlockTrack(track.id)
+                                    },
+                                    modifier = Modifier.testTag("np_block_track"),
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Block artist") },
+                                    leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onBlockArtist(track.artist)
+                                    },
+                                    modifier = Modifier.testTag("np_block_artist"),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(
+                                        onClick = { onVolumeChange(if (uiState.volume > 0f) 0f else 0.85f) },
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.volume <= 0.01f) Icons.AutoMirrored.Rounded.VolumeMute else Icons.AutoMirrored.Rounded.VolumeUp,
+                                            contentDescription = "Toggle mute",
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    Slider(
+                                        value = uiState.volume,
+                                        onValueChange = onVolumeChange,
+                                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
                     IconButton(
                         onClick = { innerTab = NowPlayingTab.ART },
-                        modifier = Modifier.testTag("np_close_inner_tab"),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .testTag("np_close_inner_tab"),
                     ) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.cd_close), tint = Color.White)
                     }
@@ -316,129 +454,142 @@ fun NowPlayingSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 22.dp),
+                            horizontalAlignment = Alignment.Start,
                         ) {
-                            Spacer(Modifier.height(4.dp))
-
-                            // Square artwork with pulsing glow
+                            // Flexible centered artwork
                             Box(
                                 modifier = Modifier
-                                    .widthIn(max = 330.dp)
-                                    .fillMaxWidth(0.9f)
-                                    .aspectRatio(1f),
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AlbumArtGlow(
-                                    enabled = uiState.isPlaying,
-                                    primaryColor = primaryColor,
-                                    highlightColor = secondaryColor,
-                                    motion = uiState.store.settings.backgroundMotion,
-                                    modifier = Modifier.fillMaxSize(1.22f),
-                                )
-                                AnimatedContent(
-                                    targetState = track,
-                                    transitionSpec = {
-                                        (fadeIn(tween(300, easing = UtEasing)) +
-                                            scaleIn(initialScale = 0.93f, animationSpec = utSpring(0.84f, 320f))) togetherWith
-                                            (fadeOut(tween(200, easing = UtEasing)) + scaleOut(targetScale = 0.95f))
-                                    },
-                                    label = "np_art_switch",
-                                ) { currentTrack ->
-                                    TrackArtwork(
-                                        track = currentTrack,
-                                        isPlaying = false,
-                                        iconSize = 56.dp,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                scaleX = artScale
-                                                scaleY = artScale
-                                            }
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
-                                            .clickable { innerTab = NowPlayingTab.LYRICS }
-                                            .testTag("np_artwork_card"),
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = 310.dp)
+                                        .fillMaxWidth(0.86f)
+                                        .aspectRatio(1f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AlbumArtGlow(
+                                        enabled = uiState.isPlaying,
+                                        primaryColor = primaryColor,
+                                        highlightColor = secondaryColor,
+                                        motion = uiState.store.settings.backgroundMotion,
+                                        modifier = Modifier.fillMaxSize(1.2f),
                                     )
+                                    AnimatedContent(
+                                        targetState = track,
+                                        contentKey = { it.id },
+                                        transitionSpec = {
+                                            (fadeIn(tween(300, easing = UtEasing)) +
+                                                scaleIn(initialScale = 0.93f, animationSpec = utSpring(0.84f, 320f))) togetherWith
+                                                (fadeOut(tween(200, easing = UtEasing)) + scaleOut(targetScale = 0.95f))
+                                        },
+                                        label = "np_art_switch",
+                                    ) { currentTrack ->
+                                        TrackArtwork(
+                                            track = currentTrack,
+                                            isPlaying = false,
+                                            iconSize = 56.dp,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    scaleX = artScale
+                                                    scaleY = artScale
+                                                }
+                                                .clip(RoundedCornerShape(24.dp))
+                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                                                .clickable { innerTab = NowPlayingTab.LYRICS }
+                                                .testTag("np_artwork_card"),
+                                        )
+                                    }
                                 }
                             }
 
-                            Column(
+                            // Left-aligned editorial italic serif title + artist
+                            AnimatedContent(
+                                targetState = track,
+                                contentKey = { it.id },
+                                transitionSpec = {
+                                    (fadeIn(tween(240, easing = UtEasing)) + slideInHorizontally { it / 6 }) togetherWith
+                                        (fadeOut(tween(150)) + slideOutHorizontally { -it / 6 })
+                                },
+                                label = "np_meta_switch",
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                AnimatedContent(
-                                    targetState = track,
-                                    transitionSpec = {
-                                        (fadeIn(tween(240, easing = UtEasing)) + slideInHorizontally { it / 6 }) togetherWith
-                                            (fadeOut(tween(150)) + slideOutHorizontally { -it / 6 })
-                                    },
-                                    label = "np_meta_switch",
-                                ) { currentTrack ->
-                                    Column(
+                            ) { currentTrack ->
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.Start,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = currentTrack.title,
+                                        color = expressiveTitleColor,
+                                        fontFamily = FontFamily.Serif,
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 32.sp,
+                                        letterSpacing = (-0.6).sp,
+                                        lineHeight = 36.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Start,
+                                    )
+                                    Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         Text(
-                                            text = currentTrack.title,
-                                            color = Color.White,
-                                            fontSize = 23.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = (-0.4).sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                        Text(
                                             text = currentTrack.artist,
-                                            color = Color.White.copy(alpha = 0.72f),
-                                            fontSize = 15.sp,
+                                            color = expressiveTitleColor.copy(alpha = 0.72f),
+                                            fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Medium,
+                                            letterSpacing = 0.8.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                         val votes = uiState.rydVotes
                                         if (settings.rydEnabled && votes != null && !currentTrack.youtubeVideoId.isNullOrBlank()) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.testTag("np_ryd_votes"),
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.ThumbUp,
                                                         contentDescription = "Likes",
-                                                        tint = Color.White.copy(alpha = 0.62f),
-                                                        modifier = Modifier.size(13.dp),
+                                                        tint = expressiveTitleColor.copy(alpha = 0.56f),
+                                                        modifier = Modifier.size(12.dp),
                                                     )
                                                     Text(
                                                         text = formatVoteCount(votes.likes),
-                                                        color = Color.White.copy(alpha = 0.62f),
-                                                        fontSize = 11.sp,
+                                                        color = expressiveTitleColor.copy(alpha = 0.56f),
+                                                        fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.Medium,
                                                     )
                                                 }
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.ThumbDown,
                                                         contentDescription = "Dislikes",
-                                                        tint = Color.White.copy(alpha = 0.62f),
-                                                        modifier = Modifier.size(13.dp),
+                                                        tint = expressiveTitleColor.copy(alpha = 0.56f),
+                                                        modifier = Modifier.size(12.dp),
                                                     )
                                                     Text(
                                                         text = formatVoteCount(votes.dislikes),
-                                                        color = Color.White.copy(alpha = 0.62f),
-                                                        fontSize = 11.sp,
+                                                        color = expressiveTitleColor.copy(alpha = 0.56f),
+                                                        fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.Medium,
                                                     )
                                                 }
@@ -448,133 +599,36 @@ fun NowPlayingSheet(
                                 }
                             }
 
-                            // Inline pop-up lyrics directly above progress bar + timestamps + quality badge
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(0.dp),
-                            ) {
-                                InlinePopUpLyricBar(
-                                    lyrics = uiState.lyrics,
-                                    loadingLyrics = uiState.loadingLyrics,
-                                    activeIndex = activeLyricIndex,
-                                    syncedPosMs = syncedPosMs,
-                                    onOpenLyrics = { innerTab = NowPlayingTab.LYRICS },
-                                    modifier = Modifier.testTag("np_inline_lyrics_strip"),
-                                )
-                                UsicProgressBar(
-                                    progress = progress,
-                                    style = uiState.store.settings.progressBarStyle,
-                                    accent = accent,
-                                    isPlaying = uiState.isPlaying,
-                                    onSeek = onSeekFraction,
-                                    onScrubChange = { scrubFraction = it },
-                                    modifier = Modifier.testTag("np_progress_bar"),
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = formatTime(effectivePosMs),
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Headphones,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.6f),
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Text(
-                                            text = track.qualityLabel,
-                                            color = Color.White.copy(alpha = 0.6f),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                    Text(
-                                        text = "-${formatTime((durMs - effectivePosMs).coerceAtLeast(0L))}",
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
-                            }
+                            Spacer(Modifier.height(6.dp))
 
-                            // 5-control transport row
-                            Row(
+                            // Transparent inline synced lyrics directly above the PAUSE button row
+                            InlinePopUpLyricBar(
+                                lyrics = uiState.lyrics,
+                                loadingLyrics = uiState.loadingLyrics,
+                                activeIndex = activeLyricIndex,
+                                syncedPosMs = syncedPosMs,
+                                onOpenLyrics = { innerTab = NowPlayingTab.LYRICS },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 18.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                    .background(Color.Transparent)
+                                    .testTag("np_inline_lyrics_strip"),
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Transport Row 1: Wide pill [ PAUSE / PLAY ] + Circular [ >> ]
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val likeTint by animateColorAsState(
-                                    targetValue = if (isLiked) accent else Color.White.copy(0.85f),
-                                    animationSpec = UtColorTween,
-                                    label = "np_like_tint",
-                                )
-                                IconButton(
-                                    onClick = { onToggleLike(track.id) },
-                                    modifier = Modifier.testTag("np_like_button"),
-                                ) {
-                                    AnimatedContent(
-                                        targetState = isLiked,
-                                        transitionSpec = {
-                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.65f, animationSpec = UtBounceSpring)) togetherWith
-                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.65f))
-                                        },
-                                        label = "np_like_morph",
-                                    ) { liked ->
-                                        Icon(
-                                            imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                            contentDescription = stringResource(if (liked) R.string.cd_unlike else R.string.cd_like),
-                                            tint = likeTint,
-                                            modifier = Modifier.size(26.dp),
-                                        )
-                                    }
-                                }
-
-                                IconButton(
-                                    onClick = onPrev,
-                                    modifier = Modifier.testTag("np_prev_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SkipPrevious,
-                                        contentDescription = stringResource(R.string.cd_prev),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(36.dp),
-                                    )
-                                }
-
                                 Box(
                                     modifier = Modifier
-                                        .size(72.dp)
+                                        .weight(1f)
+                                        .height(82.dp)
                                         .clip(CircleShape)
-                                        .background(
-                                            Brush.radialGradient(
-                                                colors = listOf(
-                                                    accent.copy(alpha = if (uiState.isPlaying) 0.16f else 0.08f),
-                                                    Color.White.copy(alpha = 0.06f),
-                                                ),
-                                            ),
-                                        )
-                                        .border(
-                                            width = 1.5.dp,
-                                            brush = Brush.verticalGradient(
-                                                colors = listOf(
-                                                    accent.copy(alpha = 0.92f),
-                                                    secondaryColor.copy(alpha = 0.72f),
-                                                ),
-                                            ),
-                                            shape = CircleShape,
-                                        )
+                                        .background(expressivePillColor)
+                                        .border(1.dp, expressivePillBorder, CircleShape)
                                         .clickable { onTogglePlay() }
                                         .testTag("np_play_pause_button"),
                                     contentAlignment = Alignment.Center,
@@ -587,67 +641,113 @@ fun NowPlayingSheet(
                                     AnimatedContent(
                                         targetState = btnState,
                                         transitionSpec = {
-                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.72f, animationSpec = UtBounceSpring)) togetherWith
-                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f))
+                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.88f, animationSpec = UtBounceSpring)) togetherWith
+                                                (fadeOut(tween(110)) + scaleOut(targetScale = 0.9f))
                                         },
                                         label = "np_play_morph",
                                     ) { state ->
                                         when (state) {
                                             2 -> CircularProgressIndicator(
-                                                color = Color.White,
-                                                strokeWidth = 2.5.dp,
+                                                color = expressiveOnPillColor,
+                                                strokeWidth = 2.6.dp,
                                                 modifier = Modifier.size(28.dp),
                                             )
-                                            1 -> Icon(
-                                                imageVector = Icons.Rounded.Pause,
-                                                contentDescription = stringResource(R.string.cd_pause),
-                                                tint = Color.White.copy(alpha = 0.92f),
-                                                modifier = Modifier.size(38.dp),
+                                            1 -> Text(
+                                                text = "PAUSE",
+                                                color = expressiveOnPillColor,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                letterSpacing = 2.6.sp,
                                             )
-                                            else -> Icon(
-                                                imageVector = Icons.Rounded.PlayArrow,
-                                                contentDescription = stringResource(R.string.cd_play),
-                                                tint = Color.White.copy(alpha = 0.92f),
-                                                modifier = Modifier.size(38.dp),
+                                            else -> Text(
+                                                text = "PLAY",
+                                                color = expressiveOnPillColor,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                letterSpacing = 2.6.sp,
                                             )
                                         }
                                     }
                                 }
 
-                                IconButton(
-                                    onClick = onNext,
-                                    modifier = Modifier.testTag("np_next_button"),
+                                Box(
+                                    modifier = Modifier
+                                        .size(82.dp)
+                                        .clip(CircleShape)
+                                        .background(expressivePillColor)
+                                        .border(1.dp, expressivePillBorder, CircleShape)
+                                        .clickable(onClick = onNext)
+                                        .testTag("np_next_button"),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.SkipNext,
+                                        imageVector = Icons.Rounded.FastForward,
                                         contentDescription = stringResource(R.string.cd_next),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(36.dp),
+                                        tint = expressiveOnPillColor,
+                                        modifier = Modifier.size(32.dp),
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+
+                            // Transport Row 2: Circular [ << ] + Wavy Progress Bar + Timestamps
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(82.dp)
+                                        .clip(CircleShape)
+                                        .background(expressivePillColor)
+                                        .border(1.dp, expressivePillBorder, CircleShape)
+                                        .clickable(onClick = onPrev)
+                                        .testTag("np_prev_button"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FastRewind,
+                                        contentDescription = stringResource(R.string.cd_prev),
+                                        tint = expressiveOnPillColor,
+                                        modifier = Modifier.size(32.dp),
                                     )
                                 }
 
-                                val repeatTint by animateColorAsState(
-                                    targetValue = if (uiState.repeat == RepeatMode.OFF) Color.White.copy(0.55f) else accent,
-                                    animationSpec = UtColorTween,
-                                    label = "np_repeat_tint",
-                                )
-                                IconButton(
-                                    onClick = onCycleRepeat,
-                                    modifier = Modifier.testTag("np_repeat_button"),
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(0.dp),
                                 ) {
-                                    AnimatedContent(
-                                        targetState = uiState.repeat,
-                                        transitionSpec = {
-                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.7f, animationSpec = UtBounceSpring)) togetherWith
-                                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.7f))
-                                        },
-                                        label = "np_repeat_morph",
-                                    ) { mode ->
-                                        Icon(
-                                            imageVector = if (mode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.AllInclusive,
-                                            contentDescription = stringResource(R.string.cd_repeat),
-                                            tint = repeatTint,
-                                            modifier = Modifier.size(26.dp),
+                                    ExpressiveWaveProgressBar(
+                                        progress = progress,
+                                        waveColor = expressiveTitleColor.copy(alpha = 0.90f),
+                                        trackColor = expressiveTitleColor.copy(alpha = 0.24f),
+                                        isPlaying = uiState.isPlaying,
+                                        onSeek = onSeekFraction,
+                                        onScrubChange = { scrubFraction = it },
+                                        modifier = Modifier.testTag("np_progress_bar"),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = formatTime(effectivePosMs),
+                                            color = expressiveTitleColor.copy(alpha = 0.72f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            text = formatTime(durMs),
+                                            color = expressiveTitleColor.copy(alpha = 0.72f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
                                         )
                                     }
                                 }
@@ -700,255 +800,201 @@ fun NowPlayingSheet(
                 }
             }
 
-            // Transparent floating bottom dock: [Aa] [Tune]   [Queue]   [+] [...]
-            Box(
+            // 5-button rounded-square action row: [Queue] [Shuffle] [Repeat] [Like] [Add to playlist]
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val lyricsActive = innerTab == NowPlayingTab.LYRICS
-                val lyricsBg by animateColorAsState(
-                    targetValue = if (lyricsActive) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                val queueActive = innerTab == NowPlayingTab.QUEUE
+                val queueBg by animateColorAsState(
+                    targetValue = if (queueActive) expressiveActiveBtnBg else expressiveSurfaceBtn,
                     animationSpec = UtColorTween,
-                    label = "np_dock_lyrics_bg",
+                    label = "np_act_queue_bg",
                 )
-                val lyricsBorder by animateColorAsState(
-                    targetValue = if (lyricsActive) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.24f),
+                val queueBorder by animateColorAsState(
+                    targetValue = if (queueActive) expressiveActiveBtnBorder else expressiveSurfaceBtnBorder,
                     animationSpec = UtColorTween,
-                    label = "np_dock_lyrics_border",
+                    label = "np_act_queue_border",
                 )
-
-                val eqActive = uiState.store.eq.enabled
-                val eqBg by animateColorAsState(
-                    targetValue = if (eqActive) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                val queueTint by animateColorAsState(
+                    targetValue = if (queueActive) expressiveOnPillColor else expressiveTitleColor.copy(alpha = 0.84f),
                     animationSpec = UtColorTween,
-                    label = "np_dock_eq_bg",
+                    label = "np_act_queue_tint",
                 )
-                val eqBorder by animateColorAsState(
-                    targetValue = if (eqActive) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.24f),
-                    animationSpec = UtColorTween,
-                    label = "np_dock_eq_border",
-                )
-                val eqTint by animateColorAsState(
-                    targetValue = if (eqActive) accent else Color.White.copy(alpha = 0.88f),
-                    animationSpec = UtColorTween,
-                    label = "np_dock_eq_tint",
-                )
-
-                Row(
-                    modifier = Modifier.align(Alignment.CenterStart),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(lyricsBg)
-                            .border(1.dp, lyricsBorder, CircleShape)
-                            .clickable {
-                                innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
-                            }
-                            .testTag("np_dock_lyrics_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Aa",
-                            color = if (lyricsActive) accent else Color.White.copy(alpha = 0.90f),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(eqBg)
-                            .border(1.dp, eqBorder, CircleShape)
-                            .clickable(onClick = onOpenEq)
-                            .testTag("np_dock_eq_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Equalizer",
-                            tint = eqTint,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-
-                val queueDockTint by animateColorAsState(
-                    targetValue = if (innerTab == NowPlayingTab.QUEUE) accent else Color.White.copy(alpha = 0.72f),
-                    animationSpec = UtColorTween,
-                    label = "np_dock_queue_tint",
-                )
-                IconButton(
-                    onClick = { innerTab = if (innerTab == NowPlayingTab.QUEUE) NowPlayingTab.ART else NowPlayingTab.QUEUE },
+                Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
+                        .weight(1f)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(queueBg)
+                        .border(1.dp, queueBorder, RoundedCornerShape(16.dp))
+                        .clickable {
+                            innerTab = if (innerTab == NowPlayingTab.QUEUE) NowPlayingTab.ART else NowPlayingTab.QUEUE
+                        }
                         .testTag("np_dock_queue_button"),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = stringResource(R.string.cd_queue),
-                        tint = queueDockTint,
-                        modifier = Modifier.size(23.dp),
+                        tint = queueTint,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
 
-                Row(
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                val shuffleBg by animateColorAsState(
+                    targetValue = if (uiState.shuffle) expressiveActiveBtnBg else expressiveSurfaceBtn,
+                    animationSpec = UtColorTween,
+                    label = "np_act_shuffle_bg",
+                )
+                val shuffleBorder by animateColorAsState(
+                    targetValue = if (uiState.shuffle) expressiveActiveBtnBorder else expressiveSurfaceBtnBorder,
+                    animationSpec = UtColorTween,
+                    label = "np_act_shuffle_border",
+                )
+                val shuffleTint by animateColorAsState(
+                    targetValue = if (uiState.shuffle) expressiveOnPillColor else expressiveTitleColor.copy(alpha = 0.84f),
+                    animationSpec = UtColorTween,
+                    label = "np_act_shuffle_tint",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(shuffleBg)
+                        .border(1.dp, shuffleBorder, RoundedCornerShape(16.dp))
+                        .clickable(onClick = onToggleShuffle)
+                        .testTag("np_shuffle_button"),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                                .clickable { showAddPlaylistMenu = true }
-                                .testTag("np_dock_add_button"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Add to playlist",
-                                tint = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                    Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle",
+                        tint = shuffleTint,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
 
-                        DropdownMenu(
-                            expanded = showAddPlaylistMenu,
-                            onDismissRequest = { showAddPlaylistMenu = false },
-                            modifier = Modifier.width(210.dp),
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("New playlist", fontWeight = FontWeight.SemiBold, color = accent) },
-                                leadingIcon = { Icon(Icons.Rounded.Add, null, tint = accent) },
-                                onClick = {
-                                    showAddPlaylistMenu = false
-                                    newPlaylistName = ""
-                                    showNewPlaylistDialog = true
-                                },
-                            )
-                            uiState.store.playlists.forEach { pl ->
-                                val alreadyIn = track.id in pl.trackIds
-                                DropdownMenuItem(
-                                    text = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    leadingIcon = {
-                                        if (alreadyIn) Icon(Icons.Rounded.Check, null, tint = accent)
-                                    },
-                                    onClick = {
-                                        showAddPlaylistMenu = false
-                                        if (!alreadyIn) onAddTrackToPlaylist(pl.id, track.id)
-                                    },
-                                )
-                            }
-                        }
+                val repeatActive = uiState.repeat != RepeatMode.OFF
+                val repeatBg by animateColorAsState(
+                    targetValue = if (repeatActive) expressiveActiveBtnBg else expressiveSurfaceBtn,
+                    animationSpec = UtColorTween,
+                    label = "np_act_repeat_bg",
+                )
+                val repeatBorder by animateColorAsState(
+                    targetValue = if (repeatActive) expressiveActiveBtnBorder else expressiveSurfaceBtnBorder,
+                    animationSpec = UtColorTween,
+                    label = "np_act_repeat_border",
+                )
+                val repeatTint by animateColorAsState(
+                    targetValue = if (repeatActive) expressiveOnPillColor else expressiveTitleColor.copy(alpha = 0.84f),
+                    animationSpec = UtColorTween,
+                    label = "np_act_repeat_tint",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(repeatBg)
+                        .border(1.dp, repeatBorder, RoundedCornerShape(16.dp))
+                        .clickable(onClick = onCycleRepeat)
+                        .testTag("np_repeat_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (uiState.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        contentDescription = stringResource(R.string.cd_repeat),
+                        tint = repeatTint,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                val likeBg by animateColorAsState(
+                    targetValue = if (isLiked) expressiveActiveBtnBg else expressiveSurfaceBtn,
+                    animationSpec = UtColorTween,
+                    label = "np_act_like_bg",
+                )
+                val likeBorder by animateColorAsState(
+                    targetValue = if (isLiked) expressiveActiveBtnBorder else expressiveSurfaceBtnBorder,
+                    animationSpec = UtColorTween,
+                    label = "np_act_like_border",
+                )
+                val likeTint by animateColorAsState(
+                    targetValue = if (isLiked) expressiveOnPillColor else expressiveTitleColor.copy(alpha = 0.84f),
+                    animationSpec = UtColorTween,
+                    label = "np_act_like_tint",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(likeBg)
+                        .border(1.dp, likeBorder, RoundedCornerShape(16.dp))
+                        .clickable { onToggleLike(track.id) }
+                        .testTag("np_like_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = stringResource(if (isLiked) R.string.cd_unlike else R.string.cd_like),
+                        tint = likeTint,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(expressiveSurfaceBtn)
+                            .border(1.dp, expressiveSurfaceBtnBorder, RoundedCornerShape(16.dp))
+                            .clickable { showAddPlaylistMenu = true }
+                            .testTag("np_dock_add_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryAdd,
+                            contentDescription = "Add to playlist",
+                            tint = expressiveTitleColor.copy(alpha = 0.84f),
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
 
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                                .clickable { showMoreMenu = true }
-                                .testTag("np_dock_more_button"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreHoriz,
-                                contentDescription = stringResource(R.string.cd_more),
-                                tint = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
-                            modifier = Modifier.width(220.dp),
-                        ) {
+                    DropdownMenu(
+                        expanded = showAddPlaylistMenu,
+                        onDismissRequest = { showAddPlaylistMenu = false },
+                        modifier = Modifier.width(210.dp),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("New playlist", fontWeight = FontWeight.SemiBold, color = accent) },
+                            leadingIcon = { Icon(Icons.Rounded.Add, null, tint = accent) },
+                            onClick = {
+                                showAddPlaylistMenu = false
+                                newPlaylistName = ""
+                                showNewPlaylistDialog = true
+                            },
+                        )
+                        uiState.store.playlists.forEach { pl ->
+                            val alreadyIn = track.id in pl.trackIds
                             DropdownMenuItem(
-                                text = { Text(if (innerTab == NowPlayingTab.LYRICS) "Show artwork" else "Synced lyrics") },
-                                leadingIcon = { Icon(Icons.Rounded.Lyrics, null) },
+                                text = { Text(pl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = {
+                                    if (alreadyIn) Icon(Icons.Rounded.Check, null, tint = accent)
+                                },
                                 onClick = {
-                                    showMoreMenu = false
-                                    innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
+                                    showAddPlaylistMenu = false
+                                    if (!alreadyIn) onAddTrackToPlaylist(pl.id, track.id)
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(if (uiState.shuffle) "Shuffle: On" else "Shuffle: Off") },
-                                leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = if (uiState.shuffle) accent else Color.Unspecified) },
-                                onClick = {
-                                    onToggleShuffle()
-                                    showMoreMenu = false
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Audio effects") },
-                                leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onOpenEffects()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Equalizer") },
-                                leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onOpenEq()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Block this track") },
-                                leadingIcon = { Icon(Icons.Rounded.Block, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onBlockTrack(track.id)
-                                },
-                                modifier = Modifier.testTag("np_block_track"),
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Block artist") },
-                                leadingIcon = { Icon(Icons.Rounded.Block, null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onBlockArtist(track.artist)
-                                },
-                                modifier = Modifier.testTag("np_block_artist"),
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconButton(
-                                    onClick = { onVolumeChange(if (uiState.volume > 0f) 0f else 0.85f) },
-                                ) {
-                                    Icon(
-                                        imageVector = if (uiState.volume <= 0.01f) Icons.AutoMirrored.Rounded.VolumeMute else Icons.AutoMirrored.Rounded.VolumeUp,
-                                        contentDescription = "Toggle mute",
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                Slider(
-                                    value = uiState.volume,
-                                    onValueChange = onVolumeChange,
-                                    colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
                         }
                     }
                 }
@@ -1102,8 +1148,22 @@ private fun LyricsPane(
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        itemsIndexed(lyrics, key = { idx, l -> "lyr_${idx}_${l.startMs}" }) { idx, line ->
+                        itemsIndexed(
+                            items = lyrics,
+                            key = { idx, l -> "lyr_${idx}_${l.startMs}" },
+                            contentType = { _, _ -> "lyric_line" },
+                        ) { idx, line ->
                             val isActive = idx == activeIndex
+                            val lineScale by animateFloatAsState(
+                                targetValue = if (isActive) 1.03f else 1.0f,
+                                animationSpec = tween(220, easing = UtEasing),
+                                label = "lyric_line_scale_$idx",
+                            )
+                            val inactiveAlpha by animateFloatAsState(
+                                targetValue = if (idx < activeIndex) 0.42f else 0.56f,
+                                animationSpec = tween(220, easing = UtEasing),
+                                label = "lyric_line_alpha_$idx",
+                            )
                             val translated = translations.getOrNull(idx)?.trim()
                                 ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
                             val romanized = romanizations.getOrNull(idx)?.trim()
@@ -1111,6 +1171,10 @@ private fun LyricsPane(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .graphicsLayer {
+                                        scaleX = lineScale
+                                        scaleY = lineScale
+                                    }
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         onSeekFraction((line.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f))
@@ -1134,7 +1198,7 @@ private fun LyricsPane(
                                     } else {
                                         Text(
                                             text = line.text,
-                                            color = Color.White.copy(alpha = if (idx < activeIndex) 0.42f else 0.56f),
+                                            color = Color.White.copy(alpha = inactiveAlpha),
                                             fontSize = inactiveFont.sp,
                                             fontWeight = FontWeight.Bold,
                                             textAlign = TextAlign.Center,
@@ -1213,6 +1277,7 @@ private fun InlinePopUpLyricBar(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .animateContentSize(animationSpec = tween(220, easing = UtEasing))
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onOpenLyrics)
             .padding(top = 12.dp, bottom = 0.dp),
@@ -1500,7 +1565,16 @@ private fun QueuePane(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Up next · ${queue.size}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            AnimatedContent(
+                targetState = queue.size,
+                transitionSpec = {
+                    (fadeIn(tween(180, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically { -it / 3 })
+                },
+                label = "queue_count",
+            ) { count ->
+                Text("Up next · $count", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
             if (queue.size > 1) {
                 TextButton(onClick = onClear, modifier = Modifier.testTag("queue_clear_button")) {
                     Text("Clear", color = accent, fontWeight = FontWeight.SemiBold)
@@ -1513,7 +1587,11 @@ private fun QueuePane(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            itemsIndexed(queue, key = { idx, t -> "q_${idx}_${t.id}" }) { idx, track ->
+            itemsIndexed(
+                items = queue,
+                key = { idx, t -> "q_${idx}_${t.id}" },
+                contentType = { _, _ -> "queue_track" },
+            ) { idx, track ->
                 val active = track.id == currentTrackId
                 val qRowBg by animateColorAsState(
                     targetValue = if (active) accent.copy(alpha = 0.16f) else Color.Transparent,

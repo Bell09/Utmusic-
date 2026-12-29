@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.usic.player.ui.theme.GradientPalette
@@ -17,7 +17,7 @@ import kotlin.math.abs
 import kotlin.math.min
 
 object PaletteExtractor {
-    private val cache = LinkedHashMap<String, GradientPalette>(24, 0.75f, true)
+    private val cache = LinkedHashMap<String, GradientPalette>(32, 0.75f, true)
 
     suspend fun extractFromUrl(
         context: Context,
@@ -29,7 +29,7 @@ object PaletteExtractor {
         synchronized(cache) { cache[key]?.let { return@withContext it } }
 
         val result = runCatching {
-            val loader = ImageLoader(context)
+            val loader = context.imageLoader
             val request = ImageRequest.Builder(context)
                 .data(url)
                 .size(96, 96)

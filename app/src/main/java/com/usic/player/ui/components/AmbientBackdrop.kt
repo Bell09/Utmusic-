@@ -1,5 +1,6 @@
 package com.usic.player.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import com.usic.player.data.PaletteExtractor
 import com.usic.player.model.BackgroundMotion
@@ -35,7 +36,7 @@ import kotlin.math.max
 import kotlin.math.sin
 
 private const val TWO_PI = (PI * 2.0).toFloat()
-private const val COLOR_TRANSITION_MS = 900L
+private const val COLOR_TRANSITION_MS = 650
 
 @Composable
 fun AmbientBackdrop(
@@ -61,56 +62,64 @@ fun AmbientBackdrop(
 
     var startPalette by remember { mutableStateOf(initialPalette ?: fallback) }
     var targetPalette by remember { mutableStateOf(initialPalette ?: fallback) }
-    var transitionStartMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val transitionProgress = remember { Animatable(1f) }
 
     LaunchedEffect(enabled, artworkUrl, fallback, isDark, initialPalette) {
         if (initialPalette != null) {
-            startPalette = targetPalette
-            targetPalette = initialPalette
-            transitionStartMs = System.currentTimeMillis()
-            onPaletteChange?.invoke(initialPalette)
+            if (initialPalette != targetPalette) {
+                startPalette = lerpPalette(startPalette, targetPalette, transitionProgress.value)
+                targetPalette = initialPalette
+                transitionProgress.snapTo(0f)
+                onPaletteChange?.invoke(initialPalette)
+                transitionProgress.animateTo(1f, tween(COLOR_TRANSITION_MS, easing = UtEasing))
+            }
             return@LaunchedEffect
         }
         if (!enabled) {
             startPalette = fallback
             targetPalette = fallback
+            transitionProgress.snapTo(1f)
             onPaletteChange?.invoke(fallback)
             return@LaunchedEffect
         }
-        startPalette = targetPalette
+        startPalette = lerpPalette(startPalette, targetPalette, transitionProgress.value)
         targetPalette = fallback
-        transitionStartMs = System.currentTimeMillis()
+        transitionProgress.snapTo(0f)
         onPaletteChange?.invoke(fallback)
 
         if (!artworkUrl.isNullOrBlank()) {
             val extracted = PaletteExtractor.extractFromUrl(context, artworkUrl, isDark, fallback)
-            startPalette = targetPalette
-            targetPalette = extracted
-            transitionStartMs = System.currentTimeMillis()
-            onPaletteChange?.invoke(extracted)
+            if (extracted != targetPalette) {
+                targetPalette = extracted
+                onPaletteChange?.invoke(extracted)
+            }
         }
+        transitionProgress.animateTo(1f, tween(COLOR_TRANSITION_MS, easing = UtEasing))
     }
 
     if (!enabled) return
 
     val spec = remember(motion) { motionSpec(motion) }
-    val cycleMs = (11_000f * spec.durationScale).toInt()
     val orbit = spec.orbitScale
+    val phase = if (orbit <= 0f) {
+        0f
+    } else {
+        val cycleMs = (12_000f * spec.durationScale).toInt().coerceAtLeast(3_000)
+        val infiniteTransition = rememberInfiniteTransition(label = "ambient_orbits")
+        val animPhase by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = TWO_PI,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = cycleMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "orb_phase",
+        )
+        animPhase
+    }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "ambient_orbits")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = TWO_PI,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = cycleMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "orb_phase",
-    )
-
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val elapsed = (System.currentTimeMillis() - transitionStartMs).toFloat()
-        val t = fastOutSlowIn((elapsed / COLOR_TRANSITION_MS).coerceIn(0f, 1f))
+    Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
+        val t = fastOutSlowIn(transitionProgress.value.coerceIn(0f, 1f))
         val c = lerpPalette(startPalette, targetPalette, t)
 
         val w = size.width

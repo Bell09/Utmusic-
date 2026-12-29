@@ -23,20 +23,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
-val UtEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+val UtEasing = CubicBezierEasing(0.18f, 0.9f, 0.2f, 1f)
 
-val UtQuickTween = tween<Float>(durationMillis = 220, easing = UtEasing)
-val UtScreenTween = tween<Float>(durationMillis = 280, easing = UtEasing)
-val UtColorTween = tween<Color>(durationMillis = 260, easing = UtEasing)
+val UtQuickTween = tween<Float>(durationMillis = 190, easing = UtEasing)
+val UtScreenTween = tween<Float>(durationMillis = 260, easing = UtEasing)
+val UtColorTween = tween<Color>(durationMillis = 240, easing = UtEasing)
 
 fun <T> utSpring(
-    dampingRatio: Float = 0.86f,
-    stiffness: Float = 360f,
+    dampingRatio: Float = 0.88f,
+    stiffness: Float = 420f,
 ) = spring<T>(dampingRatio = dampingRatio, stiffness = stiffness)
 
 val UtBounceSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioMediumBouncy,
-    stiffness = Spring.StiffnessMedium,
+    dampingRatio = 0.72f,
+    stiffness = 460f,
 )
 
 /**

@@ -55,16 +55,18 @@ class UtmusicApplication : Application(), ImageLoaderFactory {
             .okHttpClient { AppHttpClient.client }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(0.25)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("utmusic_image_cache"))
-                    .maxSizeBytes(60L * 1024L * 1024L) // 60 MB
+                    .maxSizeBytes(80L * 1024L * 1024L) // 80 MB
                     .build()
             }
-            .crossfade(true)
+            .allowRgb565(true)
+            .respectCacheHeaders(false)
+            .crossfade(180)
             .build()
     }
 }

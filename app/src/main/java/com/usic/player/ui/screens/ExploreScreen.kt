@@ -74,6 +74,7 @@ private val EXPLORE_MOODS = listOf(
     MoodId.FEEL_GOOD,
     MoodId.RELAX,
 )
+private val EXPLORE_MOOD_ROWS = EXPLORE_MOODS.chunked(2)
 
 @Composable
 fun ExploreScreen(
@@ -202,7 +203,11 @@ fun ExploreScreen(
                         uiState.ytmExplore.moodCategories.chunked(3)
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemsIndexed(columns, key = { idx, _ -> "ytm_mood_col_$idx" }) { _, col ->
+                        itemsIndexed(
+                            items = columns,
+                            key = { idx, _ -> "ytm_mood_col_$idx" },
+                            contentType = { _, _ -> "ytm_mood_col" },
+                        ) { _, col ->
                             Column(
                                 modifier = Modifier.width(164.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,7 +289,7 @@ fun ExploreScreen(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EXPLORE_MOODS.chunked(2).forEach { row ->
+                        EXPLORE_MOOD_ROWS.forEach { row ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -359,7 +364,11 @@ fun ExploreScreen(
                     )
                 }
             } else {
-                items(uiState.ytmMoodShelves, key = { "m_ytm_${it.id}" }) { shelf ->
+                items(
+                    items = uiState.ytmMoodShelves,
+                    key = { "m_ytm_${it.id}" },
+                    contentType = { "ytm_shelf" },
+                ) { shelf ->
                     YtmShelfSection(
                         shelf = shelf,
                         currentTrackId = uiState.currentTrack?.id,
@@ -370,6 +379,7 @@ fun ExploreScreen(
                         onToggleLike = onToggleLike,
                         onOpenPlaylist = onOpenPlaylist,
                         onOpenYtmBrowse = onOpenYtmBrowse,
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -377,7 +387,11 @@ fun ExploreScreen(
 
         // Real YouTube Music Explore shelves (from live FEmusic_explore)
         if (uiState.ytmExplore.shelves.isNotEmpty() && uiState.ytmSelectedMood == null) {
-            items(uiState.ytmExplore.shelves, key = { "e_ytm_${it.id}" }) { shelf ->
+            items(
+                items = uiState.ytmExplore.shelves,
+                key = { "e_ytm_${it.id}" },
+                contentType = { "ytm_shelf" },
+            ) { shelf ->
                 YtmShelfSection(
                     shelf = shelf,
                     currentTrackId = uiState.currentTrack?.id,
@@ -388,6 +402,7 @@ fun ExploreScreen(
                     onToggleLike = onToggleLike,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenYtmBrowse = onOpenYtmBrowse,
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -413,10 +428,15 @@ fun ExploreScreen(
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(filteredTracks.take(12), key = { "nr_${it.id}" }) { track ->
+                        items(
+                            items = filteredTracks.take(12),
+                            key = { "nr_${it.id}" },
+                            contentType = { "new_release" },
+                        ) { track ->
                             val active = uiState.currentTrack?.id == track.id
                             Column(
                                 modifier = Modifier
+                                    .animateItem()
                                     .width(126.dp)
                                     .clickable { onPlayTrack(track, filteredTracks) }
                                     .testTag("new_release_${track.id}"),
@@ -469,7 +489,11 @@ fun ExploreScreen(
                     letterSpacing = (-0.3).sp,
                 )
             }
-            itemsIndexed(filteredTracks.take(15), key = { _, t -> "chart_${t.id}" }) { idx, track ->
+            itemsIndexed(
+                items = filteredTracks.take(15),
+                key = { _, t -> "chart_${t.id}" },
+                contentType = { _, _ -> "chart_track" },
+            ) { idx, track ->
                 TrackRowItem(
                     track = track,
                     isActive = uiState.currentTrack?.id == track.id,
@@ -480,6 +504,7 @@ fun ExploreScreen(
                     subtitleExtra = track.genre,
                     onClick = { onPlayTrack(track, filteredTracks) },
                     onToggleLike = { onToggleLike(track.id) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -496,7 +521,11 @@ fun ExploreScreen(
                         letterSpacing = (-0.3).sp,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(uiState.subscribedArtists, key = { it.id }) { artist ->
+                        items(
+                            items = uiState.subscribedArtists,
+                            key = { it.id },
+                            contentType = { "discover_artist" },
+                        ) { artist ->
                             ArtistAvatarCard(
                                 artist = artist,
                                 onClick = { onSearchArtist(artist.name) },

@@ -208,3 +208,140 @@ fun UsicProgressBar(
         }
     }
 }
+
+/**
+ * Minimal expressive wavy scrubber matching the reference player layout:
+ * smooth animated sine wave for played portion, thin flat line for remaining,
+ * and a small dot end-cap on the right edge.
+ */
+@Composable
+fun ExpressiveWaveProgressBar(
+    progress: Float,
+    waveColor: Color,
+    trackColor: Color,
+    isPlaying: Boolean,
+    onSeek: (Float) -> Unit,
+    onScrubChange: ((Float?) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress) }
+    val displayFraction = (if (dragging) dragFraction else progress).coerceIn(0f, 1f)
+
+    val waveShift = if (isPlaying) {
+        val inf = rememberInfiniteTransition(label = "expressive_wave")
+        val shift by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = (PI * 2.0).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(2100, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "expressive_wave_shift",
+        )
+        shift
+    } else 0f
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val f = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    onSeek(f)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        dragging = true
+                        val f = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        dragFraction = f
+                        onScrubChange?.invoke(f)
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        onScrubChange?.invoke(null)
+                        onSeek(dragFraction)
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        onScrubChange?.invoke(null)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val f = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        dragFraction = f
+                        onScrubChange?.invoke(f)
+                    },
+                )
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val midY = size.height / 2f
+            val horizontalPad = 2.dp.toPx()
+            val usableW = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
+            val activeX = horizontalPad + usableW * displayFraction
+            val strokeW = if (dragging) 4.2.dp.toPx() else 3.4.dp.toPx()
+
+            // Flat remaining track starting right after the active edge
+            val rightStart = (activeX + 3.dp.toPx()).coerceAtMost(size.width - horizontalPad)
+            if (rightStart < size.width - horizontalPad) {
+                drawLine(
+                    color = trackColor,
+                    start = Offset(rightStart, midY),
+                    end = Offset(size.width - horizontalPad, midY),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Tiny end-cap dot on the right end (matches reference screenshot)
+            drawCircle(
+                color = waveColor.copy(alpha = 0.85f),
+                radius = 2.1.dp.toPx(),
+                center = Offset(size.width - horizontalPad, midY),
+            )
+
+            // Wavy played portion
+            if (activeX > horizontalPad + 1f) {
+                val amp = if (isPlaying) 4.8.dp.toPx() else 3.6.dp.toPx()
+                val wavelength = 30.dp.toPx()
+                val path = Path()
+                val step = 1.8.dp.toPx()
+                var x = horizontalPad
+                var first = true
+                while (x <= activeX) {
+                    val y = midY + sin(((x - horizontalPad) / wavelength) * (PI * 2f).toFloat() - waveShift) * amp
+                    if (first) {
+                        path.moveTo(x, y)
+                        first = false
+                    } else {
+                        path.lineTo(x, y)
+                    }
+                    x += step
+                }
+                if (x - step < activeX) {
+                    val y = midY + sin(((activeX - horizontalPad) / wavelength) * (PI * 2f).toFloat() - waveShift) * amp
+                    path.lineTo(activeX, y)
+                }
+                drawPath(
+                    path = path,
+                    color = waveColor,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                )
+            }
+
+            // Subtle thumb while scrubbing
+            if (dragging) {
+                drawCircle(
+                    color = waveColor,
+                    radius = 6.5.dp.toPx(),
+                    center = Offset(activeX, midY),
+                )
+            }
+        }
+    }
+}
+

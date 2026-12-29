@@ -3,6 +3,7 @@ package com.usic.player.ui.modals
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -83,6 +84,7 @@ fun YtmSignInDialog(
     var onYtmHome by remember { mutableStateOf(false) }
     var captureAttempted by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var rendererError by remember { mutableStateOf<String?>(null) }
 
     fun attemptCapture(webView: WebView?, manualTrigger: Boolean) {
         if (isVerifying) return
@@ -216,7 +218,8 @@ fun YtmSignInDialog(
             )
         }
 
-        if (!errorMessage.isNullOrBlank()) {
+        val displayError = rendererError ?: errorMessage
+        if (!displayError.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -227,7 +230,7 @@ fun YtmSignInDialog(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(
-                    text = errorMessage,
+                    text = displayError,
                     color = Color.White,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -289,6 +292,18 @@ fun YtmSignInDialog(
                                         attemptCapture(view, manualTrigger = false)
                                     }
                                 }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView,
+                                detail: RenderProcessGoneDetail,
+                            ): Boolean {
+                                isLoadingPage = false
+                                if (webViewRef === view) {
+                                    webViewRef = null
+                                }
+                                rendererError = "Sign-in renderer restarted. Please reopen this dialog to continue."
+                                return true
                             }
                         }
 

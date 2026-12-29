@@ -1,5 +1,6 @@
 package com.usic.player.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -8,6 +9,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -249,7 +253,11 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                items(YtmSearchFilter.entries) { filter ->
+                items(
+                    items = YtmSearchFilter.entries,
+                    key = { it.name },
+                    contentType = { "ytm_filter" },
+                ) { filter ->
                     val selected = uiState.searchYtmFilter == filter
                     val labelColor by animateColorAsState(
                         targetValue = if (selected) tokens.text else tokens.textMuted,
@@ -304,13 +312,22 @@ fun SearchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = if (hasHistory) "Recent searches" else "Suggestions",
-                            color = tokens.textMuted,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.4.sp,
-                        )
+                        AnimatedContent(
+                            targetState = if (hasHistory) "Recent searches" else "Suggestions",
+                            transitionSpec = {
+                                (fadeIn(tween(180, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
+                                    (fadeOut(tween(120)) + slideOutVertically { -it / 3 })
+                            },
+                            label = "search_suggestions_header",
+                        ) { labelText ->
+                            Text(
+                                text = labelText,
+                                color = tokens.textMuted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.4.sp,
+                            )
+                        }
                         if (hasHistory) {
                             TextButton(
                                 onClick = onClearHistory,
@@ -399,7 +416,11 @@ fun SearchScreen(
                     fontWeight = FontWeight.ExtraBold,
                 )
             }
-            items(ytmResults.songs.take(12), key = { "ytms_${it.id}" }) { track ->
+            items(
+                items = ytmResults.songs.take(12),
+                key = { "ytms_${it.id}" },
+                contentType = { "ytm_song" },
+            ) { track ->
                 TrackRowItem(
                     track = track,
                     isActive = uiState.currentTrack?.id == track.id,
@@ -409,6 +430,7 @@ fun SearchScreen(
                     subtitleExtra = "YouTube Music",
                     onClick = { onPlayTrack(track, ytmResults.songs) },
                     onToggleLike = { onToggleLike(track.id) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -425,9 +447,14 @@ fun SearchScreen(
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(ytmResults.artists, key = { "ytma_${it.browseId}" }) { artist ->
+                    items(
+                        items = ytmResults.artists,
+                        key = { "ytma_${it.browseId}" },
+                        contentType = { "ytm_artist" },
+                    ) { artist ->
                         Column(
                             modifier = Modifier
+                                .animateItem()
                                 .width(104.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable { onOpenYtmBrowse(artist.browseId) }
@@ -469,9 +496,14 @@ fun SearchScreen(
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(ytmResults.albums, key = { "ytmal_${it.browseId}" }) { album ->
+                    items(
+                        items = ytmResults.albums,
+                        key = { "ytmal_${it.browseId}" },
+                        contentType = { "ytm_album" },
+                    ) { album ->
                         Column(
                             modifier = Modifier
+                                .animateItem()
                                 .width(132.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable { onOpenYtmBrowse(album.browseId) }
@@ -519,9 +551,14 @@ fun SearchScreen(
                     fontWeight = FontWeight.ExtraBold,
                 )
             }
-            items(ytmResults.playlists, key = { "ytmpl_${it.id}" }) { pl ->
+            items(
+                items = ytmResults.playlists,
+                key = { "ytmpl_${it.id}" },
+                contentType = { "ytm_playlist" },
+            ) { pl ->
                 Row(
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.Transparent)
@@ -567,7 +604,11 @@ fun SearchScreen(
                     fontWeight = FontWeight.ExtraBold,
                 )
             }
-            items(uiState.searchLocalResults, key = { "loc_${it.id}" }) { track ->
+            items(
+                items = uiState.searchLocalResults,
+                key = { "loc_${it.id}" },
+                contentType = { "local_track" },
+            ) { track ->
                 TrackRowItem(
                     track = track,
                     isActive = uiState.currentTrack?.id == track.id,
@@ -577,6 +618,7 @@ fun SearchScreen(
                     subtitleExtra = "Local",
                     onClick = { onPlayTrack(track, uiState.searchLocalResults) },
                     onToggleLike = { onToggleLike(track.id) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -590,9 +632,14 @@ fun SearchScreen(
                     fontWeight = FontWeight.ExtraBold,
                 )
             }
-            items(matchingPlaylists, key = { "spl_${it.id}" }) { pl ->
+            items(
+                items = matchingPlaylists,
+                key = { "spl_${it.id}" },
+                contentType = { "saved_playlist" },
+            ) { pl ->
                 Row(
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.Transparent)

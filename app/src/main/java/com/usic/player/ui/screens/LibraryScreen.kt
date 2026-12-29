@@ -139,6 +139,12 @@ fun LibraryScreen(
     val albumGroups = remember(uiState.allTracks) {
         uiState.allTracks.groupBy { it.album }.entries.toList().sortedByDescending { it.value.size }
     }
+    val smartPlaylistRows = remember(uiState.smartPlaylists) { uiState.smartPlaylists.chunked(2) }
+    val allPlaylistRows = remember(uiState.allPlaylists) { uiState.allPlaylists.chunked(2) }
+    val ytmArtistRows = remember(uiState.ytmLibrary.artists) { uiState.ytmLibrary.artists.chunked(2) }
+    val artistGroupRows = remember(artistGroups) { artistGroups.chunked(2) }
+    val ytmAlbumRows = remember(uiState.ytmLibrary.albums) { uiState.ytmLibrary.albums.chunked(2) }
+    val albumGroupRows = remember(albumGroups) { albumGroups.chunked(2) }
 
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
     val countSubtitle = when (uiState.libraryTab) {
@@ -429,7 +435,7 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                items(LIB_TABS) { (tab, label) ->
+                items(LIB_TABS, key = { it.first.name }) { (tab, label) ->
                     val active = uiState.libraryTab == tab
                     val labelColor by animateColorAsState(
                         targetValue = if (active) tokens.text else tokens.textMuted,
@@ -478,7 +484,7 @@ fun LibraryScreen(
                 if (uiState.allTracks.isEmpty()) {
                     item { EmptyLibState("No songs loaded yet. Import local files or check your connection.") }
                 } else {
-                    items(uiState.allTracks, key = { "lib_${it.id}" }) { track ->
+                    items(uiState.allTracks, key = { "lib_${it.id}" }, contentType = { "track_row" }) { track ->
                         TrackRowItem(
                             track = track,
                             isActive = uiState.currentTrack?.id == track.id,
@@ -509,9 +515,9 @@ fun LibraryScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    items(uiState.smartPlaylists.chunked(2)) { row ->
+                    items(smartPlaylistRows, key = { row -> "spl_${row.joinToString("_") { it.id }}" }, contentType = { "pl_row" }) { row ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { pl ->
@@ -537,9 +543,9 @@ fun LibraryScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    items(uiState.allPlaylists.chunked(2)) { row ->
+                    items(allPlaylistRows, key = { row -> "pl_${row.joinToString("_") { it.id }}" }, contentType = { "pl_row" }) { row ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { pl ->
@@ -571,9 +577,9 @@ fun LibraryScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    items(uiState.ytmLibrary.artists.chunked(2)) { row ->
+                    items(ytmArtistRows, key = { row -> "ytmar_${row.joinToString("_") { it.browseId }}" }, contentType = { "artist_row" }) { row ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { artist ->
@@ -618,9 +624,9 @@ fun LibraryScreen(
                 if (artistGroups.isEmpty() && uiState.ytmLibrary.artists.isEmpty()) {
                     item { EmptyLibState("No artists in your library yet.") }
                 } else if (artistGroups.isNotEmpty()) {
-                    items(artistGroups.chunked(2)) { row ->
+                    items(artistGroupRows, key = { row -> "ar_${row.joinToString("_") { it.key }}" }, contentType = { "artist_row" }) { row ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { (artist, tracks) ->
@@ -675,9 +681,9 @@ fun LibraryScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    items(uiState.ytmLibrary.albums.chunked(2)) { row ->
+                    items(ytmAlbumRows, key = { row -> "ytmal_${row.joinToString("_") { it.browseId }}" }, contentType = { "album_row" }) { row ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { album ->
@@ -721,9 +727,9 @@ fun LibraryScreen(
                 if (albumGroups.isEmpty() && uiState.ytmLibrary.albums.isEmpty()) {
                     item { EmptyLibState("No albums in your library yet.") }
                 } else if (albumGroups.isNotEmpty()) {
-                    items(albumGroups.chunked(2)) { row ->
+                    items(albumGroupRows, key = { row -> "al_${row.joinToString("_") { it.key }}" }, contentType = { "album_row" }) { row ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().animateItem(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             row.forEach { (album, tracks) ->

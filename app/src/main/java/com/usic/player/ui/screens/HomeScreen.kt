@@ -126,15 +126,21 @@ fun HomeScreen(
         val rest = all.filter { t -> pinned.none { it.id == t.id } }
         (pinned + rest).take(8)
     }
+    val speedDialRows = remember(speedDialTracks) {
+        (speedDialTracks.map { it as Track? } + listOf(null)).chunked(3)
+    }
     val pinnedSet = remember(uiState.store.speedDialIds) { uiState.store.speedDialIds.toSet() }
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
     val featuredPlaylists = remember(uiState.guestPlaylists, uiState.allPlaylists) {
         if (uiState.guestPlaylists.size >= 4) uiState.guestPlaylists.take(2)
         else uiState.allPlaylists.take(2)
     }
-    val communityPlaylists = remember(uiState.guestPlaylists, uiState.store.playlists) {
+    val communityPlaylists = remember(uiState.guestPlaylists, uiState.store.playlists, featuredPlaylists) {
+        val featuredIds = featuredPlaylists.mapTo(mutableSetOf()) { it.id }
         val rest = if (uiState.guestPlaylists.size >= 4) uiState.guestPlaylists.drop(2) else emptyList()
-        (rest + uiState.store.playlists).distinctBy { it.id }
+        (rest + uiState.store.playlists)
+            .distinctBy { it.id }
+            .filterNot { it.id in featuredIds }
     }
 
     val targetTileCorner = when (uiState.store.settings.dialTileStyle) {
@@ -156,7 +162,7 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen"),
         contentPadding = PaddingValues(start = 12.dp, end = 14.dp, top = 8.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(30.dp),
     ) {
         item {
             Row(
@@ -235,7 +241,11 @@ fun HomeScreen(
                 )
             }
         } else if (uiState.ytmHome.shelves.isNotEmpty()) {
-            items(uiState.ytmHome.shelves, key = { "h_ytm_${it.id}" }) { shelf ->
+            items(
+                items = uiState.ytmHome.shelves,
+                key = { "h_ytm_${it.id}" },
+                contentType = { "ytm_shelf" },
+            ) { shelf ->
                 YtmShelfSection(
                     shelf = shelf,
                     currentTrackId = uiState.currentTrack?.id,
@@ -246,6 +256,7 @@ fun HomeScreen(
                     onToggleLike = onToggleLike,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenYtmBrowse = onOpenYtmBrowse,
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -311,7 +322,11 @@ fun HomeScreen(
                         flingBehavior = rememberSnapFlingBehavior(lazyListState = quickPickState),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(pages, key = { idx, _ -> "qp_page_$idx" }) { _, columnTracks ->
+                        itemsIndexed(
+                            items = pages,
+                            key = { idx, _ -> "qp_page_$idx" },
+                            contentType = { _, _ -> "qp_page" },
+                        ) { _, columnTracks ->
                             Column(
                                 modifier = Modifier.width(288.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -379,8 +394,30 @@ fun HomeScreen(
             }
         }
 
+        // Featured playlists for you (kept separate from Community playlists below)
+        if (featuredPlaylists.isNotEmpty()) {
+            item(key = "home_featured_playlists", contentType = "playlist_showcase") {
+                FeaturedPlaylistShowcaseShelf(
+                    title = "Featured playlists for you",
+                    playlists = featuredPlaylists,
+                    allTracks = uiState.allTracks,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onPlayPlaylist = onPlayPlaylist,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onViewAll = onViewAllPlaylists,
+                    testTagPrefix = "featured_pl",
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+
         // Speed dial 3x3 grid (8 tracks + 1 Shuffle mix tile)
-        item {
+        item(key = "home_speed_dial", contentType = "speed_dial") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Speed dial",
@@ -390,10 +427,8 @@ fun HomeScreen(
                     letterSpacing = (-0.3).sp,
                 )
 
-                val gridItems: List<Track?> = speedDialTracks.map { it as Track? } + listOf(null)
-                val rows = gridItems.chunked(3)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rows.forEach { rowItems ->
+                    speedDialRows.forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -432,51 +467,9 @@ fun HomeScreen(
             }
         }
 
-        // Featured playlists for you
-        if (featuredPlaylists.isNotEmpty()) {
-            item {
-                FeaturedPlaylistShowcaseShelf(
-                    title = "Featured playlists for you",
-                    playlists = featuredPlaylists,
-                    allTracks = uiState.allTracks,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    likedSet = likedSet,
-                    accent = accent,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onPlayPlaylist = onPlayPlaylist,
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onViewAll = onViewAllPlaylists,
-                    testTagPrefix = "featured_pl",
-                )
-            }
-        }
-
-        // Community playlists
-        if (communityPlaylists.isNotEmpty()) {
-            item {
-                FeaturedPlaylistShowcaseShelf(
-                    title = "Community playlists",
-                    playlists = communityPlaylists,
-                    allTracks = uiState.allTracks,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    likedSet = likedSet,
-                    accent = accent,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onPlayPlaylist = onPlayPlaylist,
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onViewAll = onViewAllPlaylists,
-                    testTagPrefix = "community_pl",
-                )
-            }
-        }
-
         // Trending horizontal cover shelf
         if (uiState.trendingTracks.isNotEmpty()) {
-            item {
+            item(key = "home_trending", contentType = "trending_shelf") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Trending",
@@ -488,7 +481,11 @@ fun HomeScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(uiState.trendingTracks, key = { _, t -> "tr_${t.id}" }) { idx, track ->
+                        itemsIndexed(
+                            items = uiState.trendingTracks,
+                            key = { _, t -> "tr_${t.id}" },
+                            contentType = { _, _ -> "trending_card" },
+                        ) { idx, track ->
                             val active = uiState.currentTrack?.id == track.id
                             val liked = track.id in likedSet
                             TrendingCoverCard(
@@ -504,6 +501,28 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Community playlists (placed after Speed dial and Trending with clear separation)
+        if (communityPlaylists.isNotEmpty()) {
+            item(key = "home_community_playlists", contentType = "playlist_showcase") {
+                FeaturedPlaylistShowcaseShelf(
+                    title = "Community playlists",
+                    playlists = communityPlaylists,
+                    allTracks = uiState.allTracks,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    likedSet = likedSet,
+                    accent = accent,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onPlayPlaylist = onPlayPlaylist,
+                    onPlayTrack = onPlayTrack,
+                    onToggleLike = onToggleLike,
+                    onViewAll = onViewAllPlaylists,
+                    testTagPrefix = "community_pl",
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
         }
     }
@@ -686,12 +705,16 @@ private fun FeaturedPlaylistShowcaseShelf(
     onToggleLike: (String) -> Unit,
     onViewAll: () -> Unit,
     testTagPrefix: String,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
     val rowState = rememberLazyListState()
     val trackById = remember(allTracks) { allTracks.associateBy { it.id } }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -729,7 +752,11 @@ private fun FeaturedPlaylistShowcaseShelf(
             flingBehavior = rememberSnapFlingBehavior(lazyListState = rowState),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(playlists, key = { "${testTagPrefix}_${it.id}" }) { pl ->
+            items(
+                items = playlists,
+                key = { "${testTagPrefix}_${it.id}" },
+                contentType = { "featured_playlist_card" },
+            ) { pl ->
                 val resolvedTracks = remember(pl.tracks, pl.trackIds, trackById) {
                     if (pl.tracks.isNotEmpty()) pl.tracks
                     else pl.trackIds.mapNotNull { id -> trackById[id] }

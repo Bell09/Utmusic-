@@ -36,9 +36,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.usic.player.model.Track
 import com.usic.player.ui.theme.parseHexColor
 
@@ -122,35 +124,31 @@ fun ArtworkCard(
         modifier = modifier.background(gradient),
         contentAlignment = Alignment.Center,
     ) {
-        val fallback: @Composable () -> Unit = {
-            Box(
-                modifier = Modifier.fillMaxSize().background(gradient),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = when {
-                        isPodcast -> Icons.Rounded.Mic
-                        iconSize >= 36.dp -> Icons.Rounded.Album
-                        else -> Icons.Rounded.MusicNote
-                    },
-                    contentDescription = title,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(iconSize),
-                )
-            }
-        }
+        Icon(
+            imageVector = when {
+                isPodcast -> Icons.Rounded.Mic
+                iconSize >= 36.dp -> Icons.Rounded.Album
+                else -> Icons.Rounded.MusicNote
+            },
+            contentDescription = if (artworkUrl.isNullOrBlank()) title else null,
+            tint = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.size(iconSize),
+        )
 
         if (!artworkUrl.isNullOrBlank()) {
-            SubcomposeAsyncImage(
-                model = artworkUrl,
+            val context = LocalContext.current
+            val request = remember(context, artworkUrl) {
+                ImageRequest.Builder(context)
+                    .data(artworkUrl)
+                    .crossfade(180)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                loading = { fallback() },
-                error = { fallback() },
             )
-        } else {
-            fallback()
         }
 
         if (isPlaying && showEqBadge) {

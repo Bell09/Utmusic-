@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -361,6 +362,7 @@ private fun UsicApp(
         lastSelectedPlaylist = uiState.selectedPlaylist
     }
     val hazeState = rememberHazeState()
+    val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
 
     // Back handling for secondary tabs
     BackHandler(
@@ -438,21 +440,21 @@ private fun UsicApp(
                                     targetState = uiState.activeTab,
                                     transitionSpec = {
                                         val forward = targetState.ordinal >= initialState.ordinal
-                                        val enter = fadeIn(tween(260, easing = UtEasing)) +
+                                        val enter = fadeIn(tween(240, easing = UtEasing)) +
                                             slideInVertically(
-                                                initialOffsetY = { h -> if (forward) h / 22 else -h / 22 },
-                                                animationSpec = tween(280, easing = UtEasing),
+                                                initialOffsetY = { h -> if (forward) h / 26 else -h / 26 },
+                                                animationSpec = tween(260, easing = UtEasing),
                                             ) +
-                                            scaleIn(initialScale = 0.98f, animationSpec = tween(280, easing = UtEasing))
-                                        val exit = fadeOut(tween(160, easing = UtEasing)) +
+                                            scaleIn(initialScale = 0.985f, animationSpec = tween(260, easing = UtEasing))
+                                        val exit = fadeOut(tween(150, easing = UtEasing)) +
                                             slideOutVertically(
-                                                targetOffsetY = { h -> if (forward) -h / 28 else h / 28 },
-                                                animationSpec = tween(180, easing = UtEasing),
-                                            ) +
-                                            scaleOut(targetScale = 0.985f, animationSpec = tween(180, easing = UtEasing))
+                                                targetOffsetY = { h -> if (forward) -h / 32 else h / 32 },
+                                                animationSpec = tween(170, easing = UtEasing),
+                                            )
                                         enter togetherWith exit
                                     },
                                     label = "main_tab_transition",
+                                    modifier = Modifier.graphicsLayer(),
                                 ) { tab ->
                                 when (tab) {
                                     NavTab.HOME -> HomeScreen(
@@ -570,8 +572,8 @@ private fun UsicApp(
                         HazeStyle(
                             backgroundColor = Color.Transparent,
                             tint = HazeTint(if (!isDarkTheme) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)),
-                            blurRadius = 5.dp,
-                            noiseFactor = 0.04f,
+                            blurRadius = 6.dp,
+                            noiseFactor = 0.02f,
                             fallbackTint = HazeTint(if (!isDarkTheme) Color.White.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.42f)),
                         )
                     }
@@ -682,10 +684,11 @@ private fun UsicApp(
                     // Full-screen Now Playing sheet
                     AnimatedVisibility(
                         visible = uiState.playerExpanded && uiState.currentTrack != null,
-                        enter = slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.88f, 320f)) +
-                            fadeIn(tween(240, easing = UtEasing)),
-                        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(260, easing = UtEasing)) +
-                            fadeOut(tween(200, easing = UtEasing)),
+                        enter = slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.90f, 360f)) +
+                            fadeIn(tween(220, easing = UtEasing)),
+                        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = UtEasing)) +
+                            fadeOut(tween(180, easing = UtEasing)),
+                        modifier = Modifier.graphicsLayer(),
                     ) {
                         NowPlayingSheet(
                             uiState = uiState,
@@ -758,7 +761,7 @@ private fun UsicApp(
                                 tracks = uiState.playlistModalTracks,
                                 currentTrackId = uiState.currentTrack?.id,
                                 isPlaying = uiState.isPlaying,
-                                likedTrackIds = uiState.store.likedTrackIds.toSet(),
+                                likedTrackIds = likedSet,
                                 accent = accentColor,
                                 onPlayTrack = { t, q -> vm.playTrack(t, q) },
                                 onPlayAll = { vm.playPlaylist(pl) },
@@ -778,7 +781,7 @@ private fun UsicApp(
                             errorMessage = uiState.ytmBrowseError,
                             currentTrackId = uiState.currentTrack?.id,
                             isPlaying = uiState.isPlaying,
-                            likedTrackIds = uiState.store.likedTrackIds.toSet(),
+                            likedTrackIds = likedSet,
                             accent = accentColor,
                             onPlayTrack = { t, q -> vm.playTrack(t, q) },
                             onOpenAlbum = vm::openYtmBrowse,
