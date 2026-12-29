@@ -2,7 +2,9 @@ package com.usic.player.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -73,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -217,50 +221,84 @@ fun SettingsScreen(
                         animationSpec = UtColorTween,
                         label = "sec_color_${sec.name}",
                     )
+                    val pillBg by animateColorAsState(
+                        targetValue = if (active) accent.copy(alpha = if (tokens.isLight) 0.14f else 0.18f) else Color.Transparent,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "sec_pill_${sec.name}",
+                    )
                     Box(
                         modifier = Modifier
                             .width(34.dp)
-                            .height(68.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .height(74.dp)
+                            .padding(horizontal = 3.dp)
+                            .clip(RoundedCornerShape(17.dp))
+                            .background(pillBg)
                             .clickable { section = sec }
                             .testTag("settings_sec_${sec.name.lowercase()}"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        VerticalLabel(
-                            text = sec.label,
-                            color = secColor,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            VerticalLabel(
+                                text = sec.label,
+                                color = secColor,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                        if (active) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 5.dp)
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(accent),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Settings content pane
-        LazyColumn(
+        // Settings content pane with full-height vertical directional slide transition
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                val movingDown = targetState.ordinal > initialState.ordinal
+                val enter = slideInVertically(
+                    animationSpec = tween(360, easing = FastOutSlowInEasing),
+                    initialOffsetY = { h -> if (movingDown) h else -h },
+                ) + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                val exit = slideOutVertically(
+                    animationSpec = tween(360, easing = FastOutSlowInEasing),
+                    targetOffsetY = { h -> if (movingDown) -h else h },
+                ) + fadeOut(tween(200, easing = FastOutSlowInEasing))
+                (enter togetherWith exit).using(SizeTransform(clip = true))
+            },
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
-            contentPadding = PaddingValues(start = 6.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 14.dp, top = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    AnimatedContent(
-                        targetState = section.label,
-                        transitionSpec = {
-                            (fadeIn(UtQuickTween) + slideInVertically { it / 3 }) togetherWith
-                                (fadeOut(tween(140)) + slideOutVertically { -it / 3 })
-                        },
-                        label = "settings_heading",
-                    ) { heading ->
+                .fillMaxHeight()
+                .clipToBounds(),
+            label = "settings_section_slide",
+        ) { currentSection ->
+            val listState = rememberLazyListState()
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 6.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 14.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
                         Text(
-                            text = heading,
+                            text = currentSection.label,
                             color = tokens.textHeading,
                             fontSize = 34.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -268,7 +306,6 @@ fun SettingsScreen(
                         )
                     }
                 }
-            }
 
             item {
                 AnimatedVisibility(
@@ -291,7 +328,7 @@ fun SettingsScreen(
                 }
             }
 
-            when (section) {
+            when (currentSection) {
                 SettingsSection.ACCOUNT -> {
                     item {
                         val status = uiState.ytmAuthStatus
@@ -558,7 +595,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    if (section == SettingsSection.APPEARANCE) {
+                    if (currentSection == SettingsSection.APPEARANCE) {
                         item {
                             AnimatedVisibility(
                                 visible = showSwatches,
@@ -1332,6 +1369,7 @@ fun SettingsScreen(
             }
         }
     }
+}
 }
 
 @Composable

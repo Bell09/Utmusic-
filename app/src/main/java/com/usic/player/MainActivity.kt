@@ -17,6 +17,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -60,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -434,28 +437,36 @@ private fun UsicApp(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight(),
+                                    .fillMaxHeight()
+                                    .clipToBounds(),
                             ) {
                                 AnimatedContent(
-                                    targetState = uiState.activeTab,
+                                    targetState = uiState.activeSection,
                                     transitionSpec = {
-                                        val forward = targetState.ordinal >= initialState.ordinal
-                                        val enter = fadeIn(tween(240, easing = UtEasing)) +
-                                            slideInVertically(
-                                                initialOffsetY = { h -> if (forward) h / 26 else -h / 26 },
-                                                animationSpec = tween(260, easing = UtEasing),
-                                            ) +
-                                            scaleIn(initialScale = 0.985f, animationSpec = tween(260, easing = UtEasing))
-                                        val exit = fadeOut(tween(150, easing = UtEasing)) +
-                                            slideOutVertically(
-                                                targetOffsetY = { h -> if (forward) -h / 32 else h / 32 },
-                                                animationSpec = tween(170, easing = UtEasing),
-                                            )
-                                        enter togetherWith exit
+                                        val movingDown = targetState.ordinal > initialState.ordinal
+                                        val enter = slideInVertically(
+                                            initialOffsetY = { h -> if (movingDown) h else -h },
+                                            animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                        ) + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                                        val exit = slideOutVertically(
+                                            targetOffsetY = { h -> if (movingDown) -h else h },
+                                            animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                        ) + fadeOut(tween(200, easing = FastOutSlowInEasing))
+                                        (enter togetherWith exit).using(SizeTransform(clip = true))
                                     },
                                     label = "main_tab_transition",
                                     modifier = Modifier.graphicsLayer(),
-                                ) { tab ->
+                                ) { activeSec ->
+                                val tab = when (activeSec) {
+                                    RailSection.QUICK_PICKS -> NavTab.HOME
+                                    RailSection.EXPLORE -> NavTab.EXPLORE
+                                    RailSection.SEARCH -> NavTab.SEARCH
+                                    RailSection.SETTINGS -> NavTab.SETTINGS
+                                    RailSection.PLAYLISTS,
+                                    RailSection.ARTISTS,
+                                    RailSection.LIBRARY,
+                                    -> NavTab.LIBRARY
+                                }
                                 when (tab) {
                                     NavTab.HOME -> HomeScreen(
                                         uiState = uiState,
