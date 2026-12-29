@@ -422,7 +422,7 @@ class YouTubeMusicClient(
             postInnerTube("browse", mapOf("browseId" to "FEmusic_liked_videos"), requireAuth = true)
         }
         val artistsDef = async {
-            postInnerTube("browse", mapOf("browseId" to "FEmusic_library_corpus_track_artists"), requireAuth = true)
+            postInnerTube("browse", mapOf("browseId" to "FEmusic_library_corpus_artists"), requireAuth = true)
         }
         val albumsDef = async {
             postInnerTube("browse", mapOf("browseId" to "FEmusic_liked_albums"), requireAuth = true)

@@ -671,9 +671,18 @@ object InnerTubeParser {
             val twoRow = mutableListOf<JsonObject>()
             collectObjectsByKey(root, "musicTwoRowItemRenderer", twoRow)
             for (item in twoRow) {
-                val browseId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
-                    ?: continue
-                if (!browseId.startsWith("VL") && !browseId.startsWith("PL") && !browseId.startsWith("FEmusic_")) continue
+                val browseEndpoint = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()
+                val browseId = browseEndpoint?.get("browseId").str() ?: continue
+                if (!browseId.startsWith("VL") && !browseId.startsWith("PL")) continue
+                // Skip duplicate auto "Liked Music" entry since the app displays its dedicated Liked Songs playlist
+                if (browseId == "VLLM") continue
+                val pageType = browseEndpoint?.get("browseEndpointContextSupportedConfigs")
+                    .obj()?.get("browseEndpointContextMusicConfig")
+                    .obj()?.get("pageType").str()
+                if (pageType == "MUSIC_PAGE_TYPE_ALBUM" ||
+                    pageType == "MUSIC_PAGE_TYPE_ARTIST" ||
+                    pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+                ) continue
                 val title = runsText(item["title"]).trim()
                 if (title.isBlank()) continue
                 val subtitle = runsText(item["subtitle"]).trim()
@@ -707,20 +716,42 @@ object InnerTubeParser {
     fun parseLibraryArtists(rawJson: String): List<YtmArtistItem> {
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
-            val items = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicResponsiveListItemRenderer", items)
-            items.mapNotNull { item ->
+            val result = mutableListOf<YtmArtistItem>()
+            val listItems = mutableListOf<JsonObject>()
+            collectObjectsByKey(root, "musicResponsiveListItemRenderer", listItems)
+            for (item in listItems) {
                 val browseId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
-                    ?: return@mapNotNull null
-                val name = flexColumnText(item, 0)
-                if (name.isBlank()) return@mapNotNull null
-                YtmArtistItem(
-                    browseId = browseId,
-                    name = name,
-                    subtitle = flexColumnText(item, 1),
-                    artworkUrl = bestThumbnail(item["thumbnail"]),
+                    ?: continue
+                if (!browseId.startsWith("UC") && !browseId.startsWith("MPLAUC")) continue
+                val name = flexColumnText(item, 0).trim()
+                if (name.isBlank()) continue
+                result.add(
+                    YtmArtistItem(
+                        browseId = browseId,
+                        name = name,
+                        subtitle = flexColumnText(item, 1).trim(),
+                        artworkUrl = bestThumbnail(item["thumbnail"]),
+                    ),
                 )
-            }.distinctBy { it.browseId }
+            }
+            val twoRowItems = mutableListOf<JsonObject>()
+            collectObjectsByKey(root, "musicTwoRowItemRenderer", twoRowItems)
+            for (item in twoRowItems) {
+                val browseId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
+                    ?: continue
+                if (!browseId.startsWith("UC") && !browseId.startsWith("MPLAUC")) continue
+                val name = runsText(item["title"]).trim()
+                if (name.isBlank()) continue
+                result.add(
+                    YtmArtistItem(
+                        browseId = browseId,
+                        name = name,
+                        subtitle = runsText(item["subtitle"]).trim(),
+                        artworkUrl = bestThumbnail(item["thumbnailRenderer"]),
+                    ),
+                )
+            }
+            result.distinctBy { it.browseId }
         }.getOrDefault(emptyList())
     }
 

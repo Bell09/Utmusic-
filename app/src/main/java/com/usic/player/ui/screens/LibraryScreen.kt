@@ -146,25 +146,40 @@ fun LibraryScreen(
         uiState.allTracks.groupBy { it.album }.entries.toList().sortedByDescending { it.value.size }
     }
     val trackById = remember(uiState.allTracks) { uiState.allTracks.associateBy { it.id } }
+    val isAuthenticated = uiState.ytmAuthStatus is YtmAuthStatus.Authenticated
     val ownerName = when (val auth = uiState.ytmAuthStatus) {
         is YtmAuthStatus.Authenticated -> auth.account.displayName
         else -> null
     }
-    val smartPlaylistRows = remember(uiState.smartPlaylists) { uiState.smartPlaylists.chunked(3) }
-    val allPlaylistRows = remember(uiState.allPlaylists) { uiState.allPlaylists.chunked(3) }
-    val ytmArtistRows = remember(uiState.ytmLibrary.artists) { uiState.ytmLibrary.artists.chunked(2) }
-    val artistGroupRows = remember(artistGroups) { artistGroups.chunked(2) }
+    val likedPlaylistOnly = remember(uiState.smartPlaylists, isAuthenticated) {
+        if (isAuthenticated) uiState.smartPlaylists.filter { it.id == "smart-liked" } else emptyList()
+    }
+    val ownPlaylists = remember(uiState.ytmLibrary.playlists, uiState.store.playlists, isAuthenticated) {
+        if (isAuthenticated) {
+            (uiState.ytmLibrary.playlists + uiState.store.playlists)
+                .filter { pl ->
+                    pl.source == "local" || pl.source.startsWith("youtube:PL") || pl.source.startsWith("youtube:VL")
+                }
+                .distinctBy { it.id }
+        } else {
+            emptyList()
+        }
+    }
+    val likedPlaylistRows = remember(likedPlaylistOnly) { likedPlaylistOnly.chunked(3) }
+    val ownPlaylistRows = remember(ownPlaylists) { ownPlaylists.chunked(3) }
+    val subscribedArtists = remember(uiState.ytmLibrary.artists, isAuthenticated) {
+        if (isAuthenticated) uiState.ytmLibrary.artists else emptyList()
+    }
+    val ytmArtistRows = remember(subscribedArtists) { subscribedArtists.chunked(2) }
     val ytmAlbumRows = remember(uiState.ytmLibrary.albums) { uiState.ytmLibrary.albums.chunked(2) }
     val albumGroupRows = remember(albumGroups) { albumGroups.chunked(2) }
+    val isDedicatedSidebarPage = uiState.libraryTab == LibTab.PLAYLISTS || uiState.libraryTab == LibTab.ARTISTS
 
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
     val countSubtitle = when (uiState.libraryTab) {
         LibTab.SONGS -> "${uiState.allTracks.size} songs"
-        LibTab.PLAYLISTS -> "${uiState.allPlaylists.size + uiState.smartPlaylists.size} playlists"
-        LibTab.ARTISTS -> {
-            val ytmCount = uiState.ytmLibrary.artists.size
-            if (ytmCount > 0) "$ytmCount subscribed" else "${artistGroups.size} artists"
-        }
+        LibTab.PLAYLISTS -> if (isAuthenticated) "${likedPlaylistOnly.size + ownPlaylists.size} playlists" else "0 playlists"
+        LibTab.ARTISTS -> "${subscribedArtists.size} subscribed"
         LibTab.ALBUMS -> "${albumGroups.size} albums"
         LibTab.LIKED -> "${likedTracks.size} liked"
         LibTab.LOCAL -> "${uiState.store.localTracks.size} local · ${formatBytes(uiState.localAudioBytes)}"
@@ -189,7 +204,11 @@ fun LibraryScreen(
                 horizontalAlignment = Alignment.End,
             ) {
                 AnimatedContent(
-                    targetState = if (uiState.libraryTab == LibTab.PLAYLISTS) "Playlists" else "Library",
+                    targetState = when (uiState.libraryTab) {
+                        LibTab.PLAYLISTS -> "Playlists"
+                        LibTab.ARTISTS -> "Artists"
+                        else -> "Library"
+                    },
                     transitionSpec = {
                         (fadeIn(UtQuickTween) + slideInVertically { it / 3 }) togetherWith
                             (fadeOut(tween(140)) + slideOutVertically { -it / 3 })
@@ -218,61 +237,69 @@ fun LibraryScreen(
             }
         }
 
-        // Action row: Import + New playlist
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onImportAudio,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("import_audio_button"),
+        // Action row: Import + New playlist (hide Import on Playlists & Artists pages)
+        if (uiState.libraryTab != LibTab.ARTISTS) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Import", color = tokens.text, fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = { showCreateForm = !showCreateForm },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = tokens.textOnAccent,
-                    ),
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("new_playlist_button"),
-                ) {
-                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("New playlist", fontWeight = FontWeight.SemiBold)
+                    if (uiState.libraryTab != LibTab.PLAYLISTS) {
+                        OutlinedButton(
+                            onClick = onImportAudio,
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("import_audio_button"),
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import", color = tokens.text, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (isAuthenticated || uiState.libraryTab != LibTab.PLAYLISTS) {
+                        Button(
+                            onClick = { showCreateForm = !showCreateForm },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent,
+                                contentColor = tokens.textOnAccent,
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("new_playlist_button"),
+                        ) {
+                            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("New playlist", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
 
-        // Playlist file import (M3U / M3U8 / plain text)
-        item {
-            OutlinedButton(
-                onClick = onImportPlaylist,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .testTag("import_playlist_button"),
-            ) {
-                Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Import playlist file (.m3u / .txt)",
-                    color = tokens.text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+        // Playlist file import (M3U / M3U8 / plain text) — shown in Library or signed-in Playlists
+        if (uiState.libraryTab != LibTab.ARTISTS && (isAuthenticated || uiState.libraryTab != LibTab.PLAYLISTS)) {
+            item {
+                OutlinedButton(
+                    onClick = onImportPlaylist,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("import_playlist_button"),
+                ) {
+                    Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Import playlist file (.m3u / .txt)",
+                        color = tokens.text,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 
@@ -443,52 +470,54 @@ fun LibraryScreen(
             }
         }
 
-        // Underline sub-tabs
-        item {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                items(LIB_TABS, key = { it.first.name }) { (tab, label) ->
-                    val active = uiState.libraryTab == tab
-                    val labelColor by animateColorAsState(
-                        targetValue = if (active) tokens.text else tokens.textMuted,
-                        animationSpec = UtColorTween,
-                        label = "lib_tab_color_${tab.name}",
-                    )
-                    val barColor by animateColorAsState(
-                        targetValue = if (active) accent else Color.Transparent,
-                        animationSpec = UtColorTween,
-                        label = "lib_tab_bar_${tab.name}",
-                    )
-                    val barWidth by animateDpAsState(
-                        targetValue = if (active) 28.dp else 0.dp,
-                        animationSpec = tween(220, easing = UtEasing),
-                        label = "lib_tab_w_${tab.name}",
-                    )
-                    Column(
-                        modifier = Modifier
-                            .tapScale(pressedScale = 0.90f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onSelectTab(tab) }
-                            .padding(vertical = 10.dp, horizontal = 4.dp)
-                            .testTag("lib_tab_${tab.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = label,
-                            color = labelColor,
-                            fontSize = 14.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        // Underline sub-tabs (hidden on dedicated Playlists and Artists sidebar pages)
+        if (!isDedicatedSidebarPage) {
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    items(LIB_TABS, key = { it.first.name }) { (tab, label) ->
+                        val active = uiState.libraryTab == tab
+                        val labelColor by animateColorAsState(
+                            targetValue = if (active) tokens.text else tokens.textMuted,
+                            animationSpec = UtColorTween,
+                            label = "lib_tab_color_${tab.name}",
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Box(
+                        val barColor by animateColorAsState(
+                            targetValue = if (active) accent else Color.Transparent,
+                            animationSpec = UtColorTween,
+                            label = "lib_tab_bar_${tab.name}",
+                        )
+                        val barWidth by animateDpAsState(
+                            targetValue = if (active) 28.dp else 0.dp,
+                            animationSpec = tween(220, easing = UtEasing),
+                            label = "lib_tab_w_${tab.name}",
+                        )
+                        Column(
                             modifier = Modifier
-                                .width(barWidth)
-                                .height(2.5.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(barColor),
-                        )
+                                .tapScale(pressedScale = 0.90f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onSelectTab(tab) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp)
+                                .testTag("lib_tab_${tab.name.lowercase()}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = label,
+                                color = labelColor,
+                                fontSize = 14.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(barWidth)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(barColor),
+                            )
+                        }
                     }
                 }
             }
@@ -521,79 +550,87 @@ fun LibraryScreen(
             }
 
             LibTab.PLAYLISTS -> {
-                if (uiState.smartPlaylists.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Smart playlists",
-                            color = tokens.text,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    items(smartPlaylistRows, key = { row -> "spl_${row.joinToString("_") { it.id }}" }, contentType = { "pl_row" }) { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().animateItem(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            row.forEach { pl ->
-                                val mosaicUrls = remember(pl.tracks, pl.trackIds, trackById) {
-                                    val resolved = if (pl.tracks.isNotEmpty()) pl.tracks else pl.trackIds.mapNotNull { trackById[it] }
-                                    resolved.mapNotNull { it.artworkUrl }.distinct().take(4)
+                if (!isAuthenticated) {
+                    item { EmptyLibState("Sign in to see your liked songs and playlists.") }
+                } else {
+                    if (likedPlaylistOnly.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Liked",
+                                color = tokens.text,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        items(likedPlaylistRows, key = { row -> "likedpl_${row.joinToString("_") { it.id }}" }, contentType = { "pl_row" }) { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().animateItem(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                row.forEach { pl ->
+                                    val mosaicUrls = remember(pl.tracks, pl.trackIds, trackById) {
+                                        val resolved = if (pl.tracks.isNotEmpty()) pl.tracks else pl.trackIds.mapNotNull { trackById[it] }
+                                        resolved.mapNotNull { it.artworkUrl }.distinct().take(4)
+                                    }
+                                    LibraryPlaylistCard(
+                                        playlist = pl,
+                                        artworkUrls = mosaicUrls,
+                                        ownerLabel = ownerName,
+                                        onOpen = { onOpenPlaylist(pl) },
+                                        onPlay = { onPlayPlaylist(pl) },
+                                        onDelete = null,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
-                                LibraryPlaylistCard(
-                                    playlist = pl,
-                                    artworkUrls = mosaicUrls,
-                                    ownerLabel = ownerName,
-                                    onOpen = { onOpenPlaylist(pl) },
-                                    onPlay = { onPlayPlaylist(pl) },
-                                    onDelete = null,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                }
-                if (uiState.allPlaylists.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Your playlists",
-                            color = tokens.text,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    items(allPlaylistRows, key = { row -> "pl_${row.joinToString("_") { it.id }}" }, contentType = { "pl_row" }) { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().animateItem(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            row.forEach { pl ->
-                                val mosaicUrls = remember(pl.tracks, pl.trackIds, trackById) {
-                                    val resolved = if (pl.tracks.isNotEmpty()) pl.tracks else pl.trackIds.mapNotNull { trackById[it] }
-                                    resolved.mapNotNull { it.artworkUrl }.distinct().take(4)
+                    if (ownPlaylists.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Your playlists",
+                                color = tokens.text,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        items(ownPlaylistRows, key = { row -> "pl_${row.joinToString("_") { it.id }}" }, contentType = { "pl_row" }) { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().animateItem(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                row.forEach { pl ->
+                                    val mosaicUrls = remember(pl.tracks, pl.trackIds, trackById) {
+                                        val resolved = if (pl.tracks.isNotEmpty()) pl.tracks else pl.trackIds.mapNotNull { trackById[it] }
+                                        resolved.mapNotNull { it.artworkUrl }.distinct().take(4)
+                                    }
+                                    LibraryPlaylistCard(
+                                        playlist = pl,
+                                        artworkUrls = mosaicUrls,
+                                        ownerLabel = ownerName,
+                                        onOpen = { onOpenPlaylist(pl) },
+                                        onPlay = { onPlayPlaylist(pl) },
+                                        onDelete = if (pl.source == "local") ({ onDeletePlaylist(pl.id) }) else null,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
-                                LibraryPlaylistCard(
-                                    playlist = pl,
-                                    artworkUrls = mosaicUrls,
-                                    ownerLabel = ownerName,
-                                    onOpen = { onOpenPlaylist(pl) },
-                                    onPlay = { onPlayPlaylist(pl) },
-                                    onDelete = if (pl.source == "local") ({ onDeletePlaylist(pl.id) }) else null,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                }
-                if (uiState.smartPlaylists.isEmpty() && uiState.allPlaylists.isEmpty()) {
-                    item { EmptyLibState("No playlists yet. Tap New playlist to create one.") }
+                    if (likedPlaylistOnly.isEmpty() && ownPlaylists.isEmpty()) {
+                        item { EmptyLibState("No playlists yet. Tap New playlist to create one.") }
+                    }
                 }
             }
 
             LibTab.ARTISTS -> {
-                if (uiState.ytmLibrary.artists.isNotEmpty()) {
+                if (!isAuthenticated) {
+                    item { EmptyLibState("Sign in to see artists you've subscribed to.") }
+                } else if (subscribedArtists.isEmpty()) {
+                    item { EmptyLibState("No subscribed artists yet.") }
+                } else {
                     item {
                         Text(
                             text = "Subscribed artists",
@@ -611,6 +648,7 @@ fun LibraryScreen(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .tapScale(pressedScale = 0.92f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Color.Transparent)
                                         .clickable { onOpenYtmBrowse(artist.browseId) }
@@ -634,59 +672,11 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = artist.subtitle.ifBlank { "YouTube Music" },
+                                        text = artist.subtitle.ifBlank { "Subscribed" },
                                         color = tokens.textMuted,
                                         fontSize = 11.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-                if (artistGroups.isEmpty() && uiState.ytmLibrary.artists.isEmpty()) {
-                    item { EmptyLibState("No artists in your library yet.") }
-                } else if (artistGroups.isNotEmpty()) {
-                    items(artistGroupRows, key = { row -> "ar_${row.joinToString("_") { it.key }}" }, contentType = { "artist_row" }) { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().animateItem(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            row.forEach { (artist, tracks) ->
-                                val rep = tracks.first()
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.Transparent)
-                                        .clickable { onPlayTrack(rep, tracks) }
-                                        .padding(horizontal = 6.dp, vertical = 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    ArtworkCard(
-                                        artworkUrl = rep.artworkUrl,
-                                        accentHex = rep.accent,
-                                        accentSecondaryHex = rep.accentSecondary,
-                                        title = artist,
-                                        modifier = Modifier
-                                            .size(84.dp)
-                                            .clip(CircleShape),
-                                    )
-                                    Text(
-                                        text = artist,
-                                        color = tokens.text,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
-                                        color = tokens.textMuted,
-                                        fontSize = 11.5.sp,
                                     )
                                 }
                             }
