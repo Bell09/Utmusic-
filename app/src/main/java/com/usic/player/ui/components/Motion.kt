@@ -27,8 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
@@ -47,6 +50,19 @@ fun <T> utSpring(
 val UtBounceSpring = spring<Float>(
     dampingRatio = 0.72f,
     stiffness = 460f,
+)
+
+/** Soft dynamic-theme text glow for headings and active navigation labels. */
+fun headingGlowShadow(
+    accent: Color,
+    isLight: Boolean = false,
+    blurRadius: Float = 20f,
+    alpha: Float = 0.56f,
+): Shadow = Shadow(
+    color = if (isLight) accent.copy(alpha = alpha * 0.42f)
+    else lerp(accent, Color.White, 0.16f).copy(alpha = alpha),
+    offset = Offset.Zero,
+    blurRadius = if (isLight) blurRadius * 0.7f else blurRadius,
 )
 
 /**

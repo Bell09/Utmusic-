@@ -24,14 +24,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.graphicsLayer
 import com.usic.player.R
 import com.usic.player.model.RailSection
 import com.usic.player.ui.theme.LocalUsicTokens
@@ -69,6 +75,21 @@ fun VerticalNavRail(
                 .width(34.dp)
                 .height(48.dp)
                 .tapScale(pressedScale = 0.84f)
+                .drawBehind {
+                    if (activeSection == RailSection.SETTINGS) {
+                        val r = 20.dp.toPx()
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0f to accent.copy(alpha = if (tokens.isLight) 0.22f else 0.42f),
+                                1f to Color.Transparent,
+                                center = center,
+                                radius = r,
+                            ),
+                            radius = r,
+                            center = center,
+                        )
+                    }
+                }
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { onSelectSection(RailSection.SETTINGS) }
                 .testTag("nav_settings_button"),
@@ -77,7 +98,11 @@ fun VerticalNavRail(
             Icon(
                 imageVector = Icons.Rounded.Tune,
                 contentDescription = stringResource(R.string.cd_settings),
-                tint = if (activeSection == RailSection.SETTINGS) tokens.textHeading else tokens.textMuted.copy(alpha = 0.85f),
+                tint = if (activeSection == RailSection.SETTINGS) {
+                    lerp(tokens.textHeading, accent, 0.24f)
+                } else {
+                    tokens.textMuted.copy(alpha = 0.85f)
+                },
                 modifier = Modifier
                     .size(18.dp)
                     .graphicsLayer { rotationZ = 90f },
@@ -93,8 +118,14 @@ fun VerticalNavRail(
         ) {
             PRIMARY_RAIL_ITEMS.forEach { (section, label) ->
                 val active = activeSection == section
+                val targetTextColor = if (active) {
+                    if (tokens.isLight) lerp(tokens.textHeading, accent, 0.28f)
+                    else lerp(tokens.textHeading, accent, 0.24f)
+                } else {
+                    lerp(tokens.textMuted, accent, 0.14f).copy(alpha = 0.82f)
+                }
                 val textColor by animateColorAsState(
-                    targetValue = if (active) tokens.textHeading else tokens.textMuted.copy(alpha = 0.78f),
+                    targetValue = targetTextColor,
                     animationSpec = tween(220),
                     label = "rail_color_$label",
                 )
@@ -103,12 +134,33 @@ fun VerticalNavRail(
                     animationSpec = utSpring(0.70f, 440f),
                     label = "rail_scale_$label",
                 )
+                val labelShadow = if (active) {
+                    headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 20f, alpha = 0.82f)
+                } else {
+                    headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.30f)
+                }
 
                 Box(
                     modifier = Modifier
                         .width(34.dp)
                         .height(56.dp)
                         .tapScale(pressedScale = 0.86f)
+                        .drawBehind {
+                            if (active) {
+                                val r = 24.dp.toPx()
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        0f to accent.copy(alpha = if (tokens.isLight) 0.18f else 0.36f),
+                                        0.5f to accent.copy(alpha = if (tokens.isLight) 0.08f else 0.14f),
+                                        1f to Color.Transparent,
+                                        center = center,
+                                        radius = r,
+                                    ),
+                                    radius = r,
+                                    center = center,
+                                )
+                            }
+                        }
                         .graphicsLayer {
                             scaleX = activeScale
                             scaleY = activeScale
@@ -122,6 +174,7 @@ fun VerticalNavRail(
                         text = label,
                         color = textColor,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        shadow = labelShadow,
                     )
                 }
             }
@@ -136,13 +189,17 @@ fun VerticalLabel(
     color: Color,
     fontWeight: FontWeight,
     modifier: Modifier = Modifier,
+    shadow: Shadow? = null,
 ) {
     Text(
         text = text,
-        color = color,
-        fontSize = 12.5.sp,
-        fontWeight = fontWeight,
-        letterSpacing = 0.2.sp,
+        style = TextStyle(
+            color = color,
+            fontSize = 12.5.sp,
+            fontWeight = fontWeight,
+            letterSpacing = 0.2.sp,
+            shadow = shadow,
+        ),
         maxLines = 1,
         modifier = modifier
             .layout { measurable, constraints ->

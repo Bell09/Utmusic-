@@ -107,6 +107,7 @@ data class UsicUiState(
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isCrossfading: Boolean = false,
     val shuffle: Boolean = false,
     val repeat: RepeatMode = RepeatMode.OFF,
     val volume: Float = 0.85f,
@@ -275,6 +276,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var consecutiveAutoSkips = 0
     private var crossfadeStartedFor: String? = null
     private var preloadedVideoId: String? = null
+    private var preloadedStream: Pair<String, com.usic.player.data.ytm.ResolvedStream>? = null
     private var scrobbleFiredFor: String? = null
     private var scrobbleStartedAtMs = 0L
     private var lastSnapshotSaveMs = 0L
@@ -320,6 +322,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.onBufferingChange = { buffering ->
             _uiState.update { it.copy(isBuffering = buffering) }
             if (!buffering) stallSinceMs = 0L
+        }
+        audioEngine.onCrossfadeStateChange = { active ->
+            _uiState.update { it.copy(isCrossfading = active) }
         }
         audioEngine.onError = { msg ->
             val st = _uiState.value
@@ -591,31 +596,38 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Opt-in early crossfade: fade the tail of the current track, then advance.
-        val crossfadeMs = st.store.settings.crossfadeMs
-        if (crossfadeMs > 0 && dur > crossfadeMs + 3_000L && pos >= dur - crossfadeMs &&
-            crossfadeStartedFor != track.id && st.isPlaying
-        ) {
-            crossfadeStartedFor = track.id
-            val crossId = track.id
-            audioEngine.fadeVolumeTo(0f, crossfadeMs.coerceAtLeast(500).toLong()) {
-                if (_uiState.value.currentTrack?.id == crossId) {
-                    handleNext()
-                }
-            }
-            return
-        }
-
-        // Next-track preload for the gapless setting: pre-resolve the next stream URL.
-        if (settings.gaplessPlayback && dur > 10_000L && pos >= dur * 0.65f) {
+        // Pre-resolve the next YouTube stream ahead of the crossfade window or for gapless playback.
+        val crossfadeMs = settings.crossfadeMs
+        val preloadLeadMs = crossfadeMs.toLong() + 12_000L
+        val shouldPreload = (crossfadeMs > 0 && dur > preloadLeadMs && pos >= dur - preloadLeadMs) ||
+            ((settings.gaplessPlayback || crossfadeMs > 0) && dur > 10_000L && pos >= dur * 0.65f)
+        if (shouldPreload && st.repeat != RepeatMode.ONE && !OfflineMode.enabled) {
             val next = peekNextTrack(st)
             val nextVideoId = next?.youtubeVideoId
-            if (!nextVideoId.isNullOrBlank() && nextVideoId != preloadedVideoId) {
+            if (!nextVideoId.isNullOrBlank() && nextVideoId != preloadedVideoId &&
+                audioCache.findFile(next.id) == null
+            ) {
                 preloadedVideoId = nextVideoId
                 preloadJob?.cancel()
                 preloadJob = viewModelScope.launch {
-                    runCatching { ytmClient.resolveAudioStream(nextVideoId, quality = innerAudioQuality()) }
+                    val res = runCatching { ytmClient.resolveAudioStream(nextVideoId, quality = innerAudioQuality()) }.getOrNull()
+                    if (res is StreamResolutionResult.Success) {
+                        preloadedStream = nextVideoId to res.stream
+                    }
                 }
+            }
+        }
+
+        // Overlapping dual-deck crossfade: transition into the next track before this one ends.
+        if (crossfadeMs > 0 && st.isPlaying && !st.sleepTimer.atTrackEnd && st.repeat != RepeatMode.ONE &&
+            dur > crossfadeMs + 2_000L && pos >= dur - crossfadeMs &&
+            crossfadeStartedFor != track.id
+        ) {
+            val next = peekNextTrack(st)
+            if (next != null && next.id != track.id) {
+                crossfadeStartedFor = track.id
+                playTrack(next, useCrossfade = true)
+                return
             }
         }
     }
@@ -1247,12 +1259,17 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         return if (withTrack.size > 2) SpreadShuffle.spread(withTrack, track.id) else withTrack
     }
 
-    fun playTrack(track: Track, nextQueue: List<Track>? = null) {
+    fun playTrack(track: Track, nextQueue: List<Track>? = null, useCrossfade: Boolean = false) {
         ensurePlaybackService()
         val st = _uiState.value
         val resolvedFx = st.store.trackFx[track.id]
             ?: if (st.store.settings.audioFxChain) st.store.globalFx else AudioFx()
-        audioEngine.applyFx(resolvedFx)
+        val crossfadeMs = st.store.settings.crossfadeMs
+        val shouldCrossfade = useCrossfade && crossfadeMs > 0 && audioEngine.isPlaying()
+        val crossfadeCurve = st.store.settings.crossfadeCurve
+        if (!shouldCrossfade) {
+            audioEngine.applyFx(resolvedFx)
+        }
         audioEngine.resetRecoveryBudget()
         consecutiveAutoSkips = 0
         stallRecoveries = 0
@@ -1266,7 +1283,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         // Cache-first: a downloaded or previously cached copy plays instantly, even offline.
         if (track.source != TrackSource.LOCAL) {
             audioCache.findFile(track.id)?.let { file ->
-                playFromCachedFile(track, file, preparedQueue, resolvedFx)
+                playFromCachedFile(track, file, preparedQueue, resolvedFx, shouldCrossfade, crossfadeMs.toLong(), crossfadeCurve)
                 return
             }
         }
@@ -1283,12 +1300,31 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         recordPlayHistory(track)
 
         if (track.source == TrackSource.YOUTUBE && !track.youtubeVideoId.isNullOrBlank()) {
-            resolveAndPlayYouTubeTrack(track, nextQueue = preparedQueue, startMs = 0L, forceRefresh = false, isRefresh = false)
+            resolveAndPlayYouTubeTrack(
+                track = track,
+                nextQueue = preparedQueue,
+                startMs = 0L,
+                forceRefresh = false,
+                isRefresh = false,
+                useCrossfade = shouldCrossfade,
+                crossfadeDurationMs = crossfadeMs.toLong(),
+                crossfadeCurve = crossfadeCurve,
+            )
             return
         }
 
         streamResolveJob?.cancel()
-        audioEngine.loadTrack(track, autoPlay = true, startMs = 0L)
+        if (shouldCrossfade) {
+            audioEngine.crossfadeToTrack(
+                track = track,
+                crossfadeDurationMs = crossfadeMs.toLong(),
+                curve = crossfadeCurve,
+                startMs = 0L,
+            )
+            audioEngine.applyFx(resolvedFx)
+        } else {
+            audioEngine.loadTrack(track, autoPlay = true, startMs = 0L)
+        }
         _uiState.update {
             it.copy(
                 currentTrack = track,
@@ -1307,11 +1343,30 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Plays a cached/downloaded file directly without touching the network. */
-    private fun playFromCachedFile(track: Track, file: File, nextQueue: List<Track>?, resolvedFx: AudioFx) {
+    private fun playFromCachedFile(
+        track: Track,
+        file: File,
+        nextQueue: List<Track>?,
+        resolvedFx: AudioFx,
+        useCrossfade: Boolean = false,
+        crossfadeDurationMs: Long = 0L,
+        crossfadeCurve: com.usic.player.model.CrossfadeCurve = com.usic.player.model.CrossfadeCurve.EQUAL_POWER,
+    ) {
         streamResolveJob?.cancel()
         val updated = track.copy(audioUrl = Uri.fromFile(file).toString())
         recordPlayHistory(track)
-        audioEngine.loadTrack(updated, autoPlay = true, startMs = 0L, overrideUrl = Uri.fromFile(file).toString())
+        if (useCrossfade && crossfadeDurationMs > 0L) {
+            audioEngine.crossfadeToTrack(
+                track = updated,
+                crossfadeDurationMs = crossfadeDurationMs,
+                curve = crossfadeCurve,
+                startMs = 0L,
+                overrideUrl = Uri.fromFile(file).toString(),
+            )
+            audioEngine.applyFx(resolvedFx)
+        } else {
+            audioEngine.loadTrack(updated, autoPlay = true, startMs = 0L, overrideUrl = Uri.fromFile(file).toString())
+        }
         _uiState.update {
             it.copy(
                 currentTrack = updated,
@@ -1389,6 +1444,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         isRefresh: Boolean,
         invalidateAttestation: Boolean = false,
         autoPlay: Boolean = true,
+        useCrossfade: Boolean = false,
+        crossfadeDurationMs: Long = 0L,
+        crossfadeCurve: com.usic.player.model.CrossfadeCurve = com.usic.player.model.CrossfadeCurve.EQUAL_POWER,
     ) {
         val videoId = track.youtubeVideoId ?: return
         streamResolveJob?.cancel()
@@ -1397,72 +1455,121 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         val resolvedFx = st.store.trackFx[track.id]
             ?: if (st.store.settings.audioFxChain) st.store.globalFx else AudioFx()
 
-        _uiState.update {
-            it.copy(
-                currentTrack = track,
-                queue = if (!nextQueue.isNullOrEmpty()) nextQueue else it.queue,
-                isBuffering = true,
-                isPlaying = false,
-                activeFx = resolvedFx,
-                positionMs = startMs,
-                durationMs = track.durationMs,
-                playerNotice = null,
+        val cachedPreload = if (!forceRefresh && !isRefresh && preloadedStream?.first == videoId) {
+            preloadedStream?.second
+        } else null
+        if (cachedPreload != null) {
+            preloadedStream = null
+        }
+
+        fun startWithStream(stream: com.usic.player.data.ytm.ResolvedStream) {
+            val updatedTrack = track.copy(
+                durationMs = if (stream.durationMs > 0L) stream.durationMs else track.durationMs,
+                qualityLabel = stream.qualityLabel,
             )
+            if (useCrossfade && crossfadeDurationMs > 0L && autoPlay) {
+                audioEngine.crossfadeToTrack(
+                    track = updatedTrack,
+                    crossfadeDurationMs = crossfadeDurationMs,
+                    curve = crossfadeCurve,
+                    startMs = startMs,
+                    overrideUrl = stream.audioUrl,
+                    requestHeaders = stream.requestHeaders,
+                    rangeChunkBytes = stream.rangeChunkBytes,
+                    contentLength = stream.contentLength,
+                    transport = stream.transport,
+                    mimeType = stream.mimeType,
+                    sabr = stream.sabr,
+                )
+                audioEngine.applyFx(resolvedFx)
+            } else {
+                audioEngine.loadTrack(
+                    track = updatedTrack,
+                    autoPlay = autoPlay,
+                    startMs = startMs,
+                    overrideUrl = stream.audioUrl,
+                    requestHeaders = stream.requestHeaders,
+                    isRefresh = isRefresh,
+                    rangeChunkBytes = stream.rangeChunkBytes,
+                    contentLength = stream.contentLength,
+                    transport = stream.transport,
+                    mimeType = stream.mimeType,
+                    sabr = stream.sabr,
+                )
+            }
+            _uiState.update { state ->
+                if (state.currentTrack?.id == track.id || useCrossfade) {
+                    state.copy(
+                        currentTrack = updatedTrack,
+                        queue = if (!nextQueue.isNullOrEmpty()) nextQueue else state.queue,
+                        durationMs = updatedTrack.durationMs,
+                        positionMs = startMs,
+                        activeFx = resolvedFx,
+                        isBuffering = false,
+                        isPlaying = autoPlay,
+                        streamCacheCount = ytmClient.getStreamCacheSize(),
+                        playerNotice = null,
+                    )
+                } else state
+            }
+            if (useCrossfade) {
+                fetchLyricsFor(updatedTrack)
+                refreshTrackExtras(updatedTrack)
+                updateNowPlayingScrobble(updatedTrack)
+            }
+            if (autoPlay && st.store.settings.audioCacheEnabled) {
+                cacheStreamInBackground(updatedTrack, stream)
+            }
         }
-        if (!isRefresh) {
-            fetchLyricsFor(track)
+
+        if (cachedPreload != null && useCrossfade) {
+            startWithStream(cachedPreload)
+            return
         }
-        if (!isRefresh || previousTrackId != track.id) {
-            refreshTrackExtras(track)
+
+        if (!useCrossfade) {
+            _uiState.update {
+                it.copy(
+                    currentTrack = track,
+                    queue = if (!nextQueue.isNullOrEmpty()) nextQueue else it.queue,
+                    isBuffering = true,
+                    isPlaying = false,
+                    activeFx = resolvedFx,
+                    positionMs = startMs,
+                    durationMs = track.durationMs,
+                    playerNotice = null,
+                )
+            }
+            if (!isRefresh) {
+                fetchLyricsFor(track)
+            }
+            if (!isRefresh || previousTrackId != track.id) {
+                refreshTrackExtras(track)
+            }
         }
 
         streamResolveJob = viewModelScope.launch {
             if (invalidateAttestation) {
                 runCatching { ytmClient.invalidatePoTokenAttestation() }
             }
-            when (val res = ytmClient.resolveAudioStream(videoId, forceRefresh = forceRefresh, quality = innerAudioQuality())) {
-                is StreamResolutionResult.Success -> {
-                    val stream = res.stream
-                    val updatedTrack = track.copy(
-                        durationMs = if (stream.durationMs > 0L) stream.durationMs else track.durationMs,
-                        qualityLabel = stream.qualityLabel,
-                    )
-                    audioEngine.loadTrack(
-                        track = updatedTrack,
-                        autoPlay = autoPlay,
-                        startMs = startMs,
-                        overrideUrl = stream.audioUrl,
-                        requestHeaders = stream.requestHeaders,
-                        isRefresh = isRefresh,
-                        rangeChunkBytes = stream.rangeChunkBytes,
-                        contentLength = stream.contentLength,
-                        transport = stream.transport,
-                        mimeType = stream.mimeType,
-                        sabr = stream.sabr,
-                    )
-                    _uiState.update { state ->
-                        if (state.currentTrack?.id == track.id) {
-                            state.copy(
-                                currentTrack = updatedTrack,
-                                durationMs = updatedTrack.durationMs,
-                                isPlaying = autoPlay,
-                                streamCacheCount = ytmClient.getStreamCacheSize(),
-                            )
-                        } else state
-                    }
-                    if (autoPlay && st.store.settings.audioCacheEnabled) {
-                        cacheStreamInBackground(updatedTrack, stream)
-                    }
-                }
+            val result = if (cachedPreload != null) {
+                StreamResolutionResult.Success(cachedPreload)
+            } else {
+                ytmClient.resolveAudioStream(videoId, forceRefresh = forceRefresh, quality = innerAudioQuality())
+            }
+            when (result) {
+                is StreamResolutionResult.Success -> startWithStream(result.stream)
                 is StreamResolutionResult.Error -> {
-                    _uiState.update { state ->
-                        if (state.currentTrack?.id == track.id) {
-                            state.copy(isBuffering = false, isPlaying = false)
-                        } else state
+                    if (!useCrossfade) {
+                        _uiState.update { state ->
+                            if (state.currentTrack?.id == track.id) {
+                                state.copy(isBuffering = false, isPlaying = false)
+                            } else state
+                        }
                     }
-                    showNotice(res.userMessage)
-                    if (res.requiresAuth) {
-                        ytmAuthManager.markExpired(res.userMessage)
+                    showNotice(result.userMessage)
+                    if (result.requiresAuth) {
+                        ytmAuthManager.markExpired(result.userMessage)
                     } else if (st.store.settings.autoSkipOnError && !isRefresh && consecutiveAutoSkips < 5) {
                         consecutiveAutoSkips++
                         handleNext()
@@ -1525,7 +1632,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             (idx + 1) % q.size
         }
-        playTrack(q[nextIdx])
+        playTrack(
+            q[nextIdx],
+            useCrossfade = st.store.settings.crossfadeOnSkip && st.store.settings.crossfadeMs > 0,
+        )
     }
 
     fun handlePrev() {
@@ -1540,7 +1650,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         if (q.isEmpty()) return
         val idx = q.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
         val prevIdx = (idx - 1 + q.size) % q.size
-        playTrack(q[prevIdx])
+        playTrack(
+            q[prevIdx],
+            useCrossfade = st.store.settings.crossfadeOnSkip && st.store.settings.crossfadeMs > 0,
+        )
     }
 
     fun seekToFraction(fraction: Float) {
@@ -1824,6 +1937,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         if (before.audioQuality != after.audioQuality) {
             ytmClient.clearStreamCache()
             preloadedVideoId = null
+            preloadedStream = null
             _uiState.update { it.copy(streamCacheCount = 0) }
             showNotice("Audio quality set to ${after.audioQuality.label}.")
         }
@@ -2484,6 +2598,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         extrasJob?.cancel()
         lyricsTransformJob?.cancel()
         updateJob?.cancel()
+        audioEngine.onCrossfadeStateChange = null
         // Shared audioEngine stays alive inside UtmusicApplication / UtmusicPlaybackService for background playback.
     }
 }

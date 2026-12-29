@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,8 +73,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -83,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.usic.player.BuildConfig
 import com.usic.player.R
+import com.usic.player.audio.CrossfadeMath
 import com.usic.player.data.LyricsTranslation
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.model.ACCENT_SWATCHES
@@ -91,7 +97,10 @@ import com.usic.player.model.AppSettingsState
 import com.usic.player.model.AppStyle
 import com.usic.player.model.AudioQualityPreference
 import com.usic.player.model.BackgroundMotion
+import com.usic.player.model.CROSSFADE_PRESETS_MS
+import com.usic.player.model.CrossfadeCurve
 import com.usic.player.model.DialTileStyle
+import com.usic.player.model.LyricsAlignment
 import com.usic.player.model.LyricsTextSize
 import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.QuickThemeId
@@ -101,6 +110,8 @@ import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.VerticalLabel
+import com.usic.player.ui.components.headingGlowShadow
+import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.fontFamilyFor
 import com.usic.player.ui.theme.parseHexColor
@@ -928,6 +939,19 @@ fun SettingsScreen(
                         )
                     }
                     item {
+                        CrossfadeSettingsCard(
+                            crossfadeMs = settings.crossfadeMs,
+                            curve = settings.crossfadeCurve,
+                            crossfadeOnSkip = settings.crossfadeOnSkip,
+                            gaplessPlayback = settings.gaplessPlayback,
+                            accent = accent,
+                            onDurationChange = { ms -> onUpdateSettings { it.copy(crossfadeMs = ms) } },
+                            onCurveChange = { next -> onUpdateSettings { it.copy(crossfadeCurve = next) } },
+                            onSkipToggle = { enabled -> onUpdateSettings { it.copy(crossfadeOnSkip = enabled) } },
+                            onGaplessToggle = { enabled -> onUpdateSettings { it.copy(gaplessPlayback = enabled) } },
+                        )
+                    }
+                    item {
                         SettingsToggleRow(
                             title = "SponsorBlock",
                             subtitle = "Skip sponsor and promo segments automatically",
@@ -991,11 +1015,28 @@ fun SettingsScreen(
                                 val next = when (settings.lyricsTextSize) {
                                     LyricsTextSize.SMALL -> LyricsTextSize.MEDIUM
                                     LyricsTextSize.MEDIUM -> LyricsTextSize.LARGE
-                                    LyricsTextSize.LARGE -> LyricsTextSize.SMALL
+                                    LyricsTextSize.LARGE -> LyricsTextSize.XLARGE
+                                    LyricsTextSize.XLARGE -> LyricsTextSize.SMALL
                                 }
                                 onUpdateSettings { it.copy(lyricsTextSize = next) }
                             },
                             testTag = "settings_lyrics_text_size",
+                        )
+                    }
+                    item {
+                        SettingsCycleRow(
+                            title = "Lyrics alignment",
+                            value = settings.lyricsAlignment.label,
+                            accent = accent,
+                            onClick = {
+                                val next = when (settings.lyricsAlignment) {
+                                    LyricsAlignment.START -> LyricsAlignment.CENTER
+                                    LyricsAlignment.CENTER -> LyricsAlignment.END
+                                    LyricsAlignment.END -> LyricsAlignment.START
+                                }
+                                onUpdateSettings { it.copy(lyricsAlignment = next) }
+                            },
+                            testTag = "settings_lyrics_alignment",
                         )
                     }
                     item {
@@ -1435,4 +1476,284 @@ private fun formatListeningDuration(ms: Long): String {
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
     return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CrossfadeSettingsCard(
+    crossfadeMs: Int,
+    curve: CrossfadeCurve,
+    crossfadeOnSkip: Boolean,
+    gaplessPlayback: Boolean,
+    accent: Color,
+    onDurationChange: (Int) -> Unit,
+    onCurveChange: (CrossfadeCurve) -> Unit,
+    onSkipToggle: (Boolean) -> Unit,
+    onGaplessToggle: (Boolean) -> Unit,
+) {
+    val tokens = LocalUsicTokens.current
+    val enabled = crossfadeMs > 0
+    val durationLabel = CrossfadeMath.formatDuration(crossfadeMs)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Crossfade",
+                    color = tokens.textHeading,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 14f, alpha = 0.55f)),
+                )
+                Text(
+                    text = if (enabled) {
+                        "Overlap tracks for $durationLabel using ${curve.label.lowercase()} fade"
+                    } else {
+                        "Blend smoothly from one track into the next"
+                    },
+                    color = tokens.textMuted,
+                    fontSize = 12.sp,
+                )
+            }
+            AnimatedContent(
+                targetState = durationLabel,
+                transitionSpec = {
+                    (fadeIn(UtQuickTween) + slideInVertically { it / 2 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically { -it / 2 })
+                },
+                label = "crossfade_duration_label",
+            ) { label ->
+                Text(
+                    text = label,
+                    color = if (enabled) accent else tokens.textMuted,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = if (enabled) {
+                        TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 12f, alpha = 0.65f))
+                    } else TextStyle.Default,
+                    modifier = Modifier.padding(start = 10.dp),
+                )
+            }
+        }
+
+        // Preset duration chips
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CROSSFADE_PRESETS_MS.forEach { presetMs ->
+                val selected = crossfadeMs == presetMs
+                val chipBg by animateColorAsState(
+                    targetValue = if (selected) accent.copy(alpha = 0.22f) else tokens.surfaceVariant.copy(alpha = 0.42f),
+                    animationSpec = UtColorTween,
+                    label = "cf_chip_bg_$presetMs",
+                )
+                val chipBorder by animateColorAsState(
+                    targetValue = if (selected) accent else tokens.outline.copy(alpha = 0.55f),
+                    animationSpec = UtColorTween,
+                    label = "cf_chip_border_$presetMs",
+                )
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .tapScale()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(chipBg)
+                        .border(1.dp, chipBorder, RoundedCornerShape(10.dp))
+                        .clickable { onDurationChange(presetMs) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("settings_crossfade_preset_${presetMs / 1000}s"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = CrossfadeMath.formatDuration(presetMs),
+                        color = if (selected) accent else tokens.text,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+
+        // Fine-tune slider (0s..12s in 0.5s increments)
+        Slider(
+            value = (crossfadeMs / 1000f).coerceIn(0f, 12f),
+            onValueChange = { raw ->
+                val snappedMs = ((raw * 2f).roundToInt() * 500).coerceIn(0, 12_000)
+                if (snappedMs != crossfadeMs) {
+                    onDurationChange(snappedMs)
+                }
+            },
+            valueRange = 0f..12f,
+            steps = 23,
+            colors = SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = tokens.outline.copy(alpha = 0.6f),
+            ),
+            modifier = Modifier.testTag("settings_crossfade_slider"),
+        )
+
+        AnimatedVisibility(
+            visible = enabled,
+            enter = expandVertically(tween(240, easing = UtEasing)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(150)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Visual preview of the overlapping outgoing and incoming fade curves
+                CrossfadeCurvePreview(
+                    curve = curve,
+                    accent = accent,
+                    mutedColor = tokens.textMuted.copy(alpha = 0.55f),
+                    gridColor = tokens.outline.copy(alpha = 0.3f),
+                )
+
+                Text(
+                    text = "Fade curve",
+                    color = tokens.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CrossfadeCurve.entries.forEach { option ->
+                        val selected = curve == option
+                        val optBg by animateColorAsState(
+                            targetValue = if (selected) accent.copy(alpha = 0.22f) else tokens.surfaceVariant.copy(alpha = 0.4f),
+                            animationSpec = UtColorTween,
+                            label = "cf_curve_bg_${option.name}",
+                        )
+                        val optBorder by animateColorAsState(
+                            targetValue = if (selected) accent else tokens.outline.copy(alpha = 0.5f),
+                            animationSpec = UtColorTween,
+                            label = "cf_curve_border_${option.name}",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .tapScale()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(optBg)
+                                .border(1.dp, optBorder, RoundedCornerShape(12.dp))
+                                .clickable { onCurveChange(option) }
+                                .padding(horizontal = 6.dp)
+                                .testTag("settings_crossfade_curve_${option.name.lowercase()}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = option.label,
+                                color = if (selected) accent else tokens.text,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = curve.subtitle,
+                    color = tokens.textMuted,
+                    fontSize = 11.5.sp,
+                )
+
+                SettingsToggleRow(
+                    title = "Crossfade on manual skip",
+                    subtitle = "Blend smoothly when tapping next or previous",
+                    checked = crossfadeOnSkip,
+                    accent = accent,
+                    onCheckedChange = onSkipToggle,
+                    testTag = "settings_crossfade_skip_toggle",
+                )
+            }
+        }
+
+        SettingsToggleRow(
+            title = "Gapless playback",
+            subtitle = "Preload the next track early for seamless transitions",
+            checked = gaplessPlayback,
+            accent = accent,
+            onCheckedChange = onGaplessToggle,
+            testTag = "settings_gapless_toggle",
+        )
+    }
+}
+
+@Composable
+private fun CrossfadeCurvePreview(
+    curve: CrossfadeCurve,
+    accent: Color,
+    mutedColor: Color,
+    gridColor: Color,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(gridColor.copy(alpha = 0.25f))
+            .border(1.dp, gridColor, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val samples = 48
+            val outPath = Path()
+            val inPath = Path()
+
+            // Subtle midline reference
+            drawLine(
+                color = gridColor,
+                start = Offset(0f, h * 0.5f),
+                end = Offset(w, h * 0.5f),
+                strokeWidth = 1.dp.toPx(),
+            )
+
+            for (i in 0..samples) {
+                val t = i.toFloat() / samples
+                val (outG, inG) = CrossfadeMath.computeGains(t, curve)
+                val x = t * w
+                val outY = h - (outG * h)
+                val inY = h - (inG * h)
+                if (i == 0) {
+                    outPath.moveTo(x, outY)
+                    inPath.moveTo(x, inY)
+                } else {
+                    outPath.lineTo(x, outY)
+                    inPath.lineTo(x, inY)
+                }
+            }
+
+            // Soft glow underneath incoming curve
+            drawPath(
+                path = inPath,
+                color = accent.copy(alpha = 0.28f),
+                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+            )
+            // Outgoing curve
+            drawPath(
+                path = outPath,
+                color = mutedColor,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+            )
+            // Incoming curve
+            drawPath(
+                path = inPath,
+                color = accent,
+                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+            )
+        }
+    }
 }

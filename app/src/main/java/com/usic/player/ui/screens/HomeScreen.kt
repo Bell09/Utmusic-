@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +84,7 @@ import com.usic.player.ui.components.UtBounceSpring
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.theme.LocalUsicTokens
@@ -175,11 +177,14 @@ fun HomeScreen(
             ) {
                 Text(
                     text = "Home",
-                    color = tokens.textHeading,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.8).sp,
-                    textAlign = TextAlign.End,
+                    style = TextStyle(
+                        color = tokens.textHeading,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp,
+                        textAlign = TextAlign.End,
+                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 26f, alpha = 0.64f),
+                    ),
                 )
             }
         }
@@ -204,10 +209,13 @@ fun HomeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Speed dial",
-                    color = tokens.text,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
+                    style = TextStyle(
+                        color = tokens.text,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp,
+                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                    ),
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,10 +336,13 @@ fun HomeScreen(
                     ) {
                         Text(
                             text = "Quick picks",
-                            color = tokens.text,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.3).sp,
+                            style = TextStyle(
+                                color = tokens.text,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.3).sp,
+                                shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                            ),
                         )
                         if (pages.size > 1) {
                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -475,10 +486,13 @@ fun HomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Trending",
-                        color = tokens.text,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp,
+                        style = TextStyle(
+                            color = tokens.text,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp,
+                            shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                        ),
                     )
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -731,10 +745,13 @@ private fun FeaturedPlaylistShowcaseShelf(
         ) {
             Text(
                 text = title,
-                color = tokens.text,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.3).sp,
+                style = TextStyle(
+                    color = tokens.text,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                    shadow = headingGlowShadow(tokens.accentSoft, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.48f),
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -844,10 +861,13 @@ private fun TransparentPlaylistCard(
             ) {
                 Text(
                     text = playlist.name,
-                    color = tokens.text,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
+                    style = TextStyle(
+                        color = tokens.text,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp,
+                        shadow = headingGlowShadow(tokens.accentSoft, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.48f),
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

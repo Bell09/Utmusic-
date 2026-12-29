@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,6 +65,7 @@ import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.YtmShelfSection
+import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
@@ -130,10 +132,13 @@ fun ExploreScreen(
             ) {
                 Text(
                     text = "Explore",
-                    color = tokens.textHeading,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.8).sp,
+                    style = TextStyle(
+                        color = tokens.textHeading,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp,
+                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 26f, alpha = 0.62f),
+                    ),
                 )
             }
         }
@@ -180,10 +185,13 @@ fun ExploreScreen(
                     ) {
                         Text(
                             text = "Moods & genres",
-                            color = tokens.text,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.3).sp,
+                            style = TextStyle(
+                                color = tokens.text,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.3).sp,
+                                shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.52f),
+                            ),
                         )
                         AnimatedVisibility(
                             visible = uiState.ytmSelectedMood != null,
@@ -269,10 +277,13 @@ fun ExploreScreen(
                     ) {
                         Text(
                             text = "Filter charts by mood",
-                            color = tokens.text,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.3).sp,
+                            style = TextStyle(
+                                color = tokens.text,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.3).sp,
+                                shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.52f),
+                            ),
                         )
                         AnimatedVisibility(
                             visible = selectedLocalMood != null,
@@ -421,10 +432,13 @@ fun ExploreScreen(
                     ) { heading ->
                         Text(
                             text = heading,
-                            color = tokens.text,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.3).sp,
+                            style = TextStyle(
+                                color = tokens.text,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.3).sp,
+                                shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.52f),
+                            ),
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -483,10 +497,13 @@ fun ExploreScreen(
             item {
                 Text(
                     text = "Top charts",
-                    color = tokens.text,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
+                    style = TextStyle(
+                        color = tokens.text,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp,
+                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.52f),
+                    ),
                 )
             }
             itemsIndexed(
@@ -515,10 +532,13 @@ fun ExploreScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Artists to discover",
-                        color = tokens.text,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp,
+                        style = TextStyle(
+                            color = tokens.text,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp,
+                            shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.52f),
+                        ),
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(

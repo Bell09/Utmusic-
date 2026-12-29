@@ -37,49 +37,6 @@ class UtmusicPlaybackService : MediaLibraryService() {
         val app = application as UtmusicApplication
         val engine = app.audioEngine
         val exoPlayer = engine.getOrCreatePlayer()
-
-        val forwardingPlayer = object : ForwardingPlayer(exoPlayer) {
-            override fun getAvailableCommands(): Player.Commands {
-                return super.getAvailableCommands().buildUpon()
-                    .add(Player.COMMAND_SEEK_TO_NEXT)
-                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                    .build()
-            }
-
-            override fun isCommandAvailable(command: Int): Boolean {
-                return when (command) {
-                    Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                    Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                    -> true
-                    else -> super.isCommandAvailable(command)
-                }
-            }
-
-            override fun seekToNext() {
-                val cb = engine.onNextCommand
-                if (cb != null) cb() else super.seekToNext()
-            }
-
-            override fun seekToNextMediaItem() {
-                val cb = engine.onNextCommand
-                if (cb != null) cb() else super.seekToNextMediaItem()
-            }
-
-            override fun seekToPrevious() {
-                val cb = engine.onPrevCommand
-                if (cb != null) cb() else super.seekToPrevious()
-            }
-
-            override fun seekToPreviousMediaItem() {
-                val cb = engine.onPrevCommand
-                if (cb != null) cb() else super.seekToPreviousMediaItem()
-            }
-        }
-
         val sessionActivity = PendingIntent.getActivity(
             this,
             0,
@@ -153,9 +110,58 @@ class UtmusicPlaybackService : MediaLibraryService() {
             }
         }
 
-        mediaSession = MediaLibraryService.MediaLibrarySession.Builder(this, forwardingPlayer, callback)
+        val session = MediaLibraryService.MediaLibrarySession.Builder(this, wrapPlayer(engine, exoPlayer), callback)
             .setSessionActivity(sessionActivity)
             .build()
+        mediaSession = session
+        engine.onActivePlayerChanged = { activePlayer ->
+            mediaSession?.player = wrapPlayer(engine, activePlayer)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun wrapPlayer(engine: UsicAudioEngine, player: Player): ForwardingPlayer {
+        return object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun seekToNext() {
+                val cb = engine.onNextCommand
+                if (cb != null) cb() else super.seekToNext()
+            }
+
+            override fun seekToNextMediaItem() {
+                val cb = engine.onNextCommand
+                if (cb != null) cb() else super.seekToNextMediaItem()
+            }
+
+            override fun seekToPrevious() {
+                val cb = engine.onPrevCommand
+                if (cb != null) cb() else super.seekToPrevious()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                val cb = engine.onPrevCommand
+                if (cb != null) cb() else super.seekToPreviousMediaItem()
+            }
+        }
     }
 
     private fun browsableMediaItems(): List<MediaItem> {
@@ -196,6 +202,7 @@ class UtmusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        (application as? UtmusicApplication)?.audioEngine?.onActivePlayerChanged = null
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()

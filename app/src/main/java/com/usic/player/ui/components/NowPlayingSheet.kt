@@ -14,10 +14,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -54,6 +56,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
@@ -70,6 +74,8 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Lyrics
@@ -102,6 +108,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -125,13 +132,17 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
+import com.usic.player.audio.CrossfadeMath
 import com.usic.player.model.AppSettingsState
+import com.usic.player.model.CROSSFADE_PRESETS_MS
 import com.usic.player.model.EqSettings
 import com.usic.player.model.LyricLine
 import com.usic.player.model.LyricWord
+import com.usic.player.model.LyricsAlignment
 import com.usic.player.model.LyricsTextSize
 import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
@@ -158,6 +169,27 @@ private fun findActiveWordIndex(words: List<LyricWord>, positionMs: Long): Int {
         }
     }
     return -1
+}
+
+private fun Modifier.glowHalo(
+    color: Color,
+    alpha: Float = 0.34f,
+    radiusDp: Dp = 24.dp,
+): Modifier = drawBehind {
+    if (alpha > 0.01f) {
+        val r = radiusDp.toPx().coerceAtLeast(1f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                0f to color.copy(alpha = alpha),
+                0.45f to color.copy(alpha = alpha * 0.42f),
+                1f to Color.Transparent,
+                center = center,
+                radius = r,
+            ),
+            radius = r,
+            center = center,
+        )
+    }
 }
 
 @Composable
@@ -434,6 +466,7 @@ fun NowPlayingSheet(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .tapScale(pressedScale = 0.84f)
+                            .glowHalo(primaryColor, alpha = 0.24f, radiusDp = 24.dp)
                             .graphicsLayer {
                                 val p = (dismissOffset.value.coerceAtLeast(0f) / (dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
                                 translationY = p * 5.dp.toPx()
@@ -479,7 +512,10 @@ fun NowPlayingSheet(
                         )
                         IconButton(
                             onClick = onCycleRepeat,
-                            modifier = Modifier.testTag("np_repeat_button"),
+                            modifier = Modifier
+                                .tapScale(pressedScale = 0.82f)
+                                .glowHalo(primaryColor, alpha = if (repeatActive) 0.44f else 0.16f, radiusDp = 22.dp)
+                                .testTag("np_repeat_button"),
                         ) {
                             Icon(
                                 imageVector = if (uiState.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
@@ -502,6 +538,11 @@ fun NowPlayingSheet(
                             onClick = { showInlineEq = !showInlineEq },
                             modifier = Modifier
                                 .tapScale(pressedScale = 0.82f)
+                                .glowHalo(
+                                    color = if (showInlineEq) secondaryColor else primaryColor,
+                                    alpha = if (showInlineEq) 0.52f else if (uiState.store.eq.enabled) 0.38f else 0.16f,
+                                    radiusDp = 22.dp,
+                                )
                                 .testTag("np_dock_eq_button"),
                         ) {
                             Icon(
@@ -514,7 +555,10 @@ fun NowPlayingSheet(
                         Box {
                             IconButton(
                                 onClick = { showMoreMenu = true },
-                                modifier = Modifier.testTag("np_dock_more_button"),
+                                modifier = Modifier
+                                    .tapScale(pressedScale = 0.82f)
+                                    .glowHalo(secondaryColor, alpha = 0.18f, radiusDp = 22.dp)
+                                    .testTag("np_dock_more_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreHoriz,
@@ -560,6 +604,31 @@ fun NowPlayingSheet(
                                         innerTab = NowPlayingTab.ART
                                         showInlineEq = true
                                     },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        val label = CrossfadeMath.formatDuration(uiState.store.settings.crossfadeMs)
+                                        Text("Crossfade: $label")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.GraphicEq,
+                                            null,
+                                            tint = if (uiState.store.settings.crossfadeMs > 0) accent else Color.Unspecified,
+                                        )
+                                    },
+                                    onClick = {
+                                        val curMs = uiState.store.settings.crossfadeMs
+                                        val idx = CROSSFADE_PRESETS_MS.indexOfFirst { it >= curMs }
+                                        val nextIdx = if (idx == -1 || CROSSFADE_PRESETS_MS[idx] == curMs) {
+                                            (idx + 1).mod(CROSSFADE_PRESETS_MS.size)
+                                        } else {
+                                            idx
+                                        }
+                                        val nextMs = CROSSFADE_PRESETS_MS[nextIdx]
+                                        onUpdateSettings { it.copy(crossfadeMs = nextMs) }
+                                    },
+                                    modifier = Modifier.testTag("np_crossfade_cycle"),
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Block this track") },
@@ -755,6 +824,11 @@ fun NowPlayingSheet(
                                                         fontSize = 32.sp,
                                                         letterSpacing = (-0.6).sp,
                                                         lineHeight = 36.sp,
+                                                        shadow = Shadow(
+                                                            color = primaryColor.copy(alpha = 0.62f),
+                                                            offset = Offset.Zero,
+                                                            blurRadius = 24f,
+                                                        ),
                                                     ),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -767,6 +841,11 @@ fun NowPlayingSheet(
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         letterSpacing = 0.8.sp,
+                                                        shadow = Shadow(
+                                                            color = secondaryColor.copy(alpha = 0.48f),
+                                                            offset = Offset.Zero,
+                                                            blurRadius = 14f,
+                                                        ),
                                                     ),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -811,6 +890,7 @@ fun NowPlayingSheet(
                                     onClick = { onToggleLike(track.id) },
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.80f)
+                                        .glowHalo(primaryColor, alpha = if (isLiked) 0.52f else 0.22f, radiusDp = 24.dp)
                                         .testTag("np_like_button"),
                                 ) {
                                     Icon(
@@ -826,6 +906,7 @@ fun NowPlayingSheet(
                                         onClick = { showAddPlaylistMenu = true },
                                         modifier = Modifier
                                             .tapScale(pressedScale = 0.82f)
+                                            .glowHalo(secondaryColor, alpha = 0.22f, radiusDp = 24.dp)
                                             .testTag("np_dock_add_button"),
                                     ) {
                                         Icon(
@@ -875,6 +956,7 @@ fun NowPlayingSheet(
                                     onClick = onToggleShuffle,
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.82f)
+                                        .glowHalo(primaryColor, alpha = if (uiState.shuffle) 0.48f else 0.20f, radiusDp = 24.dp)
                                         .testTag("np_shuffle_button"),
                                 ) {
                                     Icon(
@@ -897,6 +979,7 @@ fun NowPlayingSheet(
                                     },
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.82f)
+                                        .glowHalo(secondaryColor, alpha = if (queueActive) 0.48f else 0.20f, radiusDp = 24.dp)
                                         .testTag("np_dock_queue_button"),
                                 ) {
                                     Icon(
@@ -907,12 +990,37 @@ fun NowPlayingSheet(
                                     )
                                 }
 
-                                // Borderless serif PLAY / PAUSE button with dynamic gradient text
+                                // Borderless serif PLAY / PAUSE button with glowing dynamic gradient text
+                                val playHaloAlpha by animateFloatAsState(
+                                    targetValue = if (uiState.isPlaying) 0.48f else 0.30f,
+                                    animationSpec = tween(260, easing = UtEasing),
+                                    label = "np_play_halo_alpha",
+                                )
+                                val playGlowShadow = remember(primaryColor, uiState.isPlaying) {
+                                    Shadow(
+                                        color = lerp(primaryColor, Color.White, 0.20f).copy(alpha = if (uiState.isPlaying) 0.82f else 0.56f),
+                                        offset = Offset.Zero,
+                                        blurRadius = if (uiState.isPlaying) 24f else 16f,
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp)
                                         .tapScale(pressedScale = 0.90f)
+                                        .drawBehind {
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0f to primaryColor.copy(alpha = playHaloAlpha),
+                                                    0.48f to secondaryColor.copy(alpha = playHaloAlpha * 0.45f),
+                                                    1f to Color.Transparent,
+                                                    center = center,
+                                                    radius = size.maxDimension * 0.52f,
+                                                ),
+                                                radius = size.maxDimension * 0.52f,
+                                                center = center,
+                                            )
+                                        }
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { onTogglePlay() }
                                         .testTag("np_play_pause_button"),
@@ -945,6 +1053,7 @@ fun NowPlayingSheet(
                                                     fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     letterSpacing = 2.6.sp,
+                                                    shadow = playGlowShadow,
                                                 ),
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -957,6 +1066,7 @@ fun NowPlayingSheet(
                                                     fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     letterSpacing = 2.6.sp,
+                                                    shadow = playGlowShadow,
                                                 ),
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -969,6 +1079,7 @@ fun NowPlayingSheet(
                                     onClick = onNext,
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.80f)
+                                        .glowHalo(primaryColor, alpha = 0.34f, radiusDp = 26.dp)
                                         .testTag("np_next_button"),
                                 ) {
                                     Icon(
@@ -994,7 +1105,10 @@ fun NowPlayingSheet(
                             ) {
                                 IconButton(
                                     onClick = onPrev,
-                                    modifier = Modifier.testTag("np_prev_button"),
+                                    modifier = Modifier
+                                        .tapScale(pressedScale = 0.80f)
+                                        .glowHalo(primaryColor, alpha = 0.34f, radiusDp = 26.dp)
+                                        .testTag("np_prev_button"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.FastRewind,
@@ -1030,12 +1144,20 @@ fun NowPlayingSheet(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        val timeGlowShadow = remember(primaryColor) {
+                                            Shadow(
+                                                color = primaryColor.copy(alpha = 0.44f),
+                                                offset = Offset.Zero,
+                                                blurRadius = 10f,
+                                            )
+                                        }
                                         Text(
                                             text = formatTime(effectivePosMs),
                                             style = TextStyle(
                                                 brush = dynamicMutedTextBrush,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Medium,
+                                                shadow = timeGlowShadow,
                                             ),
                                         )
                                         Text(
@@ -1044,6 +1166,7 @@ fun NowPlayingSheet(
                                                 brush = dynamicMutedTextBrush,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Medium,
+                                                shadow = timeGlowShadow,
                                             ),
                                         )
                                     }
@@ -1067,17 +1190,13 @@ fun NowPlayingSheet(
                             romanizations = uiState.lyricRomanizations,
                             translating = uiState.lyricsTranslating,
                             textSize = settings.lyricsTextSize,
+                            alignment = settings.lyricsAlignment,
                             autoScrollDefault = settings.lyricsAutoScroll,
-                            onCycleTextSize = {
-                                onUpdateSettings { s ->
-                                    s.copy(
-                                        lyricsTextSize = when (s.lyricsTextSize) {
-                                            LyricsTextSize.SMALL -> LyricsTextSize.MEDIUM
-                                            LyricsTextSize.MEDIUM -> LyricsTextSize.LARGE
-                                            LyricsTextSize.LARGE -> LyricsTextSize.SMALL
-                                        },
-                                    )
-                                }
+                            onSetTextSize = { nextSize ->
+                                onUpdateSettings { s -> s.copy(lyricsTextSize = nextSize) }
+                            },
+                            onSetAlignment = { nextAlign ->
+                                onUpdateSettings { s -> s.copy(lyricsAlignment = nextAlign) }
                             },
                         )
                     }
@@ -1151,21 +1270,53 @@ private fun LyricsPane(
     romanizations: List<String> = emptyList(),
     translating: Boolean = false,
     textSize: LyricsTextSize = LyricsTextSize.MEDIUM,
+    alignment: LyricsAlignment = LyricsAlignment.CENTER,
     autoScrollDefault: Boolean = true,
-    onCycleTextSize: () -> Unit = {},
+    onSetTextSize: (LyricsTextSize) -> Unit = {},
+    onSetAlignment: (LyricsAlignment) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var autoScroll by remember(autoScrollDefault) { mutableStateOf(autoScrollDefault) }
-    val activeFont = when (textSize) {
-        LyricsTextSize.SMALL -> 19f
+    var showDisplayControls by remember { mutableStateOf(false) }
+
+    val targetActiveFont = when (textSize) {
+        LyricsTextSize.SMALL -> 18f
         LyricsTextSize.MEDIUM -> 23f
-        LyricsTextSize.LARGE -> 27f
+        LyricsTextSize.LARGE -> 28f
+        LyricsTextSize.XLARGE -> 33f
     }
-    val inactiveFont = when (textSize) {
-        LyricsTextSize.SMALL -> 15f
-        LyricsTextSize.MEDIUM -> 19f
-        LyricsTextSize.LARGE -> 23f
+    val targetInactiveFont = when (textSize) {
+        LyricsTextSize.SMALL -> 14f
+        LyricsTextSize.MEDIUM -> 18.5f
+        LyricsTextSize.LARGE -> 22.5f
+        LyricsTextSize.XLARGE -> 26.5f
+    }
+    val activeFont by animateFloatAsState(
+        targetValue = targetActiveFont,
+        animationSpec = tween(180, easing = UtEasing),
+        label = "lyrics_active_font",
+    )
+    val inactiveFont by animateFloatAsState(
+        targetValue = targetInactiveFont,
+        animationSpec = tween(180, easing = UtEasing),
+        label = "lyrics_inactive_font",
+    )
+
+    val boxAlign = when (alignment) {
+        LyricsAlignment.START -> Alignment.CenterStart
+        LyricsAlignment.CENTER -> Alignment.Center
+        LyricsAlignment.END -> Alignment.CenterEnd
+    }
+    val colAlign = when (alignment) {
+        LyricsAlignment.START -> Alignment.Start
+        LyricsAlignment.CENTER -> Alignment.CenterHorizontally
+        LyricsAlignment.END -> Alignment.End
+    }
+    val textAlign = when (alignment) {
+        LyricsAlignment.START -> TextAlign.Start
+        LyricsAlignment.CENTER -> TextAlign.Center
+        LyricsAlignment.END -> TextAlign.End
     }
 
     LaunchedEffect(activeIndex, autoScroll) {
@@ -1182,34 +1333,53 @@ private fun LyricsPane(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Timing offset controls + font size cycle
+            // Timing offset controls + display options toggle ("Aa")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text("Lyrics", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    val toggleBg by animateColorAsState(
+                        targetValue = if (showDisplayControls) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                        animationSpec = UtColorTween,
+                        label = "lyrics_aa_bg",
+                    )
+                    val toggleBorder by animateColorAsState(
+                        targetValue = if (showDisplayControls) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f),
+                        animationSpec = UtColorTween,
+                        label = "lyrics_aa_border",
+                    )
                     Box(
                         modifier = Modifier
-                            .padding(start = 4.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onCycleTextSize)
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                            .height(34.dp)
+                            .tapScale(pressedScale = 0.90f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(toggleBg)
+                            .border(1.dp, toggleBorder, RoundedCornerShape(10.dp))
+                            .clickable { showDisplayControls = !showDisplayControls }
+                            .padding(horizontal = 10.dp)
                             .testTag("lyrics_text_size"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Aa", color = Color.White.copy(0.85f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Aa",
+                            color = if (showDisplayControls) Color.White else Color.White.copy(0.86f),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                     if (translating) {
                         CircularProgressIndicator(
                             color = accent,
                             strokeWidth = 2.dp,
-                            modifier = Modifier
-                                .padding(start = 4.dp)
-                                .size(14.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
@@ -1226,6 +1396,137 @@ private fun LyricsPane(
                     )
                     TextButton(onClick = { onAdjustOffset(500L) }, modifier = Modifier.testTag("lyrics_offset_plus")) {
                         Text("+0.5s", color = Color.White.copy(0.8f), fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // Expandable transparent font size & alignment controls bar
+            AnimatedVisibility(
+                visible = showDisplayControls,
+                enter = expandVertically(animationSpec = tween(220, easing = UtEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(animationSpec = tween(180, easing = UtEasing)) + fadeOut(tween(130)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, lerp(Color.White, accent, 0.35f).copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("lyrics_display_controls_bar"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Font size pills: S / M / L / XL
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val sizeItems = listOf(
+                            LyricsTextSize.SMALL to "S",
+                            LyricsTextSize.MEDIUM to "M",
+                            LyricsTextSize.LARGE to "L",
+                            LyricsTextSize.XLARGE to "XL",
+                        )
+                        sizeItems.forEach { (sizeOption, shortLabel) ->
+                            val selected = textSize == sizeOption
+                            val pillBg by animateColorAsState(
+                                targetValue = if (selected) accent.copy(alpha = 0.32f) else Color.Transparent,
+                                animationSpec = UtColorTween,
+                                label = "lyr_sz_bg_${sizeOption.name}",
+                            )
+                            val pillBorder by animateColorAsState(
+                                targetValue = if (selected) accent.copy(alpha = 0.72f) else Color.Transparent,
+                                animationSpec = UtColorTween,
+                                label = "lyr_sz_bd_${sizeOption.name}",
+                            )
+                            val pillColor by animateColorAsState(
+                                targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.66f),
+                                animationSpec = UtColorTween,
+                                label = "lyr_sz_fg_${sizeOption.name}",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .tapScale(pressedScale = 0.90f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pillBg)
+                                    .border(1.dp, pillBorder, RoundedCornerShape(10.dp))
+                                    .clickable { onSetTextSize(sizeOption) }
+                                    .padding(horizontal = 10.dp)
+                                    .testTag("lyrics_size_${sizeOption.name.lowercase()}"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    color = pillColor,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+
+                    // Divider
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(22.dp)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    )
+
+                    // Alignment icon pills: Left / Center / Right
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val alignItems = listOf(
+                            Triple(LyricsAlignment.START, Icons.AutoMirrored.Rounded.FormatAlignLeft, "Align left"),
+                            Triple(LyricsAlignment.CENTER, Icons.Rounded.FormatAlignCenter, "Align center"),
+                            Triple(LyricsAlignment.END, Icons.AutoMirrored.Rounded.FormatAlignRight, "Align right"),
+                        )
+                        alignItems.forEach { (alignOption, icon, cd) ->
+                            val selected = alignment == alignOption
+                            val btnBg by animateColorAsState(
+                                targetValue = if (selected) accent.copy(alpha = 0.32f) else Color.Transparent,
+                                animationSpec = UtColorTween,
+                                label = "lyr_al_bg_${alignOption.name}",
+                            )
+                            val btnBorder by animateColorAsState(
+                                targetValue = if (selected) accent.copy(alpha = 0.72f) else Color.Transparent,
+                                animationSpec = UtColorTween,
+                                label = "lyr_al_bd_${alignOption.name}",
+                            )
+                            val iconTint by animateColorAsState(
+                                targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.64f),
+                                animationSpec = UtColorTween,
+                                label = "lyr_al_fg_${alignOption.name}",
+                            )
+                            IconButton(
+                                onClick = { onSetAlignment(alignOption) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tapScale(pressedScale = 0.86f)
+                                    .testTag("lyrics_align_${alignOption.name.lowercase()}"),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(btnBg)
+                                        .border(1.dp, btnBorder, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = cd,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1268,12 +1569,18 @@ private fun LyricsPane(
                                 ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
                             val romanized = romanizations.getOrNull(idx)?.trim()
                                 ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) && it != translated }
+                            val originX = when (alignment) {
+                                LyricsAlignment.START -> 0f
+                                LyricsAlignment.CENTER -> 0.5f
+                                LyricsAlignment.END -> 1f
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer {
                                         scaleX = lineScale
                                         scaleY = lineScale
+                                        transformOrigin = TransformOrigin(originX, 0.5f)
                                     }
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
@@ -1281,10 +1588,11 @@ private fun LyricsPane(
                                         autoScroll = true
                                     }
                                     .padding(vertical = 4.dp),
-                                contentAlignment = Alignment.Center,
+                                contentAlignment = boxAlign,
                             ) {
                                 Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = colAlign,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     if (isActive) {
@@ -1294,6 +1602,7 @@ private fun LyricsPane(
                                             accent = accent,
                                             fontSize = activeFont,
                                             maxLines = 4,
+                                            alignment = alignment,
                                         )
                                     } else {
                                         Text(
@@ -1301,8 +1610,9 @@ private fun LyricsPane(
                                             color = Color.White.copy(alpha = inactiveAlpha),
                                             fontSize = inactiveFont.sp,
                                             fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center,
+                                            textAlign = textAlign,
                                             lineHeight = (inactiveFont * 1.36f).sp,
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                     if (romanized != null) {
@@ -1311,8 +1621,9 @@ private fun LyricsPane(
                                             color = Color.White.copy(alpha = if (isActive) 0.72f else 0.38f),
                                             fontSize = (inactiveFont * 0.78f).sp,
                                             fontWeight = FontWeight.Medium,
-                                            textAlign = TextAlign.Center,
+                                            textAlign = textAlign,
                                             lineHeight = (inactiveFont * 1.06f).sp,
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                     if (translated != null) {
@@ -1321,8 +1632,9 @@ private fun LyricsPane(
                                             color = Color.White.copy(alpha = if (isActive) 0.88f else 0.48f),
                                             fontSize = (inactiveFont * 0.9f).sp,
                                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                            textAlign = TextAlign.Center,
+                                            textAlign = textAlign,
                                             lineHeight = (inactiveFont * 1.22f).sp,
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }
@@ -1585,16 +1897,35 @@ private fun WordHighlightText(
     accent: Color,
     fontSize: Float,
     maxLines: Int,
+    alignment: LyricsAlignment = LyricsAlignment.CENTER,
 ) {
+    val flowHorizontal = when (alignment) {
+        LyricsAlignment.START -> Alignment.Start
+        LyricsAlignment.CENTER -> Alignment.CenterHorizontally
+        LyricsAlignment.END -> Alignment.End
+    }
+    val textAlign = when (alignment) {
+        LyricsAlignment.START -> TextAlign.Start
+        LyricsAlignment.CENTER -> TextAlign.Center
+        LyricsAlignment.END -> TextAlign.End
+    }
     if (line.words.isEmpty()) {
         Text(
             text = line.text,
-            color = Color.White,
-            fontSize = fontSize.sp,
-            fontWeight = FontWeight.ExtraBold,
-            textAlign = TextAlign.Center,
+            style = TextStyle(
+                color = Color.White,
+                fontSize = fontSize.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = textAlign,
+                shadow = Shadow(
+                    color = accent.copy(alpha = 0.56f),
+                    offset = Offset.Zero,
+                    blurRadius = 18f,
+                ),
+            ),
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
         )
         return
     }
@@ -1607,7 +1938,7 @@ private fun WordHighlightText(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, flowHorizontal),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         line.words.forEachIndexed { idx, w ->
@@ -1634,11 +1965,23 @@ private fun WordHighlightText(
                 label = "pane_word_color_$idx",
             )
 
+            val wordShadow = if (current) {
+                Shadow(
+                    color = accent.copy(alpha = 0.68f),
+                    offset = Offset.Zero,
+                    blurRadius = 18f,
+                )
+            } else {
+                null
+            }
             Text(
                 text = w.text,
-                color = wordColor,
-                fontSize = fontSize.sp,
-                fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Bold,
+                style = TextStyle(
+                    color = wordColor,
+                    fontSize = fontSize.sp,
+                    fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Bold,
+                    shadow = wordShadow,
+                ),
                 modifier = Modifier.graphicsLayer {
                     translationY = popY.dp.toPx()
                     scaleX = popScale

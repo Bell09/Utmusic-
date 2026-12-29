@@ -1,10 +1,15 @@
 package com.usic.player.audio
 
 import android.content.Context
+import android.media.AudioAttributes as SystemAudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.audiofx.Equalizer
 import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -15,26 +20,27 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.DefaultHlsDataSourceFactory
-import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import androidx.media3.exoplayer.hls.DefaultHlsDataSourceFactory
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.usic.player.data.ytm.SabrStreamHandle
+import com.usic.player.data.ytm.StreamTransport
 import com.usic.player.model.AudioFx
+import com.usic.player.model.CrossfadeCurve
 import com.usic.player.model.EQ_FREQUENCIES
 import com.usic.player.model.EqSettings
 import com.usic.player.model.EqualizerMode
-import com.usic.player.data.ytm.SabrStreamHandle
-import com.usic.player.data.ytm.StreamTransport
 import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
 import kotlinx.coroutines.CoroutineScope
@@ -48,31 +54,84 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * Shared ExoPlayer + DSP audio engine backing both in-app playback and
+ * Shared dual-deck ExoPlayer + DSP audio engine backing both in-app playback and
  * [UtmusicPlaybackService] background MediaSessionService controls.
+ *
+ * Uses a single lazily-created second deck during overlapping crossfades so both
+ * tracks decode simultaneously through isolated audio processor pipelines with
+ * unified audio-focus management.
  */
 class UsicAudioEngine(context: Context) {
     private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    private var player: ExoPlayer? = null
-    private var equalizer: Equalizer? = null
-    private var reverb: PresetReverb? = null
-    private var virtualizer: Virtualizer? = null
-    private val spectrumProcessor = SpectrumAudioProcessor()
-    private val normalizationProcessor = NormalizationAudioProcessor()
-    private val silenceSkippingProcessor = SilenceSkippingAudioProcessor().apply { setEnabled(false) }
+    @OptIn(UnstableApi::class)
+    private class PlayerDeck(
+        val spectrumProcessor: SpectrumAudioProcessor,
+        val normalizationProcessor: NormalizationAudioProcessor,
+        val silenceSkippingProcessor: SilenceSkippingAudioProcessor,
+    ) {
+        lateinit var exo: ExoPlayer
+        var equalizer: Equalizer? = null
+        var reverb: PresetReverb? = null
+        var virtualizer: Virtualizer? = null
+        var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+        var sabrInput: SabrInputStream? = null
+        var track: Track? = null
+
+        fun stopSabr() {
+            val input = sabrInput
+            sabrInput = null
+            if (input != null) runCatching { input.close() }
+        }
+
+        fun releaseEffects() {
+            runCatching { equalizer?.release() }
+            runCatching { reverb?.release() }
+            runCatching { virtualizer?.release() }
+            equalizer = null
+            reverb = null
+            virtualizer = null
+            attachedSessionId = C.AUDIO_SESSION_ID_UNSET
+        }
+
+        fun release() {
+            stopSabr()
+            spectrumProcessor.clearSpectrum()
+            releaseEffects()
+            runCatching {
+                exo.stop()
+                exo.clearMediaItems()
+                exo.release()
+            }
+        }
+    }
+
+    private var activeDeck: PlayerDeck? = null
+    private var outgoingDeck: PlayerDeck? = null
     private val recoveryBudget = PlaybackRecoveryBudget()
-    private val fadeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var volumeFadeJob: Job? = null
-    private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var crossfadeJob: Job? = null
+    @Volatile
+    private var crossfadePaused = false
+    @Volatile
+    private var isCrossfading = false
+    private var currentCrossfadeOutGain = 0f
+    private var currentCrossfadeInGain = 1f
 
     private var currentFx = AudioFx()
     private var currentEq = EqSettings()
+    private var normalizationEnabled = false
+    private var skipSilenceEnabled = false
     private var masterVolume = 0.85f
-    private var activeTrack: Track? = null
+    private var duckFactor = 1f
+    private var hasAudioFocus = false
+    private var resumeOnFocusGain = false
+    private var focusRequest: AudioFocusRequest? = null
+
     private var refreshAttempts = 0
     private var attestationRefreshAttempted = false
-    private var activeSabrInput: SabrInputStream? = null
     @Volatile
     private var lastPlaybackPositionMs = 0L
 
@@ -84,16 +143,114 @@ class UsicAudioEngine(context: Context) {
     var onAttestationRefreshNeeded: ((track: Track, resumePositionMs: Long) -> Unit)? = null
     var onNextCommand: (() -> Unit)? = null
     var onPrevCommand: (() -> Unit)? = null
+    var onActivePlayerChanged: ((ExoPlayer) -> Unit)? = null
+    var onCrossfadeStateChange: ((Boolean) -> Unit)? = null
 
-    fun getSpectrumLevels(): FloatArray = spectrumProcessor.getSpectrumSnapshot()
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                duckFactor = 1f
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    activeDeck?.exo?.play()
+                    if (isCrossfading) {
+                        crossfadePaused = false
+                        outgoingDeck?.exo?.play()
+                    }
+                    onPlayStateChange?.invoke(true)
+                }
+                applyEffectiveVolumes()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                duckFactor = 0.25f
+                applyEffectiveVolumes()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
+                val wasPlaying = activeDeck?.exo?.isPlaying == true || isCrossfading
+                resumeOnFocusGain = wasPlaying
+                activeDeck?.exo?.pause()
+                outgoingDeck?.exo?.pause()
+                crossfadePaused = true
+                if (wasPlaying) onPlayStateChange?.invoke(false)
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                resumeOnFocusGain = false
+                cancelCrossfadeAndRestore()
+                activeDeck?.exo?.pause()
+                onPlayStateChange?.invoke(false)
+            }
+        }
+    }
 
+    private fun effectiveMasterVolume(): Float = (masterVolume * duckFactor).coerceIn(0f, 1f)
+
+    private fun applyEffectiveVolumes() {
+        val effective = effectiveMasterVolume()
+        if (isCrossfading) {
+            outgoingDeck?.exo?.volume = (effective * currentCrossfadeOutGain).coerceIn(0f, 1f)
+            activeDeck?.exo?.volume = (effective * currentCrossfadeInGain).coerceIn(0f, 1f)
+        } else {
+            activeDeck?.exo?.volume = effective
+        }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        if (hasAudioFocus) return true
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    SystemAudioAttributes.Builder()
+                        .setUsage(SystemAudioAttributes.USAGE_MEDIA)
+                        .setContentType(SystemAudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+                .also { focusRequest = it }
+            am.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                focusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN,
+            )
+        }
+        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return hasAudioFocus
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        hasAudioFocus = false
+        resumeOnFocusGain = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            am.abandonAudioFocus(focusChangeListener)
+        }
+    }
+
+    fun getSpectrumLevels(): FloatArray = activeDeck?.spectrumProcessor?.getSpectrumSnapshot() ?: FloatArray(0)
+
+    @OptIn(UnstableApi::class)
     fun setNormalizationEnabled(enabled: Boolean) {
-        normalizationProcessor.setEnabled(enabled)
+        normalizationEnabled = enabled
+        activeDeck?.normalizationProcessor?.setEnabled(enabled)
+        outgoingDeck?.normalizationProcessor?.setEnabled(enabled)
     }
 
     @OptIn(UnstableApi::class)
     fun setSkipSilenceEnabled(enabled: Boolean) {
-        silenceSkippingProcessor.setEnabled(enabled)
+        skipSilenceEnabled = enabled
+        activeDeck?.silenceSkippingProcessor?.setEnabled(enabled)
+        outgoingDeck?.silenceSkippingProcessor?.setEnabled(enabled)
     }
 
     fun resetRecoveryBudget() {
@@ -102,34 +259,36 @@ class UsicAudioEngine(context: Context) {
 
     fun recoveryAttemptsRemaining(): Int = recoveryBudget.remaining()
 
-    /** Smoothly ramps ExoPlayer's gain to [targetFraction] of the user volume. */
+    fun isCrossfadingNow(): Boolean = isCrossfading
+
+    /** Smoothly ramps active ExoPlayer gain to [targetFraction] of the user volume. */
     fun fadeVolumeTo(targetFraction: Float, durationMs: Long, onComplete: (() -> Unit)? = null) {
-        val exo = player
+        val exo = activeDeck?.exo
         if (exo == null) {
             onComplete?.invoke()
             return
         }
         volumeFadeJob?.cancel()
-        val target = (masterVolume * targetFraction.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        val target = (effectiveMasterVolume() * targetFraction.coerceIn(0f, 1f)).coerceIn(0f, 1f)
         if (durationMs <= 0L) {
             exo.volume = target
             onComplete?.invoke()
             return
         }
-        volumeFadeJob = fadeScope.launch {
+        volumeFadeJob = engineScope.launch {
             val start = exo.volume
-            val steps = maxOf(1, (durationMs / 40L).toInt())
+            val steps = maxOf(1, (durationMs / 32L).toInt())
             for (i in 1..steps) {
                 if (!isActive) return@launch
                 exo.volume = start + (target - start) * (i.toFloat() / steps)
-                delay(40L)
+                delay(32L)
             }
             onComplete?.invoke()
         }
     }
 
     fun fadeInCurrent(durationMs: Long = 700L) {
-        val exo = player ?: return
+        val exo = activeDeck?.exo ?: return
         volumeFadeJob?.cancel()
         exo.volume = 0f
         fadeVolumeTo(1f, durationMs)
@@ -137,12 +296,44 @@ class UsicAudioEngine(context: Context) {
 
     fun cancelVolumeFadeAndRestore() {
         volumeFadeJob?.cancel()
-        player?.volume = masterVolume
+        cancelCrossfadeAndRestore()
+    }
+
+    private fun cancelCrossfadeAndRestore() {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        crossfadePaused = false
+        val wasCrossfading = isCrossfading
+        isCrossfading = false
+        currentCrossfadeOutGain = 0f
+        currentCrossfadeInGain = 1f
+        releaseOutgoingDeck()
+        activeDeck?.exo?.volume = effectiveMasterVolume()
+        if (wasCrossfading) {
+            onCrossfadeStateChange?.invoke(false)
+        }
+    }
+
+    private fun releaseOutgoingDeck() {
+        val out = outgoingDeck
+        outgoingDeck = null
+        out?.release()
+    }
+
+    fun getOrCreatePlayer(): ExoPlayer {
+        activeDeck?.let { return it.exo }
+        val deck = createDeck(initialVolume = effectiveMasterVolume())
+        activeDeck = deck
+        return deck.exo
     }
 
     @OptIn(UnstableApi::class)
-    fun getOrCreatePlayer(): ExoPlayer {
-        player?.let { return it }
+    private fun createDeck(initialVolume: Float): PlayerDeck {
+        val spectrum = SpectrumAudioProcessor()
+        val normalizer = NormalizationAudioProcessor().apply { setEnabled(normalizationEnabled) }
+        val silenceSkipper = SilenceSkippingAudioProcessor().apply { setEnabled(skipSilenceEnabled) }
+        val deck = PlayerDeck(spectrum, normalizer, silenceSkipper)
+
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -166,7 +357,7 @@ class UsicAudioEngine(context: Context) {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(spectrumProcessor, normalizationProcessor, silenceSkippingProcessor))
+                    .setAudioProcessors(arrayOf(spectrum, normalizer, silenceSkipper))
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
@@ -181,136 +372,147 @@ class UsicAudioEngine(context: Context) {
 
         val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, defaultHttpFactory)
 
-        return ExoPlayer.Builder(appContext, renderersFactory)
+        val exo = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
             .setLoadControl(loadControl)
-            .setAudioAttributes(attrs, true)
+            // Single shared AudioFocus controller avoids Track B stealing focus from Track A during crossfade.
+            .setAudioAttributes(attrs, false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-            .also { exo ->
-                exo.volume = masterVolume
-                exo.addListener(object : Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (isPlaying) {
-                            refreshAttempts = 0
-                            attestationRefreshAttempted = false
-                        }
-                        onPlayStateChange?.invoke(isPlaying)
-                    }
 
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        onBufferingChange?.invoke(playbackState == Player.STATE_BUFFERING)
-                        if (playbackState == Player.STATE_ENDED) {
-                            onPlayStateChange?.invoke(false)
-                            onEnded?.invoke()
-                        }
-                    }
+        deck.exo = exo
+        exo.volume = initialVolume.coerceIn(0f, 1f)
+        exo.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (deck !== activeDeck) return
+                if (isPlaying) {
+                    refreshAttempts = 0
+                    attestationRefreshAttempted = false
+                }
+                onPlayStateChange?.invoke(isPlaying)
+            }
 
-                    override fun onPositionDiscontinuity(
-                        oldPosition: Player.PositionInfo,
-                        newPosition: Player.PositionInfo,
-                        reason: Int,
-                    ) {
-                        val pos = newPosition.positionMs.coerceAtLeast(0L)
-                        lastPlaybackPositionMs = pos
-                        activeSabrInput?.updatePlaybackPosition(pos)
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (deck !== activeDeck) {
+                    if (deck === outgoingDeck && playbackState == Player.STATE_ENDED) {
+                        // Outgoing track finished naturally while incoming track continues fading in.
+                        deck.stopSabr()
                     }
-
-                    override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                        if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != attachedSessionId) {
-                            attachAudioEffects(audioSessionId)
-                        }
-                    }
-
-                    override fun onPlayerError(error: PlaybackException) {
-                        val track = activeTrack
-                        val kind =
-                            when (error.errorCode) {
-                                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> PlaybackFailureKind.BAD_HTTP_STATUS
-                                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> PlaybackFailureKind.FILE_NOT_FOUND
-                                PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> PlaybackFailureKind.IO_UNSPECIFIED
-                                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
-                                    PlaybackFailureKind.NETWORK_CONNECTION
-                                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                                    PlaybackFailureKind.NETWORK_TIMEOUT
-                                PlaybackException.ERROR_CODE_DECODING_FAILED -> PlaybackFailureKind.DECODING
-                                else -> PlaybackFailureKind.OTHER
-                            }
-                        val decision =
-                            PlaybackFailurePolicy.decide(
-                                kind = kind,
-                                isYouTubeTrack = track?.source == TrackSource.YOUTUBE,
-                                hasVideoId = !track?.youtubeVideoId.isNullOrBlank(),
-                                thrown = error,
-                                refreshAttempts = refreshAttempts,
-                                maxRefreshAttempts = MAX_STREAM_REFRESH_ATTEMPTS,
-                                attestationRefreshAttempted = attestationRefreshAttempted,
-                            )
-                        if (decision.recovery != PlaybackRecovery.REPORT_ERROR && !recoveryBudget.acquire()) {
-                            onPlayStateChange?.invoke(false)
-                            stopSabrInput()
-                            onError?.invoke("Playback recovery limit reached. Tap play to try again.")
-                            return
-                        }
-                        when (decision.recovery) {
-                            PlaybackRecovery.REFRESH_ATTESTATION -> {
-                                if (track != null) {
-                                    attestationRefreshAttempted = true
-                                    refreshAttempts++
-                                    val pos = exo.currentPosition.coerceAtLeast(0L)
-                                    stopSabrInput()
-                                    val callback = onAttestationRefreshNeeded ?: onStreamRefreshNeeded
-                                    callback?.invoke(track, pos)
-                                    return
-                                }
-                            }
-                            PlaybackRecovery.REFRESH_STREAM -> {
-                                if (track != null) {
-                                    refreshAttempts++
-                                    val pos = exo.currentPosition.coerceAtLeast(0L)
-                                    stopSabrInput()
-                                    onStreamRefreshNeeded?.invoke(track, pos)
-                                    return
-                                }
-                            }
-                            PlaybackRecovery.REPORT_ERROR -> Unit
-                        }
-                        onPlayStateChange?.invoke(false)
-                        stopSabrInput()
-                        onError?.invoke(decision.message ?: "Unable to stream this track right now.")
-                    }
-                })
-                player = exo
-                if (exo.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    attachAudioEffects(exo.audioSessionId)
+                    return
+                }
+                onBufferingChange?.invoke(playbackState == Player.STATE_BUFFERING)
+                if (playbackState == Player.STATE_ENDED) {
+                    onPlayStateChange?.invoke(false)
+                    onEnded?.invoke()
                 }
             }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (deck !== activeDeck) return
+                val pos = newPosition.positionMs.coerceAtLeast(0L)
+                lastPlaybackPositionMs = pos
+                deck.sabrInput?.updatePlaybackPosition(pos)
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != deck.attachedSessionId) {
+                    attachAudioEffects(deck, audioSessionId)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (deck !== activeDeck) {
+                    if (deck === outgoingDeck) {
+                        releaseOutgoingDeck()
+                    }
+                    return
+                }
+                val track = deck.track
+                val kind =
+                    when (error.errorCode) {
+                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> PlaybackFailureKind.BAD_HTTP_STATUS
+                        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> PlaybackFailureKind.FILE_NOT_FOUND
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> PlaybackFailureKind.IO_UNSPECIFIED
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                            PlaybackFailureKind.NETWORK_CONNECTION
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                            PlaybackFailureKind.NETWORK_TIMEOUT
+                        PlaybackException.ERROR_CODE_DECODING_FAILED -> PlaybackFailureKind.DECODING
+                        else -> PlaybackFailureKind.OTHER
+                    }
+                val decision =
+                    PlaybackFailurePolicy.decide(
+                        kind = kind,
+                        isYouTubeTrack = track?.source == TrackSource.YOUTUBE,
+                        hasVideoId = !track?.youtubeVideoId.isNullOrBlank(),
+                        thrown = error,
+                        refreshAttempts = refreshAttempts,
+                        maxRefreshAttempts = MAX_STREAM_REFRESH_ATTEMPTS,
+                        attestationRefreshAttempted = attestationRefreshAttempted,
+                    )
+                if (decision.recovery != PlaybackRecovery.REPORT_ERROR && !recoveryBudget.acquire()) {
+                    onPlayStateChange?.invoke(false)
+                    deck.stopSabr()
+                    onError?.invoke("Playback recovery limit reached. Tap play to try again.")
+                    return
+                }
+                when (decision.recovery) {
+                    PlaybackRecovery.REFRESH_ATTESTATION -> {
+                        if (track != null) {
+                            attestationRefreshAttempted = true
+                            refreshAttempts++
+                            val pos = exo.currentPosition.coerceAtLeast(0L)
+                            deck.stopSabr()
+                            val callback = onAttestationRefreshNeeded ?: onStreamRefreshNeeded
+                            callback?.invoke(track, pos)
+                            return
+                        }
+                    }
+                    PlaybackRecovery.REFRESH_STREAM -> {
+                        if (track != null) {
+                            refreshAttempts++
+                            val pos = exo.currentPosition.coerceAtLeast(0L)
+                            deck.stopSabr()
+                            onStreamRefreshNeeded?.invoke(track, pos)
+                            return
+                        }
+                    }
+                    PlaybackRecovery.REPORT_ERROR -> Unit
+                }
+                if (isCrossfading) {
+                    cancelCrossfadeAndRestore()
+                }
+                onPlayStateChange?.invoke(false)
+                deck.stopSabr()
+                onError?.invoke(decision.message ?: "Unable to stream this track right now.")
+            }
+        })
+
+        if (exo.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            attachAudioEffects(deck, exo.audioSessionId)
+        }
+        return deck
     }
 
-    private fun attachAudioEffects(sessionId: Int) {
-        releaseEffects()
-        attachedSessionId = sessionId
+    private fun attachAudioEffects(deck: PlayerDeck, sessionId: Int) {
+        deck.releaseEffects()
+        deck.attachedSessionId = sessionId
         runCatching {
-            equalizer = Equalizer(0, sessionId).apply { enabled = currentEq.enabled }
+            deck.equalizer = Equalizer(0, sessionId).apply { enabled = currentEq.enabled }
         }
         runCatching {
-            reverb = PresetReverb(0, sessionId).apply { enabled = currentFx.reverb > 0 }
+            deck.reverb = PresetReverb(0, sessionId).apply { enabled = currentFx.reverb > 0 }
         }
         runCatching {
-            virtualizer = Virtualizer(0, sessionId).apply { enabled = currentFx.circle > 0 }
+            deck.virtualizer = Virtualizer(0, sessionId).apply { enabled = currentFx.circle > 0 }
         }
-        applyEq(currentEq)
-        applyFx(currentFx)
-    }
-
-    private fun releaseEffects() {
-        runCatching { equalizer?.release() }
-        runCatching { reverb?.release() }
-        runCatching { virtualizer?.release() }
-        equalizer = null
-        reverb = null
-        virtualizer = null
+        applyEqToDeck(deck, currentEq)
+        applyFxToDeck(deck, currentFx)
     }
 
     @OptIn(UnstableApi::class)
@@ -328,17 +530,184 @@ class UsicAudioEngine(context: Context) {
         mimeType: String? = null,
         sabr: SabrStreamHandle? = null,
     ) {
+        volumeFadeJob?.cancel()
+        cancelCrossfadeAndRestore()
+        val deck = activeDeck ?: createDeck(effectiveMasterVolume()).also { activeDeck = it }
+        if (autoPlay) requestAudioFocus()
+        loadIntoDeck(
+            deck = deck,
+            track = track,
+            autoPlay = autoPlay,
+            startMs = startMs,
+            initialVolume = effectiveMasterVolume(),
+            overrideUrl = overrideUrl,
+            requestHeaders = requestHeaders,
+            isRefresh = isRefresh,
+            rangeChunkBytes = rangeChunkBytes,
+            contentLength = contentLength,
+            transport = transport,
+            mimeType = mimeType,
+            sabr = sabr,
+        )
+    }
+
+    /**
+     * Smoothly overlaps the currently playing track into a new incoming track using two isolated
+     * ExoPlayer decks and the configured [CrossfadeCurve]. Keeps the outgoing track playing at full
+     * volume until the incoming track starts producing audio (up to 4.5s guard), then crossfades.
+     */
+    @OptIn(UnstableApi::class)
+    fun crossfadeToTrack(
+        track: Track,
+        crossfadeDurationMs: Long,
+        curve: CrossfadeCurve,
+        startMs: Long = 0L,
+        overrideUrl: String? = null,
+        requestHeaders: Map<String, String> = emptyMap(),
+        rangeChunkBytes: Long? = null,
+        contentLength: Long? = null,
+        transport: StreamTransport =
+            if (rangeChunkBytes != null) StreamTransport.BOUNDED_RANGE else StreamTransport.PROGRESSIVE,
+        mimeType: String? = null,
+        sabr: SabrStreamHandle? = null,
+    ) {
+        val current = activeDeck
+        val safeDurationMs = crossfadeDurationMs.coerceIn(500L, 15_000L)
+        if (current == null || !current.exo.isPlaying) {
+            loadTrack(
+                track = track,
+                autoPlay = true,
+                startMs = startMs,
+                overrideUrl = overrideUrl,
+                requestHeaders = requestHeaders,
+                rangeChunkBytes = rangeChunkBytes,
+                contentLength = contentLength,
+                transport = transport,
+                mimeType = mimeType,
+                sabr = sabr,
+            )
+            return
+        }
+
+        volumeFadeJob?.cancel()
+        crossfadeJob?.cancel()
+        releaseOutgoingDeck()
+
+        // Keep current track playing seamlessly as the outgoing deck.
+        outgoingDeck = current
+        val incoming = createDeck(initialVolume = 0f)
+        activeDeck = incoming
+        isCrossfading = true
+        crossfadePaused = false
+        currentCrossfadeOutGain = 1f
+        currentCrossfadeInGain = 0f
+        onActivePlayerChanged?.invoke(incoming.exo)
+        onCrossfadeStateChange?.invoke(true)
+
+        requestAudioFocus()
+        val loaded = loadIntoDeck(
+            deck = incoming,
+            track = track,
+            autoPlay = true,
+            startMs = startMs,
+            initialVolume = 0f,
+            overrideUrl = overrideUrl,
+            requestHeaders = requestHeaders,
+            isRefresh = false,
+            rangeChunkBytes = rangeChunkBytes,
+            contentLength = contentLength,
+            transport = transport,
+            mimeType = mimeType,
+            sabr = sabr,
+        )
+        if (!loaded) {
+            cancelCrossfadeAndRestore()
+            return
+        }
+
+        crossfadeJob = engineScope.launch {
+            // Hold outgoing track at full volume until incoming track begins playing (zero dead air).
+            val waitStart = SystemClock.elapsedRealtime()
+            while (isActive && activeDeck === incoming && !incoming.exo.isPlaying) {
+                if (incoming.exo.playbackState == Player.STATE_ENDED ||
+                    (incoming.exo.playbackState == Player.STATE_IDLE && !incoming.exo.playWhenReady)
+                ) {
+                    break
+                }
+                if (SystemClock.elapsedRealtime() - waitStart >= INCOMING_READY_TIMEOUT_MS) {
+                    break
+                }
+                delay(20L)
+            }
+            if (!isActive || activeDeck !== incoming) return@launch
+
+            if (!incoming.exo.isPlaying) {
+                // Incoming stream timed out or failed before starting; finish cleanly without hanging.
+                releaseOutgoingDeck()
+                incoming.exo.volume = effectiveMasterVolume()
+                isCrossfading = false
+                currentCrossfadeOutGain = 0f
+                currentCrossfadeInGain = 1f
+                onCrossfadeStateChange?.invoke(false)
+                return@launch
+            }
+
+            var elapsedMs = 0L
+            var lastTickMs = SystemClock.elapsedRealtime()
+            while (isActive && activeDeck === incoming && elapsedMs < safeDurationMs) {
+                val now = SystemClock.elapsedRealtime()
+                val delta = (now - lastTickMs).coerceIn(0L, 120L)
+                lastTickMs = now
+                if (!crossfadePaused) {
+                    elapsedMs = (elapsedMs + delta).coerceAtMost(safeDurationMs)
+                    val progress = elapsedMs.toFloat() / safeDurationMs.toFloat()
+                    val (outGain, inGain) = CrossfadeMath.computeGains(progress, curve)
+                    currentCrossfadeOutGain = outGain
+                    currentCrossfadeInGain = inGain
+                    val effective = effectiveMasterVolume()
+                    outgoingDeck?.exo?.volume = (effective * outGain).coerceIn(0f, 1f)
+                    incoming.exo.volume = (effective * inGain).coerceIn(0f, 1f)
+                }
+                delay(CROSSFADE_STEP_MS)
+            }
+
+            if (activeDeck === incoming) {
+                currentCrossfadeOutGain = 0f
+                currentCrossfadeInGain = 1f
+                incoming.exo.volume = effectiveMasterVolume()
+                releaseOutgoingDeck()
+                isCrossfading = false
+                crossfadePaused = false
+                onCrossfadeStateChange?.invoke(false)
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun loadIntoDeck(
+        deck: PlayerDeck,
+        track: Track,
+        autoPlay: Boolean,
+        startMs: Long,
+        initialVolume: Float,
+        overrideUrl: String?,
+        requestHeaders: Map<String, String>,
+        isRefresh: Boolean,
+        rangeChunkBytes: Long?,
+        contentLength: Long?,
+        transport: StreamTransport,
+        mimeType: String?,
+        sabr: SabrStreamHandle?,
+    ): Boolean {
         val safeStartMs = startMs.coerceAtLeast(0L)
         if (!isRefresh) {
             refreshAttempts = 0
             attestationRefreshAttempted = false
         }
         lastPlaybackPositionMs = safeStartMs
-        stopSabrInput()
+        deck.stopSabr()
+        deck.exo.volume = initialVolume.coerceIn(0f, 1f)
 
-        val exo = getOrCreatePlayer()
-        volumeFadeJob?.cancel()
-        exo.volume = masterVolume
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -354,9 +723,9 @@ class UsicAudioEngine(context: Context) {
             val handle = sabr
             if (handle == null) {
                 onError?.invoke("No playable SABR stream for this track.")
-                return
+                return false
             }
-            activeTrack = track
+            deck.track = track
             val input =
                 SabrInputStream(
                     mediaSize = handle.bootstrap.contentLengthBytes ?: contentLength,
@@ -369,7 +738,7 @@ class UsicAudioEngine(context: Context) {
                     tempDirectory = appContext.cacheDir,
                     initialPlayerTimeMs = safeStartMs,
                 )
-            activeSabrInput = input
+            deck.sabrInput = input
             val uri: Uri =
                 overrideUrl?.takeIf { it.startsWith("sabr://") }?.let(Uri::parse)
                     ?: Uri.parse("sabr://${track.youtubeVideoId ?: track.id}")
@@ -383,20 +752,20 @@ class UsicAudioEngine(context: Context) {
             val source =
                 ProgressiveMediaSource.Factory(DataSource.Factory { SabrDataSource(input) })
                     .createMediaSource(mediaItem)
-            exo.setMediaSource(source, safeStartMs)
-            exo.prepare()
-            applyPlaybackParams(exo, currentFx)
-            exo.playWhenReady = autoPlay
-            if (!autoPlay) exo.pause()
-            return
+            deck.exo.setMediaSource(source, safeStartMs)
+            deck.exo.prepare()
+            applyPlaybackParams(deck.exo, currentFx)
+            deck.exo.playWhenReady = autoPlay
+            if (!autoPlay) deck.exo.pause()
+            return true
         }
 
         val url = overrideUrl ?: track.audioUrl
         if (url.isNullOrBlank()) {
             onError?.invoke("No playable stream URL for this track.")
-            return
+            return false
         }
-        activeTrack = track
+        deck.track = track
         val uri = if (url.startsWith("file://") || url.startsWith("content://") || url.startsWith("http")) {
             Uri.parse(url)
         } else {
@@ -442,64 +811,72 @@ class UsicAudioEngine(context: Context) {
                     StreamTransport.SABR, StreamTransport.PROGRESSIVE ->
                         ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
                 }
-            exo.setMediaSource(source, safeStartMs)
+            deck.exo.setMediaSource(source, safeStartMs)
         } else {
-            exo.setMediaItem(mediaItem, safeStartMs)
+            deck.exo.setMediaItem(mediaItem, safeStartMs)
         }
 
-        exo.prepare()
-        applyPlaybackParams(exo, currentFx)
-        exo.playWhenReady = autoPlay
+        deck.exo.prepare()
+        applyPlaybackParams(deck.exo, currentFx)
+        deck.exo.playWhenReady = autoPlay
         if (!autoPlay) {
-            exo.pause()
+            deck.exo.pause()
         }
-    }
-
-    private fun stopSabrInput() {
-        val input = activeSabrInput
-        activeSabrInput = null
-        if (input != null) runCatching { input.close() }
+        return true
     }
 
     fun play() {
-        val exo = player ?: return
-        exo.playWhenReady = true
-        exo.play()
+        val deck = activeDeck ?: return
+        requestAudioFocus()
+        deck.exo.playWhenReady = true
+        deck.exo.play()
+        if (isCrossfading) {
+            crossfadePaused = false
+            outgoingDeck?.exo?.play()
+        }
     }
 
     fun pause() {
-        player?.pause()
+        activeDeck?.exo?.pause()
+        if (isCrossfading) {
+            crossfadePaused = true
+            outgoingDeck?.exo?.pause()
+        }
     }
 
     fun seekTo(ms: Long) {
-        val exo = player ?: return
-        val dur = exo.duration.takeIf { it > 0 && it != C.TIME_UNSET }
+        val deck = activeDeck ?: return
+        if (isCrossfading) {
+            cancelCrossfadeAndRestore()
+        }
+        val dur = deck.exo.duration.takeIf { it > 0 && it != C.TIME_UNSET }
         val clamped = if (dur != null) ms.coerceIn(0L, dur) else ms.coerceAtLeast(0L)
-        val sabr = activeSabrInput
+        val sabr = deck.sabrInput
         sabr?.beginPlaybackSeek(clamped)
         lastPlaybackPositionMs = clamped
-        exo.seekTo(clamped)
+        deck.exo.seekTo(clamped)
         sabr?.endPlaybackSeek(clamped)
     }
 
     fun setVolume(volume: Float) {
         masterVolume = volume.coerceIn(0f, 1f)
-        player?.volume = masterVolume
+        applyEffectiveVolumes()
     }
 
     fun getPositionMs(): Long {
-        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val deck = activeDeck ?: return 0L
+        val pos = deck.exo.currentPosition.coerceAtLeast(0L)
         lastPlaybackPositionMs = pos
-        activeSabrInput?.updatePlaybackPosition(pos)
+        deck.sabrInput?.updatePlaybackPosition(pos)
         return pos
     }
 
     fun getDurationMs(fallbackMs: Long = 0L): Long {
-        val d = player?.duration ?: C.TIME_UNSET
+        val d = activeDeck?.exo?.duration ?: C.TIME_UNSET
         return if (d != C.TIME_UNSET && d > 0L) d else fallbackMs
     }
 
-    fun isPlaying(): Boolean = player?.isPlaying == true
+    fun isPlaying(): Boolean = activeDeck?.exo?.isPlaying == true
 
     private fun applyPlaybackParams(exo: ExoPlayer, fx: AudioFx) {
         val speed = fx.speed.coerceIn(0.2f, 2.0f)
@@ -511,9 +888,13 @@ class UsicAudioEngine(context: Context) {
 
     fun applyFx(fx: AudioFx) {
         currentFx = fx
-        player?.let { applyPlaybackParams(it, fx) }
+        activeDeck?.let { applyFxToDeck(it, fx) }
+    }
 
-        reverb?.let { rv ->
+    private fun applyFxToDeck(deck: PlayerDeck, fx: AudioFx) {
+        applyPlaybackParams(deck.exo, fx)
+
+        deck.reverb?.let { rv ->
             runCatching {
                 if (fx.reverb <= 0) {
                     rv.enabled = false
@@ -529,7 +910,7 @@ class UsicAudioEngine(context: Context) {
             }
         }
 
-        virtualizer?.let { vz ->
+        deck.virtualizer?.let { vz ->
             runCatching {
                 if (fx.circle <= 0) {
                     vz.enabled = false
@@ -542,13 +923,18 @@ class UsicAudioEngine(context: Context) {
             }
         }
 
-        applyEq(currentEq)
+        applyEqToDeck(deck, currentEq)
     }
 
     fun applyEq(eq: EqSettings) {
         currentEq = eq
-        spectrumProcessor.setBalance(eq.balance)
-        val eqUnit = equalizer ?: return
+        activeDeck?.let { applyEqToDeck(it, eq) }
+        outgoingDeck?.let { applyEqToDeck(it, eq) }
+    }
+
+    private fun applyEqToDeck(deck: PlayerDeck, eq: EqSettings) {
+        deck.spectrumProcessor.setBalance(eq.balance)
+        val eqUnit = deck.equalizer ?: return
         runCatching {
             val active = eq.enabled || currentFx.muffle > 0
             eqUnit.enabled = active
@@ -599,15 +985,17 @@ class UsicAudioEngine(context: Context) {
 
     fun release() {
         volumeFadeJob?.cancel()
-        stopSabrInput()
-        spectrumProcessor.clearSpectrum()
-        releaseEffects()
-        player?.release()
-        player = null
-        activeTrack = null
+        crossfadeJob?.cancel()
+        isCrossfading = false
+        abandonAudioFocus()
+        releaseOutgoingDeck()
+        activeDeck?.release()
+        activeDeck = null
     }
 
     private companion object {
         const val MAX_STREAM_REFRESH_ATTEMPTS = 3
+        const val CROSSFADE_STEP_MS = 20L
+        const val INCOMING_READY_TIMEOUT_MS = 4_500L
     }
 }

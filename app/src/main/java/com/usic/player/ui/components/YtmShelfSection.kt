@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,10 +90,13 @@ fun YtmShelfSection(
             }
             Text(
                 text = shelf.title,
-                color = tokens.text,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.3).sp,
+                style = TextStyle(
+                    color = tokens.text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                    shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 18f, alpha = 0.54f),
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

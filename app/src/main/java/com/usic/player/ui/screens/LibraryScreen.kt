@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +84,7 @@ import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
@@ -217,10 +219,13 @@ fun LibraryScreen(
                 ) { title ->
                     Text(
                         text = title,
-                        color = tokens.textHeading,
-                        fontSize = 36.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.8).sp,
+                        style = TextStyle(
+                            color = tokens.textHeading,
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.8).sp,
+                            shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 26f, alpha = 0.62f),
+                        ),
                     )
                 }
                 AnimatedContent(

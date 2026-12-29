@@ -122,10 +122,25 @@ enum class AudioQualityPreference(val label: String) {
 }
 
 @Serializable
+enum class CrossfadeCurve(val label: String, val subtitle: String) {
+    EQUAL_POWER("Equal power", "Constant perceived loudness across tracks"),
+    SMOOTH("Smooth curve", "Gentle start and finish with a soft middle"),
+    LINEAR("Linear", "Even straight fade out and fade in"),
+}
+
+@Serializable
 enum class LyricsTextSize(val label: String) {
     SMALL("Small"),
     MEDIUM("Medium"),
     LARGE("Large"),
+    XLARGE("Extra Large"),
+}
+
+@Serializable
+enum class LyricsAlignment(val label: String) {
+    START("Left"),
+    CENTER("Center"),
+    END("Right"),
 }
 
 @Serializable
@@ -248,6 +263,8 @@ data class AppSettingsState(
     val skipSilence: Boolean = false,
     val gaplessPlayback: Boolean = false,
     val crossfadeMs: Int = 0,
+    val crossfadeCurve: CrossfadeCurve = CrossfadeCurve.EQUAL_POWER,
+    val crossfadeOnSkip: Boolean = false,
     // Metrolist-inspired playback, content filters and lyrics controls
     val sponsorBlockEnabled: Boolean = false,
     val sponsorBlockCategories: List<String> = listOf("sponsor", "selfpromo", "interaction"),
@@ -259,6 +276,7 @@ data class AppSettingsState(
     val contentFilterShort: Boolean = false,
     val contentFilterMinDurationSec: Int = 45,
     val lyricsTextSize: LyricsTextSize = LyricsTextSize.MEDIUM,
+    val lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
     val lyricsAutoScroll: Boolean = true,
     val lyricsKeepScreenOn: Boolean = false,
     val lyricsRomanize: Boolean = false,
@@ -297,6 +315,8 @@ data class StoredState(
     val blockedTrackIds: List<String> = emptyList(),
     val blockedArtists: List<String> = emptyList(),
 )
+
+val CROSSFADE_PRESETS_MS = listOf(0, 2000, 4000, 6000, 8000, 12000)
 
 val EQ_FREQUENCIES = listOf(60, 170, 400, 1000, 2400, 6000, 14000)
 val EQ_LABELS = listOf("60Hz", "170Hz", "400Hz", "1kHz", "2.4kHz", "6kHz", "14kHz")
