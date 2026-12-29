@@ -42,8 +42,8 @@ class PlaybackExtrasLogicTest {
         controller.reset(muted = false)
         var pauses = 0
         var resumes = 0
-        val pause = { pauses++ }
-        val resume = { resumes++ }
+        val pause: () -> Unit = { pauses++ }
+        val resume: () -> Unit = { resumes++ }
 
         controller.onVolumeChanged(muted = false, enabled = true, playing = true, pause = pause, resume = resume)
         assertEquals(0, pauses)
