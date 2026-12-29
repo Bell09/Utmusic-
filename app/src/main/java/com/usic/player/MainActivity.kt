@@ -715,6 +715,8 @@ private fun UsicApp(
                             onBlockTrack = vm::blockTrack,
                             onBlockArtist = vm::blockArtist,
                             onUpdateSettings = vm::updateSettings,
+                            spectrumProvider = vm::getSpectrumLevels,
+                            onUpdateEq = vm::updateEq,
                         )
                     }
 

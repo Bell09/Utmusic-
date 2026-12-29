@@ -83,6 +83,7 @@ import com.usic.player.ui.components.UtBounceSpring
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
@@ -194,6 +195,57 @@ fun HomeScreen(
                         message = msg,
                         onRetry = onRetryLoad,
                     )
+                }
+            }
+        }
+
+        // Speed dial 3x3 grid always pinned at the top of Home
+        item(key = "home_speed_dial", contentType = "speed_dial") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Speed dial",
+                    color = tokens.text,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    speedDialRows.forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowItems.forEach { track ->
+                                val isCurrent = uiState.currentTrack?.id == track?.id
+                                val isPinned = track != null && track.id in pinnedSet
+                                if (track != null) {
+                                    SpeedDialTile(
+                                        track = track,
+                                        isCurrent = isCurrent,
+                                        isPlaying = isCurrent && uiState.isPlaying,
+                                        isPinned = isPinned,
+                                        accent = accent,
+                                        cornerDp = tileCorner,
+                                        isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS,
+                                        onClick = { onPlayTrack(track, uiState.allTracks) },
+                                        onTogglePin = { onTogglePin(track.id) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                } else {
+                                    ShuffleMixTile(
+                                        accent = accent,
+                                        cornerDp = tileCorner,
+                                        onClick = onShuffleMix,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -337,6 +389,7 @@ fun HomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .tapScale(pressedScale = 0.97f)
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (active) accent.copy(alpha = 0.12f) else Color.Transparent)
                                             .border(
@@ -413,57 +466,6 @@ fun HomeScreen(
                     testTagPrefix = "featured_pl",
                     modifier = Modifier.padding(top = 6.dp),
                 )
-            }
-        }
-
-        // Speed dial 3x3 grid (8 tracks + 1 Shuffle mix tile)
-        item(key = "home_speed_dial", contentType = "speed_dial") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Speed dial",
-                    color = tokens.text,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    speedDialRows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            rowItems.forEach { track ->
-                                val isCurrent = uiState.currentTrack?.id == track?.id
-                                val isPinned = track != null && track.id in pinnedSet
-                                if (track != null) {
-                                    SpeedDialTile(
-                                        track = track,
-                                        isCurrent = isCurrent,
-                                        isPlaying = isCurrent && uiState.isPlaying,
-                                        isPinned = isPinned,
-                                        accent = accent,
-                                        cornerDp = tileCorner,
-                                        isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS,
-                                        onClick = { onPlayTrack(track, uiState.allTracks) },
-                                        onTogglePin = { onTogglePin(track.id) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                } else {
-                                    ShuffleMixTile(
-                                        accent = accent,
-                                        cornerDp = tileCorner,
-                                        onClick = onShuffleMix,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            repeat(3 - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
             }
         }
 
@@ -560,6 +562,7 @@ private fun SpeedDialTile(
     Box(
         modifier = modifier
             .aspectRatio(1f)
+            .tapScale(pressedScale = 0.92f)
             .clip(shape)
             .border(if (isCurrent) 2.dp else 1.dp, borderColor, shape)
             .clickable { onClick() }
@@ -588,6 +591,7 @@ private fun SpeedDialTile(
                 .align(Alignment.TopEnd)
                 .minimumInteractiveComponentSize()
                 .size(28.dp)
+                .tapScale(pressedScale = 0.82f)
                 .clip(CircleShape)
                 .clickable { onTogglePin() }
                 .testTag("dial_pin_${track.id}"),
@@ -656,6 +660,7 @@ private fun ShuffleMixTile(
     Box(
         modifier = modifier
             .aspectRatio(1f)
+            .tapScale(pressedScale = 0.92f)
             .clip(shape)
             .background(
                 Brush.linearGradient(

@@ -177,6 +177,7 @@ fun YtmShelfSection(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .tapScale(pressedScale = 0.97f)
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(rowBg)
                                             .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
@@ -257,6 +258,7 @@ fun YtmShelfSection(
                     Column(
                         modifier = Modifier
                             .width(136.dp)
+                            .tapScale(pressedScale = 0.94f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Transparent)
                             .clickable { onOpenYtmBrowse(album.browseId) }
@@ -308,6 +310,7 @@ fun YtmShelfSection(
                     Column(
                         modifier = Modifier
                             .width(142.dp)
+                            .tapScale(pressedScale = 0.94f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Transparent)
                             .clickable { onOpenPlaylist(pl) }
@@ -358,6 +361,7 @@ fun YtmShelfSection(
                     Column(
                         modifier = Modifier
                             .width(96.dp)
+                            .tapScale(pressedScale = 0.92f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Transparent)
                             .clickable { onOpenYtmBrowse(artist.browseId) }

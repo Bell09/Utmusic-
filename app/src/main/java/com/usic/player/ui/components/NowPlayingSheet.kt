@@ -110,6 +110,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -128,12 +129,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
 import com.usic.player.model.AppSettingsState
+import com.usic.player.model.EqSettings
 import com.usic.player.model.LyricLine
 import com.usic.player.model.LyricWord
 import com.usic.player.model.LyricsTextSize
 import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
 import com.usic.player.model.formatTime
+import com.usic.player.ui.modals.InlineEqualizerPanel
 import com.usic.player.ui.theme.GradientPalette
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
@@ -183,21 +186,49 @@ fun NowPlayingSheet(
     onBlockTrack: (String) -> Unit = {},
     onBlockArtist: (String) -> Unit = {},
     onUpdateSettings: ((AppSettingsState) -> AppSettingsState) -> Unit = {},
+    spectrumProvider: () -> FloatArray = { FloatArray(0) },
+    onUpdateEq: (EqSettings) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = uiState.currentTrack ?: return
     var innerTab by remember { mutableStateOf(NowPlayingTab.ART) }
+    var showInlineEq by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showAddPlaylistMenu by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density) { with(density) { 104.dp.toPx() } }
+    val dismissOffset = remember { Animatable(0f) }
+    val dismissScope = rememberCoroutineScope()
+    var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 800.dp.toPx() }) }
+    var isCollapsing by remember { mutableStateOf(false) }
+    val dragShape = remember { RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp) }
+
+    val animateCollapse: (Float) -> Unit = remember(onCollapse) {
+        { initialVelocity ->
+            if (!isCollapsing) {
+                isCollapsing = true
+                dismissScope.launch {
+                    val target = sheetHeightPx.coerceAtLeast(dismissThresholdPx * 4f) * 1.04f
+                    dismissOffset.animateTo(
+                        targetValue = target,
+                        animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f),
+                        initialVelocity = initialVelocity.coerceIn(0f, 4500f),
+                    )
+                    onCollapse()
+                }
+            }
+        }
+    }
+
     BackHandler {
-        if (innerTab != NowPlayingTab.ART) {
-            innerTab = NowPlayingTab.ART
-        } else {
-            onCollapse()
+        when {
+            innerTab != NowPlayingTab.ART -> innerTab = NowPlayingTab.ART
+            showInlineEq -> showInlineEq = false
+            else -> animateCollapse(0f)
         }
     }
 
@@ -278,36 +309,50 @@ fun NowPlayingSheet(
         )
     }
 
-    val density = LocalDensity.current
-    val dismissThresholdPx = remember(density) { with(density) { 110.dp.toPx() } }
-    val dismissOffset = remember { Animatable(0f) }
-    val dismissScope = rememberCoroutineScope()
-    var lastDragDelta by remember { mutableFloatStateOf(0f) }
-    val dragShape = remember { RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) }
+    val swipeToDismissModifier = Modifier.pointerInput(dismissThresholdPx, animateCollapse) {
+        val velocityTracker = VelocityTracker()
+        val maxPullUpPx = with(density) { 28.dp.toPx() }
+        var rawDragY = 0f
 
-    val swipeToDismissModifier = Modifier.pointerInput(onCollapse, dismissThresholdPx) {
         detectVerticalDragGestures(
-            onDragStart = { lastDragDelta = 0f },
+            onDragStart = {
+                if (isCollapsing) return@detectVerticalDragGestures
+                velocityTracker.resetTracking()
+                rawDragY = dismissOffset.value
+            },
             onDragEnd = {
-                if (dismissOffset.value > dismissThresholdPx || lastDragDelta > 26f) {
-                    onCollapse()
+                if (isCollapsing) return@detectVerticalDragGestures
+                val velocityY = velocityTracker.calculateVelocity().y
+                if (dismissOffset.value > dismissThresholdPx || velocityY > 950f) {
+                    animateCollapse(velocityY)
                 } else {
                     dismissScope.launch {
-                        dismissOffset.animateTo(0f, utSpring(0.84f, 380f))
+                        dismissOffset.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                            initialVelocity = velocityY.coerceIn(-2200f, 2200f),
+                        )
                     }
                 }
-                lastDragDelta = 0f
             },
             onDragCancel = {
-                lastDragDelta = 0f
+                if (isCollapsing) return@detectVerticalDragGestures
                 dismissScope.launch {
-                    dismissOffset.animateTo(0f, utSpring(0.84f, 380f))
+                    dismissOffset.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
                 }
             },
             onVerticalDrag = { change, dragAmount ->
+                if (isCollapsing) return@detectVerticalDragGestures
                 change.consume()
-                lastDragDelta = dragAmount
-                val target = (dismissOffset.value + dragAmount).coerceAtLeast(0f)
+                rawDragY += dragAmount
+                // Feed cumulative offset so sheet translation never distorts fling velocity.
+                velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rawDragY))
+                val target = if (rawDragY >= 0f) {
+                    rawDragY
+                } else {
+                    // Subtle elastic rubber-band resistance when pulling upward at the top.
+                    -((-rawDragY) * 0.14f).coerceAtMost(maxPullUpPx)
+                }
                 dismissScope.launch {
                     dismissOffset.snapTo(target)
                 }
@@ -318,69 +363,108 @@ fun NowPlayingSheet(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                val y = dismissOffset.value.coerceAtLeast(0f)
-                translationY = y
-                val progress = (y / (dismissThresholdPx * 3f)).coerceIn(0f, 1f)
-                alpha = 1f - progress * 0.14f
-                val scale = 1f - progress * 0.03f
-                scaleX = scale
-                scaleY = scale
-                if (y > 1f) {
-                    shape = dragShape
-                    clip = true
-                }
-            }
-            .background(tokens.bg)
-            .testTag("now_playing_sheet"),
+            .onSizeChanged { size ->
+                if (size.height > 0) sheetHeightPx = size.height.toFloat()
+            },
     ) {
-        // Exact same dynamic vibrant backdrop & palette as the main app background
-        AmbientBackdrop(
-            enabled = settings.ambientBackground,
-            artworkUrl = if (settings.ambientFollowsArtwork) track.artworkUrl else null,
-            primaryColorHex = uiState.effectiveAccentHex,
-            secondaryColorHex = if (settings.ambientFollowsArtwork) track.accentSecondary else "#6366f1",
-            isDark = isDark,
-            motion = settings.backgroundMotion,
-            emphasize = false,
-            initialPalette = activePalette,
-        )
-
-        Column(
+        // Live backdrop scrim that softens as the player is dragged away, revealing Home underneath
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
-        ) {
-            // Top bar with minimize chevron (swipe down anywhere here on all tabs)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(swipeToDismissModifier)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                IconButton(
-                    onClick = onCollapse,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("np_minimize_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.cd_minimize),
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp),
-                    )
+                .graphicsLayer {
+                    val y = dismissOffset.value.coerceAtLeast(0f)
+                    val total = sheetHeightPx.coerceAtLeast(1f)
+                    val progress = (y / total).coerceIn(0f, 1f)
+                    alpha = (0.48f * (1f - progress)).coerceIn(0f, 0.48f)
                 }
+                .background(Color.Black),
+        )
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val raw = dismissOffset.value
+                    val total = sheetHeightPx.coerceAtLeast(1f)
+                    val progress = (raw.coerceAtLeast(0f) / total).coerceIn(0f, 1f)
+                    val scale = if (raw >= 0f) {
+                        1f - progress * 0.08f
+                    } else {
+                        1f + ((-raw) / total).coerceIn(0f, 0.03f) * 0.35f
+                    }
+                    translationY = raw
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 1f - progress * 0.20f
+                    transformOrigin = TransformOrigin(0.5f, 0.20f)
+                    if (raw > 1f) {
+                        shape = dragShape
+                        clip = true
+                    }
+                }
+                .background(tokens.bg)
+                .testTag("now_playing_sheet"),
+        ) {
+            // Exact same dynamic vibrant backdrop & palette as the main app background
+            AmbientBackdrop(
+                enabled = settings.ambientBackground,
+                artworkUrl = if (settings.ambientFollowsArtwork) track.artworkUrl else null,
+                primaryColorHex = uiState.effectiveAccentHex,
+                secondaryColorHex = if (settings.ambientFollowsArtwork) track.accentSecondary else "#6366f1",
+                isDark = isDark,
+                motion = settings.backgroundMotion,
+                emphasize = false,
+                initialPalette = activePalette,
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
+                // Top bar with minimize chevron (swipe down anywhere here on all tabs)
                 Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.28f))
-                        .clickable { onCollapse() },
-                )
+                        .fillMaxWidth()
+                        .then(swipeToDismissModifier)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    IconButton(
+                        onClick = { animateCollapse(0f) },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .tapScale(pressedScale = 0.84f)
+                            .graphicsLayer {
+                                val p = (dismissOffset.value.coerceAtLeast(0f) / (dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
+                                translationY = p * 5.dp.toPx()
+                                alpha = 1f - p * 0.30f
+                            }
+                            .testTag("np_minimize_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_minimize),
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .tapScale(pressedScale = 0.90f)
+                            .graphicsLayer {
+                                val p = (dismissOffset.value.coerceAtLeast(0f) / (dismissThresholdPx * 1.4f)).coerceIn(0f, 1f)
+                                scaleX = 1f + p * 0.45f
+                                scaleY = 1f + p * 0.22f
+                                alpha = (0.28f + p * 0.56f).coerceIn(0.28f, 0.84f)
+                            }
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White)
+                            .clickable { animateCollapse(0f) },
+                    )
 
                 if (innerTab == NowPlayingTab.ART) {
                     Row(
@@ -404,15 +488,26 @@ fun NowPlayingSheet(
                                 modifier = Modifier.size(21.dp),
                             )
                         }
-                        val eqActive = uiState.store.eq.enabled
+                        val eqActive = uiState.store.eq.enabled || showInlineEq
+                        val eqTint by animateColorAsState(
+                            targetValue = when {
+                                showInlineEq -> expressiveOnPillColor
+                                uiState.store.eq.enabled -> lerp(primaryColor, Color.White, 0.36f)
+                                else -> Color.White.copy(alpha = 0.68f)
+                            },
+                            animationSpec = UtColorTween,
+                            label = "np_top_eq_tint",
+                        )
                         IconButton(
-                            onClick = onOpenEq,
-                            modifier = Modifier.testTag("np_dock_eq_button"),
+                            onClick = { showInlineEq = !showInlineEq },
+                            modifier = Modifier
+                                .tapScale(pressedScale = 0.82f)
+                                .testTag("np_dock_eq_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
                                 contentDescription = "Equalizer",
-                                tint = if (eqActive) expressiveOnPillColor else Color.White.copy(alpha = 0.68f),
+                                tint = eqTint,
                                 modifier = Modifier.size(21.dp),
                             )
                         }
@@ -462,7 +557,8 @@ fun NowPlayingSheet(
                                     leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
                                     onClick = {
                                         showMoreMenu = false
-                                        onOpenEq()
+                                        innerTab = NowPlayingTab.ART
+                                        showInlineEq = true
                                     },
                                 )
                                 DropdownMenuItem(
@@ -539,120 +635,162 @@ fun NowPlayingSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(swipeToDismissModifier)
+                                .then(if (!showInlineEq) swipeToDismissModifier else Modifier)
                                 .padding(horizontal = 16.dp),
                             horizontalAlignment = Alignment.Start,
                         ) {
-                            // Flexible centered artwork
-                            Box(
+                            // Swaps smoothly between (artwork + title + artist + lyrics) and inline transparent EQ
+                            AnimatedContent(
+                                targetState = showInlineEq,
+                                transitionSpec = {
+                                    (fadeIn(tween(240, easing = UtEasing)) +
+                                        scaleIn(initialScale = 0.95f, animationSpec = utSpring(0.86f, 360f))) togetherWith
+                                        (fadeOut(tween(170, easing = UtEasing)) + scaleOut(targetScale = 0.96f))
+                                },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(max = 310.dp)
-                                        .fillMaxWidth(0.86f)
-                                        .aspectRatio(1f),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    AlbumArtGlow(
-                                        enabled = uiState.isPlaying,
-                                        primaryColor = primaryColor,
-                                        highlightColor = secondaryColor,
-                                        motion = uiState.store.settings.backgroundMotion,
-                                        modifier = Modifier.fillMaxSize(1.2f),
-                                    )
-                                    AnimatedContent(
-                                        targetState = track,
-                                        contentKey = { it.id },
-                                        transitionSpec = {
-                                            (fadeIn(tween(300, easing = UtEasing)) +
-                                                scaleIn(initialScale = 0.93f, animationSpec = utSpring(0.84f, 320f))) togetherWith
-                                                (fadeOut(tween(200, easing = UtEasing)) + scaleOut(targetScale = 0.95f))
-                                        },
-                                        label = "np_art_switch",
-                                    ) { currentTrack ->
-                                        TrackArtwork(
-                                            track = currentTrack,
-                                            isPlaying = false,
-                                            iconSize = 56.dp,
+                                    .fillMaxWidth(),
+                                label = "np_art_eq_switch",
+                            ) { eqVisible ->
+                                if (eqVisible) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = 4.dp, bottom = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        InlineEqualizerPanel(
+                                            eq = uiState.store.eq,
+                                            isPlaying = uiState.isPlaying,
+                                            spectrumProvider = spectrumProvider,
+                                            accent = lerp(primaryColor, Color.White, 0.28f),
+                                            secondaryColor = secondaryColor,
+                                            onUpdateEq = onUpdateEq,
+                                            onClose = { showInlineEq = false },
+                                        )
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalAlignment = Alignment.Start,
+                                    ) {
+                                        // Flexible centered artwork
+                                        Box(
                                             modifier = Modifier
-                                                .fillMaxSize()
-                                                .graphicsLayer {
-                                                    scaleX = artScale
-                                                    scaleY = artScale
+                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .widthIn(max = 310.dp)
+                                                    .fillMaxWidth(0.86f)
+                                                    .aspectRatio(1f),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                AlbumArtGlow(
+                                                    enabled = uiState.isPlaying,
+                                                    primaryColor = primaryColor,
+                                                    highlightColor = secondaryColor,
+                                                    motion = uiState.store.settings.backgroundMotion,
+                                                    modifier = Modifier.fillMaxSize(1.2f),
+                                                )
+                                                AnimatedContent(
+                                                    targetState = track,
+                                                    contentKey = { it.id },
+                                                    transitionSpec = {
+                                                        (fadeIn(tween(300, easing = UtEasing)) +
+                                                            scaleIn(initialScale = 0.93f, animationSpec = utSpring(0.84f, 320f))) togetherWith
+                                                            (fadeOut(tween(200, easing = UtEasing)) + scaleOut(targetScale = 0.95f))
+                                                    },
+                                                    label = "np_art_switch",
+                                                ) { currentTrack ->
+                                                    TrackArtwork(
+                                                        track = currentTrack,
+                                                        isPlaying = false,
+                                                        iconSize = 56.dp,
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .tapScale(pressedScale = 0.96f)
+                                                            .graphicsLayer {
+                                                                val p = (dismissOffset.value.coerceAtLeast(0f) / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                                val s = artScale * (1f - p * 0.08f)
+                                                                scaleX = s
+                                                                scaleY = s
+                                                                translationY = p * 12.dp.toPx()
+                                                            }
+                                                            .clip(RoundedCornerShape(24.dp))
+                                                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                                                            .clickable { innerTab = NowPlayingTab.LYRICS }
+                                                            .testTag("np_artwork_card"),
+                                                    )
                                                 }
-                                                .clip(RoundedCornerShape(24.dp))
-                                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-                                                .clickable { innerTab = NowPlayingTab.LYRICS }
-                                                .testTag("np_artwork_card"),
+                                            }
+                                        }
+
+                                        // Left-aligned editorial italic serif title + artist
+                                        AnimatedContent(
+                                            targetState = track,
+                                            contentKey = { it.id },
+                                            transitionSpec = {
+                                                (fadeIn(tween(240, easing = UtEasing)) + slideInHorizontally { it / 6 }) togetherWith
+                                                    (fadeOut(tween(150)) + slideOutHorizontally { -it / 6 })
+                                            },
+                                            label = "np_meta_switch",
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) { currentTrack ->
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalAlignment = Alignment.Start,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(
+                                                    text = currentTrack.title,
+                                                    style = TextStyle(
+                                                        brush = dynamicTextBrush,
+                                                        fontFamily = FontFamily.Serif,
+                                                        fontStyle = FontStyle.Italic,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 32.sp,
+                                                        letterSpacing = (-0.6).sp,
+                                                        lineHeight = 36.sp,
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Start,
+                                                )
+                                                Text(
+                                                    text = currentTrack.artist,
+                                                    style = TextStyle(
+                                                        brush = dynamicMutedTextBrush,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        letterSpacing = 0.8.sp,
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(6.dp))
+
+                                        // Transparent inline synced lyrics directly above the PAUSE button row
+                                        InlinePopUpLyricBar(
+                                            lyrics = uiState.lyrics,
+                                            loadingLyrics = uiState.loadingLyrics,
+                                            activeIndex = activeLyricIndex,
+                                            syncedPosMs = syncedPosMs,
+                                            onOpenLyrics = { innerTab = NowPlayingTab.LYRICS },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color.Transparent)
+                                                .testTag("np_inline_lyrics_strip"),
                                         )
                                     }
                                 }
                             }
-
-                            // Left-aligned editorial italic serif title + artist
-                            AnimatedContent(
-                                targetState = track,
-                                contentKey = { it.id },
-                                transitionSpec = {
-                                    (fadeIn(tween(240, easing = UtEasing)) + slideInHorizontally { it / 6 }) togetherWith
-                                        (fadeOut(tween(150)) + slideOutHorizontally { -it / 6 })
-                                },
-                                label = "np_meta_switch",
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { currentTrack ->
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.Start,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = currentTrack.title,
-                                        style = TextStyle(
-                                            brush = dynamicTextBrush,
-                                            fontFamily = FontFamily.Serif,
-                                            fontStyle = FontStyle.Italic,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 32.sp,
-                                            letterSpacing = (-0.6).sp,
-                                            lineHeight = 36.sp,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Start,
-                                    )
-                                    Text(
-                                        text = currentTrack.artist,
-                                        style = TextStyle(
-                                            brush = dynamicMutedTextBrush,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            letterSpacing = 0.8.sp,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(6.dp))
-
-                            // Transparent inline synced lyrics directly above the PAUSE button row
-                            InlinePopUpLyricBar(
-                                lyrics = uiState.lyrics,
-                                loadingLyrics = uiState.loadingLyrics,
-                                activeIndex = activeLyricIndex,
-                                syncedPosMs = syncedPosMs,
-                                onOpenLyrics = { innerTab = NowPlayingTab.LYRICS },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color.Transparent)
-                                    .testTag("np_inline_lyrics_strip"),
-                            )
 
                             Spacer(Modifier.height(10.dp))
 
@@ -671,7 +809,9 @@ fun NowPlayingSheet(
                                 )
                                 IconButton(
                                     onClick = { onToggleLike(track.id) },
-                                    modifier = Modifier.testTag("np_like_button"),
+                                    modifier = Modifier
+                                        .tapScale(pressedScale = 0.80f)
+                                        .testTag("np_like_button"),
                                 ) {
                                     Icon(
                                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
@@ -684,7 +824,9 @@ fun NowPlayingSheet(
                                 Box {
                                     IconButton(
                                         onClick = { showAddPlaylistMenu = true },
-                                        modifier = Modifier.testTag("np_dock_add_button"),
+                                        modifier = Modifier
+                                            .tapScale(pressedScale = 0.82f)
+                                            .testTag("np_dock_add_button"),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.LibraryAdd,
@@ -731,7 +873,9 @@ fun NowPlayingSheet(
                                 )
                                 IconButton(
                                     onClick = onToggleShuffle,
-                                    modifier = Modifier.testTag("np_shuffle_button"),
+                                    modifier = Modifier
+                                        .tapScale(pressedScale = 0.82f)
+                                        .testTag("np_shuffle_button"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Shuffle,
@@ -751,7 +895,9 @@ fun NowPlayingSheet(
                                     onClick = {
                                         innerTab = if (innerTab == NowPlayingTab.QUEUE) NowPlayingTab.ART else NowPlayingTab.QUEUE
                                     },
-                                    modifier = Modifier.testTag("np_dock_queue_button"),
+                                    modifier = Modifier
+                                        .tapScale(pressedScale = 0.82f)
+                                        .testTag("np_dock_queue_button"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
@@ -766,6 +912,7 @@ fun NowPlayingSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp)
+                                        .tapScale(pressedScale = 0.90f)
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { onTogglePlay() }
                                         .testTag("np_play_pause_button"),
@@ -820,7 +967,9 @@ fun NowPlayingSheet(
 
                                 IconButton(
                                     onClick = onNext,
-                                    modifier = Modifier.testTag("np_next_button"),
+                                    modifier = Modifier
+                                        .tapScale(pressedScale = 0.80f)
+                                        .testTag("np_next_button"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.FastForward,
@@ -984,6 +1133,7 @@ fun NowPlayingSheet(
             }
         }
     }
+}
 }
 
 @Composable

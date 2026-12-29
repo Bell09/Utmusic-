@@ -68,6 +68,7 @@ fun VerticalNavRail(
             modifier = Modifier
                 .width(34.dp)
                 .height(48.dp)
+                .tapScale(pressedScale = 0.84f)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { onSelectSection(RailSection.SETTINGS) }
                 .testTag("nav_settings_button"),
@@ -97,11 +98,21 @@ fun VerticalNavRail(
                     animationSpec = tween(220),
                     label = "rail_color_$label",
                 )
+                val activeScale by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (active) 1.07f else 0.96f,
+                    animationSpec = utSpring(0.70f, 440f),
+                    label = "rail_scale_$label",
+                )
 
                 Box(
                     modifier = Modifier
                         .width(34.dp)
                         .height(56.dp)
+                        .tapScale(pressedScale = 0.86f)
+                        .graphicsLayer {
+                            scaleX = activeScale
+                            scaleY = activeScale
+                        }
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onSelectSection(section) }
                         .testTag("nav_${section.name.lowercase()}"),

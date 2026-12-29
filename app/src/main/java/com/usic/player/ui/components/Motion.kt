@@ -3,7 +3,7 @@ package com.usic.player.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -14,14 +14,24 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 
 val UtEasing = CubicBezierEasing(0.18f, 0.9f, 0.2f, 1f)
 
@@ -38,6 +48,59 @@ val UtBounceSpring = spring<Float>(
     dampingRatio = 0.72f,
     stiffness = 460f,
 )
+
+/**
+ * Non-consuming tactile press-scale animation that peeks PointerEventPass.Initial
+ * so it never interferes with clicks, long-presses, horizontal scrubs, or scrolling.
+ * Releases immediately back to 1f when the finger moves past touch slop.
+ */
+fun Modifier.tapScale(
+    pressedScale: Float = 0.95f,
+    pressedAlpha: Float = 1f,
+): Modifier = composed {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = if (pressed) {
+            spring(dampingRatio = 0.92f, stiffness = 900f)
+        } else {
+            spring(dampingRatio = 0.68f, stiffness = 460f)
+        },
+        label = "tap_scale",
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (pressed) pressedAlpha else 1f,
+        animationSpec = tween(durationMillis = if (pressed) 90 else 160, easing = UtEasing),
+        label = "tap_alpha",
+    )
+
+    this
+        .pointerInput(Unit) {
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val startPos = down.position
+                pressed = true
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val active = event.changes.firstOrNull { it.id == down.id }
+                        if (active == null || !active.pressed) break
+                        val dx = active.position.x - startPos.x
+                        val dy = active.position.y - startPos.y
+                        if (abs(dx) > slop || abs(dy) > slop) break
+                    }
+                } finally {
+                    pressed = false
+                }
+            }
+        }
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            this.alpha = alpha
+        }
+}
 
 /**
  * Animated in-app modal overlay with smooth scrim fade + spring slide/scale

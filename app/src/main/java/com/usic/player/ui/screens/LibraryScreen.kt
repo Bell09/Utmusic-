@@ -83,6 +83,7 @@ import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
 
@@ -467,6 +468,7 @@ fun LibraryScreen(
                     )
                     Column(
                         modifier = Modifier
+                            .tapScale(pressedScale = 0.90f)
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { onSelectTab(tab) }
                             .padding(vertical = 10.dp, horizontal = 4.dp)
@@ -941,6 +943,7 @@ private fun LibraryPlaylistCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .tapScale(pressedScale = 0.93f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.Transparent)
                 .combinedClickable(

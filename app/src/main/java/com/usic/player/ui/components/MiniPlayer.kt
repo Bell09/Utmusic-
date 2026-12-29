@@ -23,21 +23,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,12 +52,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
@@ -68,7 +74,6 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Composable
 fun MiniPlayer(
@@ -87,18 +92,27 @@ fun MiniPlayer(
 ) {
     val tokens = LocalUsicTokens.current
     val isDarkSurface = !tokens.isLight
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val skipThresholdPx = remember(density) { with(density) { 64.dp.toPx() } }
+    val expandThresholdPx = remember(density) { with(density) { 36.dp.toPx() } }
+    val axisLockSlopPx = remember(density) { with(density) { 6.dp.toPx() } }
+    val maxPullX = remember(density) { with(density) { 108.dp.toPx() } }
+    val maxPullY = remember(density) { with(density) { 46.dp.toPx() } }
+
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
+    var slideDirection by remember { mutableIntStateOf(1) } // 1 = next (left), -1 = prev (right)
 
     val animDragX by animateFloatAsState(
         targetValue = dragX,
-        animationSpec = if (isDragging) tween(0) else utSpring(0.8f, 420f),
+        animationSpec = if (isDragging) tween(0) else utSpring(0.76f, 460f),
         label = "mini_drag_x",
     )
     val animDragY by animateFloatAsState(
         targetValue = dragY,
-        animationSpec = if (isDragging) tween(0) else utSpring(0.8f, 420f),
+        animationSpec = if (isDragging) tween(0) else utSpring(0.78f, 440f),
         label = "mini_drag_y",
     )
     val smoothProgress by animateFloatAsState(
@@ -170,36 +184,104 @@ fun MiniPlayer(
         modifier = modifier
             .fillMaxWidth()
             .height(68.dp)
-            .offset { IntOffset(0, animDragY.coerceIn(-48f, 0f).roundToInt()) }
+            .tapScale(pressedScale = 0.975f)
+            .graphicsLayer {
+                translationY = animDragY.coerceIn(-maxPullY, 0f)
+                val upFrac = (-animDragY / expandThresholdPx).coerceIn(0f, 1.3f)
+                val sideFrac = (abs(animDragX) / skipThresholdPx).coerceIn(0f, 1.2f)
+                val s = 1f + upFrac * 0.025f - sideFrac * 0.018f
+                scaleX = s
+                scaleY = s
+                rotationZ = (animDragX / skipThresholdPx).coerceIn(-1.4f, 1.4f) * 1.4f
+            }
             .clip(pillShape)
             .hazeEffect(state = hazeState, style = glassStyle)
             .border(1.dp, glassBorder, pillShape)
-            .pointerInput(track.id) {
+            .pointerInput(track.id, skipThresholdPx, expandThresholdPx, axisLockSlopPx) {
+                val velocityTracker = VelocityTracker()
+                var rawX = 0f
+                var rawY = 0f
+                var lockAxis = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
+                var hapticFired = false
+
                 detectDragGestures(
-                    onDragStart = { isDragging = true },
+                    onDragStart = {
+                        isDragging = true
+                        velocityTracker.resetTracking()
+                        rawX = 0f
+                        rawY = 0f
+                        lockAxis = 0
+                        hapticFired = false
+                    },
                     onDragEnd = {
+                        val velocity = velocityTracker.calculateVelocity()
                         isDragging = false
-                        if (dragY < -42f) {
-                            onExpand()
-                        } else if (dragX < -90f) {
-                            onNext()
-                        } else if (dragX > 90f) {
-                            onPrev()
+                        when (lockAxis) {
+                            2 -> {
+                                if (dragY < -expandThresholdPx || velocity.y < -520f) {
+                                    onExpand()
+                                }
+                            }
+                            1 -> {
+                                if (dragX < -skipThresholdPx || velocity.x < -550f) {
+                                    slideDirection = 1
+                                    onNext()
+                                } else if (dragX > skipThresholdPx || velocity.x > 550f) {
+                                    slideDirection = -1
+                                    onPrev()
+                                }
+                            }
                         }
                         dragX = 0f
                         dragY = 0f
+                        lockAxis = 0
                     },
                     onDragCancel = {
                         isDragging = false
                         dragX = 0f
                         dragY = 0f
+                        lockAxis = 0
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        if (abs(dragX + dragAmount.x) >= abs(dragY + dragAmount.y)) {
-                            dragX += dragAmount.x * 0.7f
-                        } else {
-                            dragY = (dragY + dragAmount.y * 0.7f).coerceAtMost(0f)
+                        rawX += dragAmount.x
+                        rawY += dragAmount.y
+                        velocityTracker.addPosition(change.uptimeMillis, Offset(rawX, rawY))
+
+                        if (lockAxis == 0 && (abs(rawX) > axisLockSlopPx || abs(rawY) > axisLockSlopPx)) {
+                            lockAxis = if (abs(rawX) >= abs(rawY)) 1 else 2
+                        }
+
+                        when (lockAxis) {
+                            1 -> {
+                                // Smooth rubber-band damping past threshold so horizontal skip feels elastic
+                                val damped = if (abs(rawX) <= maxPullX) rawX
+                                else {
+                                    val sign = if (rawX >= 0f) 1f else -1f
+                                    sign * (maxPullX + (abs(rawX) - maxPullX) * 0.22f)
+                                }
+                                dragX = damped
+                                dragY = 0f
+                                if (!hapticFired && abs(dragX) >= skipThresholdPx) {
+                                    hapticFired = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (hapticFired && abs(dragX) < skipThresholdPx * 0.85f) {
+                                    hapticFired = false
+                                }
+                            }
+                            2 -> {
+                                val upRaw = rawY.coerceAtMost(0f)
+                                val dampedUp = if (abs(upRaw) <= maxPullY) upRaw
+                                else -(maxPullY + (abs(upRaw) - maxPullY) * 0.20f)
+                                dragY = dampedUp
+                                dragX = 0f
+                                if (!hapticFired && dragY <= -expandThresholdPx) {
+                                    hapticFired = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (hapticFired && dragY > -expandThresholdPx * 0.82f) {
+                                    hapticFired = false
+                                }
+                            }
                         }
                     },
                 )
@@ -247,15 +329,81 @@ fun MiniPlayer(
             }
         }
 
-        // Subtle drag handle
+        // Swipe-right indicator (Previous track)
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 12.dp)
+                .graphicsLayer {
+                    val p = (animDragX / skipThresholdPx).coerceIn(0f, 1f)
+                    alpha = p
+                    val s = 0.65f + p * 0.45f
+                    scaleX = s
+                    scaleY = s
+                    translationX = -10.dp.toPx() * (1f - p)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipPrevious,
+                contentDescription = null,
+                tint = tipHighlight,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        // Swipe-left indicator (Next track)
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 14.dp)
+                .graphicsLayer {
+                    val p = (-animDragX / skipThresholdPx).coerceIn(0f, 1f)
+                    alpha = p
+                    val s = 0.65f + p * 0.45f
+                    scaleX = s
+                    scaleY = s
+                    translationX = 10.dp.toPx() * (1f - p)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = null,
+                tint = tipHighlight,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        // Swipe-up indicator pill + subtle chevron hint
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 5.dp)
+                .graphicsLayer {
+                    val p = (-animDragY / expandThresholdPx).coerceIn(0f, 1f)
+                    scaleX = 1f + p * 0.55f
+                    scaleY = 1f + p * 0.35f
+                    alpha = (0.18f + p * 0.68f).coerceIn(0.18f, 0.86f)
+                }
                 .width(26.dp)
                 .height(2.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(tokens.text.copy(alpha = 0.14f)),
+                .background(tokens.text),
+        )
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowUp,
+            contentDescription = null,
+            tint = tipHighlight,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 1.dp)
+                .size(16.dp)
+                .graphicsLayer {
+                    val p = (-animDragY / expandThresholdPx).coerceIn(0f, 1f)
+                    alpha = p * 0.90f
+                    translationY = (1f - p) * 6.dp.toPx() - p * 2.dp.toPx()
+                },
         )
 
         Row(
@@ -263,8 +411,8 @@ fun MiniPlayer(
                 .fillMaxSize()
                 .padding(start = 12.dp, end = 6.dp, bottom = 2.dp)
                 .graphicsLayer {
-                    translationX = animDragX * 0.45f
-                    alpha = (1f - abs(animDragX) / 360f).coerceIn(0.45f, 1f)
+                    translationX = animDragX * 0.52f
+                    alpha = (1f - abs(animDragX) / (skipThresholdPx * 2.4f)).coerceIn(0.42f, 1f)
                 },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -273,8 +421,9 @@ fun MiniPlayer(
                 targetState = track,
                 contentKey = { it.id },
                 transitionSpec = {
-                    (fadeIn(UtQuickTween) + slideInHorizontally { it / 4 }) togetherWith
-                        (fadeOut(tween(150)) + slideOutHorizontally { -it / 4 })
+                    val dir = slideDirection
+                    (fadeIn(UtQuickTween) + slideInHorizontally { dir * (it / 3) }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally { -dir * (it / 3) })
                 },
                 modifier = Modifier.weight(1f),
                 label = "mini_track_switch",
@@ -317,7 +466,9 @@ fun MiniPlayer(
 
             IconButton(
                 onClick = onTogglePlay,
-                modifier = Modifier.testTag("mini_player_toggle_play"),
+                modifier = Modifier
+                    .tapScale(pressedScale = 0.84f)
+                    .testTag("mini_player_toggle_play"),
             ) {
                 AnimatedContent(
                     targetState = isPlaying,

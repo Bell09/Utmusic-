@@ -362,11 +362,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             downloadManager.state.collect { dl ->
+                val (count, bytes) = withContext(Dispatchers.IO) {
+                    audioCache.cacheCount() to audioCache.cacheBytes()
+                }
                 _uiState.update {
                     it.copy(
                         downloads = dl,
-                        audioCacheCount = audioCache.cacheCount(),
-                        audioCacheBytes = audioCache.cacheBytes(),
+                        audioCacheCount = count,
+                        audioCacheBytes = bytes,
                     )
                 }
             }
@@ -438,7 +441,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         durationMs = current.durationMs,
                     )
                 }
-                val cachedFile = audioCache.findFile(current.id)
+                val cachedFile = withContext(Dispatchers.IO) { audioCache.findFile(current.id) }
                 when {
                     cachedFile != null -> audioEngine.loadTrack(
                         track = current,
@@ -465,7 +468,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             loadMusicFeed()
-            checkForUpdates(silent = true)
+            launch {
+                delay(5_000L)
+                checkForUpdates(silent = true)
+            }
         }
 
         startClockLoop()

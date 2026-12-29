@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -80,6 +81,7 @@ import com.usic.player.model.EqualizerMode
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
+import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalUsicTokens
 import kotlin.math.abs
 import kotlin.math.max
@@ -96,6 +98,79 @@ fun EqualizerModal(
     onDismiss: () -> Unit,
 ) {
     val tokens = LocalUsicTokens.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.94f)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (tokens.isLight) Color(0xFFF6F7FB) else Color(0xFF0E1016))
+            .border(1.dp, tokens.cardBorder, RoundedCornerShape(24.dp))
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp)
+            .testTag("equalizer_modal"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        EqualizerControlsBody(
+            eq = eq,
+            isPlaying = isPlaying,
+            spectrumProvider = spectrumProvider,
+            accent = accent,
+            onUpdateEq = onUpdateEq,
+            onDismiss = onDismiss,
+            embedded = false,
+        )
+    }
+}
+
+@Composable
+fun InlineEqualizerPanel(
+    eq: EqSettings,
+    isPlaying: Boolean,
+    spectrumProvider: () -> FloatArray,
+    accent: Color,
+    secondaryColor: Color = accent,
+    onUpdateEq: (EqSettings) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .testTag("inline_equalizer_panel"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        EqualizerControlsBody(
+            eq = eq,
+            isPlaying = isPlaying,
+            spectrumProvider = spectrumProvider,
+            accent = accent,
+            secondaryColor = secondaryColor,
+            onUpdateEq = onUpdateEq,
+            onDismiss = onClose,
+            embedded = true,
+        )
+    }
+}
+
+@Composable
+private fun EqualizerControlsBody(
+    eq: EqSettings,
+    isPlaying: Boolean,
+    spectrumProvider: () -> FloatArray,
+    accent: Color,
+    secondaryColor: Color = accent,
+    onUpdateEq: (EqSettings) -> Unit,
+    onDismiss: () -> Unit,
+    embedded: Boolean,
+) {
+    val tokens = LocalUsicTokens.current
+    val headingColor = if (embedded) lerp(Color.White, accent, 0.22f) else tokens.textHeading
+    val bodyTextColor = if (embedded) lerp(Color.White, secondaryColor, 0.16f).copy(alpha = 0.90f) else tokens.text
+    val mutedColor = if (embedded) lerp(Color.White, secondaryColor, 0.24f).copy(alpha = 0.64f) else tokens.textMuted
+    val cardBgColor = if (embedded) Color.Transparent else tokens.cardBg
+    val cardBorderColor = if (embedded) lerp(Color.White, accent, 0.35f).copy(alpha = 0.22f) else tokens.cardBorder
+    val onAccentColor = if (embedded) lerp(Color.White, accent, 0.14f) else tokens.textOnAccent
     val effectiveBands = remember(eq.bands, eq.mode, eq.toneX, eq.toneY, eq.focused) {
         if (eq.mode == EqualizerMode.DYNAMIC) {
             computeToneBands(eq.toneX, eq.toneY, eq.focused)
@@ -104,202 +179,230 @@ fun EqualizerModal(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth(0.94f)
-            .clip(RoundedCornerShape(24.dp))
-                .background(if (tokens.isLight) Color(0xFFF6F7FB) else Color(0xFF0E1016))
-                .border(1.dp, tokens.cardBorder, RoundedCornerShape(24.dp))
-                .verticalScroll(rememberScrollState())
-                .padding(18.dp)
-                .testTag("equalizer_modal"),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Equalizer",
-                        color = tokens.textHeading,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Text(
-                        text = when {
-                            !eq.enabled -> "Bypassed"
-                            eq.mode == EqualizerMode.DYNAMIC -> "Dynamic tone · ${if (eq.focused) "Focused" else "Broad"}"
-                            else -> "Preset: ${eq.preset}"
-                        },
-                        color = tokens.textMuted,
-                        fontSize = 11.5.sp,
-                    )
-                }
-                Switch(
-                    checked = eq.enabled,
-                    onCheckedChange = { onUpdateEq(eq.copy(enabled = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent),
-                    modifier = Modifier.testTag("eq_enable_switch"),
-                )
-                IconButton(
-                    onClick = {
-                        onUpdateEq(EqSettings(enabled = eq.enabled, mode = eq.mode, preset = "Flat"))
-                    },
-                    modifier = Modifier.testTag("eq_reset_button"),
-                ) {
-                    Icon(Icons.Rounded.Refresh, "Reset EQ", tint = tokens.textMuted)
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("eq_close_button"),
-                ) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.cd_close), tint = tokens.text)
-                }
-            }
-
-            // Real-time audio spectrum + EQ response curve visualizer
-            RealTimeEqVisualizer(
-                bandsDb = effectiveBands,
-                eqEnabled = eq.enabled,
-                isPlaying = isPlaying,
-                spectrumProvider = spectrumProvider,
-                accent = accent,
-                secondaryAccent = tokens.textHeading,
-                isLight = tokens.isLight,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(148.dp)
-                    .testTag("eq_live_visualizer"),
+    // Header
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Equalizer",
+                color = headingColor,
+                fontSize = if (embedded) 22.sp else 21.sp,
+                fontWeight = FontWeight.ExtraBold,
             )
-
-            // Dynamic / Manual segmented switch
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (tokens.isLight) Color.Black.copy(0.06f) else Color.White.copy(0.06f))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf(EqualizerMode.MANUAL to "Manual", EqualizerMode.DYNAMIC to "Dynamic").forEach { (mode, label) ->
-                    val active = eq.mode == mode
-                    val segBg by animateColorAsState(
-                        targetValue = if (active) accent else Color.Transparent,
-                        animationSpec = UtColorTween,
-                        label = "eq_seg_bg",
-                    )
-                    val segText by animateColorAsState(
-                        targetValue = if (active) tokens.textOnAccent else tokens.textMuted,
-                        animationSpec = UtColorTween,
-                        label = "eq_seg_text",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(segBg)
-                            .clickable { onUpdateEq(eq.copy(mode = mode)) }
-                            .testTag("eq_mode_${mode.name.lowercase()}"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            color = segText,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
-
-            // Preset selector chips (works from both Manual & Dynamic — switches to Manual with applied curve)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EQ_PRESETS.forEach { (name, vals) ->
-                    val active = eq.mode == EqualizerMode.MANUAL && eq.preset == name
-                    val chipBg by animateColorAsState(
-                        targetValue = if (active) accent
-                        else if (tokens.isLight) Color.Black.copy(0.06f)
-                        else Color.White.copy(0.08f),
-                        animationSpec = UtColorTween,
-                        label = "eq_chip_bg",
-                    )
-                    val chipBorder by animateColorAsState(
-                        targetValue = if (active) accent else Color.White.copy(alpha = if (tokens.isLight) 0.08f else 0.12f),
-                        animationSpec = UtColorTween,
-                        label = "eq_chip_border",
-                    )
-                    val chipText by animateColorAsState(
-                        targetValue = if (active) tokens.textOnAccent else tokens.text,
-                        animationSpec = UtColorTween,
-                        label = "eq_chip_text",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(chipBg)
-                            .border(
-                                1.dp,
-                                chipBorder,
-                                RoundedCornerShape(18.dp),
-                            )
-                            .clickable {
-                                onUpdateEq(
-                                    eq.copy(
-                                        enabled = true,
-                                        mode = EqualizerMode.MANUAL,
-                                        preset = name,
-                                        bands = vals,
-                                    ),
-                                )
-                            }
-                            .padding(horizontal = 13.dp, vertical = 9.dp)
-                            .testTag("eq_preset_${name.lowercase().replace(' ', '_')}"),
-                    ) {
-                        Text(
-                            text = name,
-                            color = chipText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-
-            AnimatedContent(
-                targetState = eq.mode,
-                transitionSpec = {
-                    (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = UtEasing))) togetherWith
-                        (fadeOut(tween(150)) + scaleOut(targetScale = 0.96f))
+            Text(
+                text = when {
+                    !eq.enabled -> "Bypassed"
+                    eq.mode == EqualizerMode.DYNAMIC -> "Dynamic tone · ${if (eq.focused) "Focused" else "Broad"}"
+                    else -> "Preset: ${eq.preset}"
                 },
-                label = "eq_mode_body",
-            ) { currentMode ->
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                color = mutedColor,
+                fontSize = 11.5.sp,
+            )
+        }
+        Switch(
+            checked = eq.enabled,
+            onCheckedChange = { onUpdateEq(eq.copy(enabled = it)) },
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent),
+            modifier = Modifier
+                .tapScale(pressedScale = 0.92f)
+                .testTag("eq_enable_switch"),
+        )
+        IconButton(
+            onClick = {
+                onUpdateEq(EqSettings(enabled = eq.enabled, mode = eq.mode, preset = "Flat"))
+            },
+            modifier = Modifier
+                .tapScale(pressedScale = 0.84f)
+                .testTag("eq_reset_button"),
+        ) {
+            Icon(Icons.Rounded.Refresh, "Reset EQ", tint = mutedColor)
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+                .tapScale(pressedScale = 0.84f)
+                .testTag("eq_close_button"),
+        ) {
+            Icon(Icons.Rounded.Close, stringResource(R.string.cd_close), tint = headingColor)
+        }
+    }
+
+    // Real-time audio spectrum + EQ response curve visualizer
+    RealTimeEqVisualizer(
+        bandsDb = effectiveBands,
+        eqEnabled = eq.enabled,
+        isPlaying = isPlaying,
+        spectrumProvider = spectrumProvider,
+        accent = accent,
+        secondaryAccent = if (embedded) lerp(Color.White, secondaryColor, 0.36f) else headingColor,
+        isLight = if (embedded) false else tokens.isLight,
+        transparent = embedded,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (embedded) 128.dp else 148.dp)
+            .testTag("eq_live_visualizer"),
+    )
+
+    // Dynamic / Manual segmented switch
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (embedded) Color.White.copy(alpha = 0.05f)
+                else if (tokens.isLight) Color.Black.copy(0.06f)
+                else Color.White.copy(0.08f),
+            )
+            .then(
+                if (embedded) Modifier.border(1.dp, cardBorderColor, RoundedCornerShape(12.dp))
+                else Modifier,
+            )
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(EqualizerMode.MANUAL to "Manual", EqualizerMode.DYNAMIC to "Dynamic").forEach { (mode, label) ->
+            val active = eq.mode == mode
+            val segBg by animateColorAsState(
+                targetValue = when {
+                    active && embedded -> accent.copy(alpha = 0.28f)
+                    active -> accent
+                    else -> Color.Transparent
+                },
+                animationSpec = UtColorTween,
+                label = "eq_seg_bg",
+            )
+            val segBorder by animateColorAsState(
+                targetValue = if (active && embedded) accent.copy(alpha = 0.55f) else Color.Transparent,
+                animationSpec = UtColorTween,
+                label = "eq_seg_border",
+            )
+            val segText by animateColorAsState(
+                targetValue = if (active) onAccentColor else mutedColor,
+                animationSpec = UtColorTween,
+                label = "eq_seg_text",
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .tapScale(pressedScale = 0.94f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(segBg)
+                    .then(
+                        if (embedded) Modifier.border(1.dp, segBorder, RoundedCornerShape(9.dp))
+                        else Modifier,
+                    )
+                    .clickable { onUpdateEq(eq.copy(mode = mode)) }
+                    .testTag("eq_mode_${mode.name.lowercase()}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = segText,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+
+    // Preset selector chips (works from both Manual & Dynamic — switches to Manual with applied curve)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        EQ_PRESETS.forEach { (name, vals) ->
+            val active = eq.mode == EqualizerMode.MANUAL && eq.preset == name
+            val chipBg by animateColorAsState(
+                targetValue = when {
+                    active && embedded -> accent.copy(alpha = 0.28f)
+                    active -> accent
+                    embedded -> Color.White.copy(alpha = 0.04f)
+                    tokens.isLight -> Color.Black.copy(0.06f)
+                    else -> Color.White.copy(0.10f)
+                },
+                animationSpec = UtColorTween,
+                label = "eq_chip_bg",
+            )
+            val chipBorder by animateColorAsState(
+                targetValue = when {
+                    active && embedded -> accent.copy(alpha = 0.65f)
+                    active -> accent
+                    embedded -> cardBorderColor
+                    else -> Color.White.copy(alpha = if (tokens.isLight) 0.08f else 0.14f)
+                },
+                animationSpec = UtColorTween,
+                label = "eq_chip_border",
+            )
+            val chipText by animateColorAsState(
+                targetValue = if (active) onAccentColor else bodyTextColor,
+                animationSpec = UtColorTween,
+                label = "eq_chip_text",
+            )
+            Box(
+                modifier = Modifier
+                    .tapScale(pressedScale = 0.92f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(chipBg)
+                    .border(
+                        1.dp,
+                        chipBorder,
+                        RoundedCornerShape(18.dp),
+                    )
+                    .clickable {
+                        onUpdateEq(
+                            eq.copy(
+                                enabled = true,
+                                mode = EqualizerMode.MANUAL,
+                                preset = name,
+                                bands = vals,
+                            ),
+                        )
+                    }
+                    .padding(horizontal = 13.dp, vertical = 8.dp)
+                    .testTag("eq_preset_${name.lowercase().replace(' ', '_')}"),
+            ) {
+                Text(
+                    text = name,
+                    color = chipText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+
+    AnimatedContent(
+        targetState = eq.mode,
+        transitionSpec = {
+            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = UtEasing))) togetherWith
+                (fadeOut(tween(150)) + scaleOut(targetScale = 0.96f))
+        },
+        label = "eq_mode_body",
+    ) { currentMode ->
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (currentMode == EqualizerMode.MANUAL) {
                 // Custom 7-band vertical faders
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "Custom frequencies",
-                        color = tokens.text,
+                        color = bodyTextColor,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = "Double-tap band to reset",
-                        color = tokens.textMuted,
+                        color = mutedColor,
                         fontSize = 11.sp,
                     )
                 }
@@ -307,7 +410,7 @@ fun EqualizerModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(196.dp),
+                        .height(if (embedded) 172.dp else 196.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -318,8 +421,8 @@ fun EqualizerModal(
                             valueDb = bandVal,
                             enabled = eq.enabled,
                             accent = accent,
-                            labelColor = tokens.textMuted,
-                            valueColor = if (eq.enabled) tokens.textHeading else tokens.textMuted,
+                            labelColor = mutedColor,
+                            valueColor = if (eq.enabled) headingColor else mutedColor,
                             onValueChange = { nextVal ->
                                 val next = eq.bands.toMutableList()
                                 while (next.size < 7) next.add(0f)
@@ -337,10 +440,14 @@ fun EqualizerModal(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1.45f)
+                        .aspectRatio(if (embedded) 1.75f else 1.45f)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(if (tokens.isLight) Color.Black.copy(0.06f) else Color.Black.copy(0.45f))
-                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(18.dp))
+                        .background(
+                            if (embedded) Color.Transparent
+                            else if (tokens.isLight) Color.Black.copy(0.06f)
+                            else Color.Black.copy(0.36f),
+                        )
+                        .border(1.dp, cardBorderColor, RoundedCornerShape(18.dp))
                         .pointerInput(eq.focused, eq.enabled) {
                             detectTapGestures { offset ->
                                 val tx = ((offset.x / size.width.toFloat()) * 2f - 1f).coerceIn(-1f, 1f)
@@ -361,8 +468,8 @@ fun EqualizerModal(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = size.width / 2f
                         val cy = size.height / 2f
-                        drawLine(tokens.textMuted.copy(0.22f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 2f)
-                        drawLine(tokens.textMuted.copy(0.22f), Offset(0f, cy), Offset(size.width, cy), strokeWidth = 2f)
+                        drawLine(mutedColor.copy(0.24f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 2f)
+                        drawLine(mutedColor.copy(0.24f), Offset(0f, cy), Offset(size.width, cy), strokeWidth = 2f)
 
                         val px = ((eq.toneX + 1f) / 2f) * size.width
                         val py = ((1f - eq.toneY) / 2f) * size.height
@@ -378,10 +485,10 @@ fun EqualizerModal(
                         drawCircle(color = accent, radius = 15f, center = Offset(px, py))
                         drawCircle(color = Color.White, radius = 6.5f, center = Offset(px, py))
                     }
-                    Text("Mid-Forward", color = tokens.textMuted, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
-                    Text("Scooped", color = tokens.textMuted, fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
-                    Text("Warm", color = tokens.textMuted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp))
-                    Text("Bright", color = tokens.textMuted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
+                    Text("Mid-Forward", color = mutedColor, fontSize = 11.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
+                    Text("Scooped", color = mutedColor, fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+                    Text("Warm", color = mutedColor, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp))
+                    Text("Bright", color = mutedColor, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
                 }
 
                 // Broad / Focused curve shape toggle
@@ -392,24 +499,25 @@ fun EqualizerModal(
                     listOf(false to "Broad", true to "Focused").forEach { (isFocused, label) ->
                         val active = eq.focused == isFocused
                         val curveBg by animateColorAsState(
-                            targetValue = if (active) accent.copy(0.2f) else tokens.cardBg,
+                            targetValue = if (active) accent.copy(0.22f) else cardBgColor,
                             animationSpec = UtColorTween,
                             label = "eq_curve_bg",
                         )
                         val curveBorder by animateColorAsState(
-                            targetValue = if (active) accent else tokens.cardBorder,
+                            targetValue = if (active) accent else cardBorderColor,
                             animationSpec = UtColorTween,
                             label = "eq_curve_border",
                         )
                         val curveText by animateColorAsState(
-                            targetValue = if (active) accent else tokens.text,
+                            targetValue = if (active) accent else bodyTextColor,
                             animationSpec = UtColorTween,
                             label = "eq_curve_text",
                         )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(44.dp)
+                                .tapScale(pressedScale = 0.94f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(curveBg)
                                 .border(1.dp, curveBorder, RoundedCornerShape(12.dp))
@@ -424,32 +532,31 @@ fun EqualizerModal(
                     }
                 }
             }
-                }
-            }
-
-            // L/R Balance slider (wired to SpectrumAudioProcessor in real time)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("L / R Balance", color = tokens.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                    val balText = when {
-                        abs(eq.balance) < 0.05f -> "Center"
-                        eq.balance < 0f -> "L ${(-eq.balance * 100).roundToInt()}%"
-                        else -> "R ${(eq.balance * 100).roundToInt()}%"
-                    }
-                    Text(balText, color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                }
-                Slider(
-                    value = eq.balance,
-                    onValueChange = { onUpdateEq(eq.copy(balance = it.coerceIn(-1f, 1f))) },
-                    valueRange = -1f..1f,
-                    colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
-                    modifier = Modifier.testTag("eq_balance_slider"),
-                )
-            }
         }
+    }
+
+    // L/R Balance slider (wired to SpectrumAudioProcessor in real time)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("L / R Balance", color = bodyTextColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            val balText = when {
+                abs(eq.balance) < 0.05f -> "Center"
+                eq.balance < 0f -> "L ${(-eq.balance * 100).roundToInt()}%"
+                else -> "R ${(eq.balance * 100).roundToInt()}%"
+            }
+            Text(balText, color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = eq.balance,
+            onValueChange = { onUpdateEq(eq.copy(balance = it.coerceIn(-1f, 1f))) },
+            valueRange = -1f..1f,
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+            modifier = Modifier.testTag("eq_balance_slider"),
+        )
+    }
 }
 
 @Composable
@@ -461,6 +568,7 @@ private fun RealTimeEqVisualizer(
     accent: Color,
     secondaryAccent: Color,
     isLight: Boolean,
+    transparent: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val barCount = SpectrumAudioProcessor.BAR_COUNT
@@ -495,8 +603,16 @@ private fun RealTimeEqVisualizer(
     }
 
     val curveColor = if (eqEnabled) accent else secondaryAccent.copy(alpha = 0.45f)
-    val bgColor = if (isLight) Color.Black.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.48f)
-    val gridColor = if (isLight) Color.Black.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.10f)
+    val bgColor = when {
+        transparent -> Color.Transparent
+        isLight -> Color.Black.copy(alpha = 0.06f)
+        else -> Color.Black.copy(alpha = 0.48f)
+    }
+    val gridColor = when {
+        transparent -> lerp(Color.White, accent, 0.30f).copy(alpha = 0.18f)
+        isLight -> Color.Black.copy(alpha = 0.09f)
+        else -> Color.White.copy(alpha = 0.10f)
+    }
 
     Box(
         modifier = modifier
@@ -609,7 +725,7 @@ private fun RealTimeEqVisualizer(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.38f))
+                    .background(if (transparent) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.38f))
                     .padding(horizontal = 7.dp, vertical = 3.dp),
             ) {
                 Box(

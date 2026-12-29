@@ -19,35 +19,38 @@ import com.usic.player.data.ytm.YouTubeAuthManager
  * audio cache + download managers, and scrobble manager between the UI
  * ViewModel, [com.usic.player.audio.UtmusicPlaybackService], and
  * [com.usic.player.data.download.AudioDownloadService].
+ *
+ * Heavy singletons are lazily initialized off the cold-start Application.onCreate()
+ * path so the first UI frame appears significantly faster.
  */
 class UtmusicApplication : Application(), ImageLoaderFactory {
-    lateinit var ytmAuthManager: YouTubeAuthManager
-        private set
+    val ytmAuthManager: YouTubeAuthManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        YouTubeAuthManager(this)
+    }
 
-    lateinit var audioEngine: UsicAudioEngine
-        private set
+    val audioEngine: UsicAudioEngine by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        UsicAudioEngine(this)
+    }
 
-    lateinit var lyricsRepository: LyricsRepository
-        private set
+    val lyricsRepository: LyricsRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        LyricsRepository(this)
+    }
 
-    lateinit var audioCache: AudioCacheManager
-        private set
+    val audioCache: AudioCacheManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AudioCacheManager(this)
+    }
 
-    lateinit var downloadManager: DownloadManager
-        private set
+    val downloadManager: DownloadManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DownloadManager(this, audioCache)
+    }
 
-    lateinit var scrobbleManager: ScrobbleManager
-        private set
+    val scrobbleManager: ScrobbleManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ScrobbleManager(this)
+    }
 
     override fun onCreate() {
         super.onCreate()
         AppHttpClient.init(cacheDir)
-        ytmAuthManager = YouTubeAuthManager(this)
-        audioEngine = UsicAudioEngine(this)
-        lyricsRepository = LyricsRepository(this)
-        audioCache = AudioCacheManager(this)
-        downloadManager = DownloadManager(this, audioCache)
-        scrobbleManager = ScrobbleManager(this)
     }
 
     override fun newImageLoader(): ImageLoader {
