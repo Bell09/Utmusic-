@@ -28,6 +28,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -80,9 +82,13 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -121,8 +127,10 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -153,7 +161,9 @@ import com.usic.player.ui.theme.GradientPalette
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 private enum class NowPlayingTab { ART, LYRICS, QUEUE }
 
@@ -229,16 +239,34 @@ fun NowPlayingSheet(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showAddPlaylistMenu by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var showArtPeekMenu by remember { mutableStateOf(false) }
+    var isArtPressed by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val dismissThresholdPx = remember(density) { with(density) { 104.dp.toPx() } }
     val dismissOffset = remember { Animatable(0f) }
     val dismissScope = rememberCoroutineScope()
     var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 800.dp.toPx() }) }
     var isCollapsing by remember { mutableStateOf(false) }
     val dragShape = remember { RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp) }
+
+    // Cover-art horizontal swipe-to-skip state
+    val artSkipThresholdPx = remember(density) { with(density) { 76.dp.toPx() } }
+    val artDragX = remember { Animatable(0f) }
+    var artContainerWidthPx by remember { mutableFloatStateOf(with(density) { 290.dp.toPx() }) }
+    var isSkippingArt by remember { mutableStateOf(false) }
+    var pendingArtDirection by remember { mutableIntStateOf(0) } // 1 = next (swiped left), -1 = prev (swiped right)
+    var artThresholdHapticFired by remember { mutableStateOf(false) }
+
+    LaunchedEffect(track.id) {
+        if (pendingArtDirection != 0) {
+            delay(360L)
+            pendingArtDirection = 0
+        }
+    }
 
     val animateCollapse: (Float) -> Unit = remember(onCollapse) {
         { initialVelocity ->
@@ -259,6 +287,7 @@ fun NowPlayingSheet(
 
     BackHandler {
         when {
+            showArtPeekMenu -> showArtPeekMenu = false
             innerTab != NowPlayingTab.ART -> innerTab = NowPlayingTab.ART
             showInlineEq -> showInlineEq = false
             else -> animateCollapse(0f)
@@ -744,14 +773,139 @@ fun NowPlayingSheet(
                                         modifier = Modifier.fillMaxSize(),
                                         horizontalAlignment = Alignment.Start,
                                     ) {
-                                        // Flexible centered artwork
+                                        // Flexible centered artwork with swipe-to-skip & long-press peek gestures
+                                        val artPressScale by animateFloatAsState(
+                                            targetValue = if (isArtPressed) 0.955f else 1f,
+                                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+                                            label = "np_art_press_scale",
+                                        )
+                                        val swipeNextAction: (Float) -> Unit = { velocityX ->
+                                            if (!isSkippingArt) {
+                                                isSkippingArt = true
+                                                pendingArtDirection = 1
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                dismissScope.launch {
+                                                    artDragX.animateTo(
+                                                        targetValue = -(artContainerWidthPx * 1.18f),
+                                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+                                                        initialVelocity = velocityX.coerceIn(-4500f, 0f),
+                                                    )
+                                                    onNext()
+                                                    artDragX.snapTo(0f)
+                                                    isSkippingArt = false
+                                                }
+                                            }
+                                        }
+                                        val swipePrevAction: (Float) -> Unit = { velocityX ->
+                                            if (!isSkippingArt) {
+                                                isSkippingArt = true
+                                                pendingArtDirection = -1
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                dismissScope.launch {
+                                                    artDragX.animateTo(
+                                                        targetValue = artContainerWidthPx * 1.18f,
+                                                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+                                                        initialVelocity = velocityX.coerceIn(0f, 4500f),
+                                                    )
+                                                    onPrev()
+                                                    artDragX.snapTo(0f)
+                                                    isSkippingArt = false
+                                                }
+                                            }
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxWidth()
+                                                .onSizeChanged { if (it.width > 0) artContainerWidthPx = it.width.toFloat() }
                                                 .padding(vertical = 8.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
+                                            // Directional peek badge behind artwork while dragging horizontally
+                                            val currentDragX = artDragX.value
+                                            val dragProgress = (abs(currentDragX) / artSkipThresholdPx.coerceAtLeast(1f)).coerceIn(0f, 1.25f)
+                                            if (currentDragX > 10f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterStart)
+                                                        .padding(start = 6.dp)
+                                                        .graphicsLayer {
+                                                            alpha = (dragProgress * 0.92f).coerceIn(0f, 1f)
+                                                            val s = 0.82f + dragProgress.coerceAtMost(1f) * 0.22f
+                                                            scaleX = s
+                                                            scaleY = s
+                                                            translationX = (dragProgress - 1f) * 10.dp.toPx()
+                                                        }
+                                                        .clip(RoundedCornerShape(20.dp))
+                                                        .background(
+                                                            if (dragProgress >= 1f) primaryColor.copy(alpha = 0.30f)
+                                                            else Color.White.copy(alpha = 0.14f),
+                                                        )
+                                                        .border(
+                                                            1.dp,
+                                                            Color.White.copy(alpha = if (dragProgress >= 1f) 0.42f else 0.18f),
+                                                            RoundedCornerShape(20.dp),
+                                                        )
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.SkipPrevious,
+                                                            contentDescription = "Previous track",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(24.dp),
+                                                        )
+                                                        Text(
+                                                            text = "Prev",
+                                                            color = Color.White.copy(alpha = 0.90f),
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        )
+                                                    }
+                                                }
+                                            } else if (currentDragX < -10f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterEnd)
+                                                        .padding(end = 6.dp)
+                                                        .graphicsLayer {
+                                                            alpha = (dragProgress * 0.92f).coerceIn(0f, 1f)
+                                                            val s = 0.82f + dragProgress.coerceAtMost(1f) * 0.22f
+                                                            scaleX = s
+                                                            scaleY = s
+                                                            translationX = (1f - dragProgress) * 10.dp.toPx()
+                                                        }
+                                                        .clip(RoundedCornerShape(20.dp))
+                                                        .background(
+                                                            if (dragProgress >= 1f) primaryColor.copy(alpha = 0.30f)
+                                                            else Color.White.copy(alpha = 0.14f),
+                                                        )
+                                                        .border(
+                                                            1.dp,
+                                                            Color.White.copy(alpha = if (dragProgress >= 1f) 0.42f else 0.18f),
+                                                            RoundedCornerShape(20.dp),
+                                                        )
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.SkipNext,
+                                                            contentDescription = "Next track",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(24.dp),
+                                                        )
+                                                        Text(
+                                                            text = "Next",
+                                                            color = Color.White.copy(alpha = 0.90f),
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        )
+                                                    }
+                                                }
+                                            }
+
                                             Box(
                                                 modifier = Modifier
                                                     .widthIn(max = 310.dp)
@@ -764,15 +918,32 @@ fun NowPlayingSheet(
                                                     primaryColor = primaryColor,
                                                     highlightColor = secondaryColor,
                                                     motion = uiState.store.settings.backgroundMotion,
-                                                    modifier = Modifier.fillMaxSize(1.2f),
+                                                    modifier = Modifier
+                                                        .fillMaxSize(1.2f)
+                                                        .graphicsLayer {
+                                                            translationX = artDragX.value * 0.45f
+                                                            alpha = (1f - (abs(artDragX.value) / artContainerWidthPx.coerceAtLeast(1f)) * 0.45f).coerceIn(0.4f, 1f)
+                                                        },
                                                 )
                                                 AnimatedContent(
                                                     targetState = track,
                                                     contentKey = { it.id },
                                                     transitionSpec = {
-                                                        (fadeIn(tween(300, easing = UtEasing)) +
-                                                            scaleIn(initialScale = 0.93f, animationSpec = utSpring(0.84f, 320f))) togetherWith
-                                                            (fadeOut(tween(200, easing = UtEasing)) + scaleOut(targetScale = 0.95f))
+                                                        if (pendingArtDirection != 0) {
+                                                            val dir = pendingArtDirection
+                                                            (fadeIn(tween(220, easing = UtEasing)) +
+                                                                slideInHorizontally(
+                                                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+                                                                    initialOffsetX = { w -> dir * (w * 0.65f).toInt() },
+                                                                ) +
+                                                                scaleIn(initialScale = 0.92f, animationSpec = tween(220, easing = UtEasing))) togetherWith
+                                                                (fadeOut(tween(150, easing = UtEasing)) +
+                                                                    scaleOut(targetScale = 0.92f))
+                                                        } else {
+                                                            (fadeIn(tween(300, easing = UtEasing)) +
+                                                                scaleIn(initialScale = 0.93f, animationSpec = utSpring(0.84f, 320f))) togetherWith
+                                                                (fadeOut(tween(200, easing = UtEasing)) + scaleOut(targetScale = 0.95f))
+                                                        }
                                                     },
                                                     label = "np_art_switch",
                                                 ) { currentTrack ->
@@ -782,17 +953,98 @@ fun NowPlayingSheet(
                                                         iconSize = 56.dp,
                                                         modifier = Modifier
                                                             .fillMaxSize()
-                                                            .tapScale(pressedScale = 0.96f)
                                                             .graphicsLayer {
                                                                 val p = (dismissOffset.value.coerceAtLeast(0f) / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                                                val s = artScale * (1f - p * 0.08f)
+                                                                val hRatio = (artDragX.value / artContainerWidthPx.coerceAtLeast(1f)).coerceIn(-1.2f, 1.2f)
+                                                                val s = artScale * artPressScale * (1f - p * 0.08f) * (1f - abs(hRatio) * 0.07f)
                                                                 scaleX = s
                                                                 scaleY = s
+                                                                translationX = artDragX.value
                                                                 translationY = p * 12.dp.toPx()
+                                                                rotationZ = hRatio * 8.5f
+                                                                alpha = (1f - abs(hRatio) * 0.28f).coerceIn(0.65f, 1f)
                                                             }
                                                             .clip(RoundedCornerShape(24.dp))
                                                             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-                                                            .clickable { innerTab = NowPlayingTab.LYRICS }
+                                                            .pointerInput(artSkipThresholdPx, currentTrack.id) {
+                                                                val velocityTracker = VelocityTracker()
+                                                                var rawDragX = 0f
+                                                                detectHorizontalDragGestures(
+                                                                    onDragStart = {
+                                                                        if (isSkippingArt || showArtPeekMenu) return@detectHorizontalDragGestures
+                                                                        isArtPressed = false
+                                                                        velocityTracker.resetTracking()
+                                                                        rawDragX = artDragX.value
+                                                                        artThresholdHapticFired = false
+                                                                    },
+                                                                    onHorizontalDrag = { change, dragAmount ->
+                                                                        if (isSkippingArt || showArtPeekMenu) return@detectHorizontalDragGestures
+                                                                        change.consume()
+                                                                        rawDragX += dragAmount
+                                                                        velocityTracker.addPosition(change.uptimeMillis, Offset(rawDragX, 0f))
+                                                                        if (!artThresholdHapticFired && abs(rawDragX) >= artSkipThresholdPx) {
+                                                                            artThresholdHapticFired = true
+                                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                        } else if (artThresholdHapticFired && abs(rawDragX) < artSkipThresholdPx * 0.85f) {
+                                                                            artThresholdHapticFired = false
+                                                                        }
+                                                                        dismissScope.launch {
+                                                                            artDragX.snapTo(rawDragX)
+                                                                        }
+                                                                    },
+                                                                    onDragEnd = {
+                                                                        if (isSkippingArt || showArtPeekMenu) return@detectHorizontalDragGestures
+                                                                        val velocityX = velocityTracker.calculateVelocity().x
+                                                                        when {
+                                                                            artDragX.value < -artSkipThresholdPx || velocityX < -720f -> {
+                                                                                swipeNextAction(velocityX)
+                                                                            }
+                                                                            artDragX.value > artSkipThresholdPx || velocityX > 720f -> {
+                                                                                swipePrevAction(velocityX)
+                                                                            }
+                                                                            else -> {
+                                                                                dismissScope.launch {
+                                                                                    artDragX.animateTo(
+                                                                                        targetValue = 0f,
+                                                                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                                                                                        initialVelocity = velocityX.coerceIn(-2400f, 2400f),
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        artThresholdHapticFired = false
+                                                                    },
+                                                                    onDragCancel = {
+                                                                        artThresholdHapticFired = false
+                                                                        if (!isSkippingArt) {
+                                                                            dismissScope.launch {
+                                                                                artDragX.animateTo(0f, spring(dampingRatio = 0.76f, stiffness = 420f))
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                )
+                                                            }
+                                                            .pointerInput(currentTrack.id) {
+                                                                detectTapGestures(
+                                                                    onPress = {
+                                                                        isArtPressed = true
+                                                                        tryAwaitRelease()
+                                                                        isArtPressed = false
+                                                                    },
+                                                                    onTap = {
+                                                                        if (!isSkippingArt && abs(artDragX.value) < 6f) {
+                                                                            innerTab = NowPlayingTab.LYRICS
+                                                                        }
+                                                                    },
+                                                                    onLongPress = {
+                                                                        if (!isSkippingArt && abs(artDragX.value) < 6f) {
+                                                                            isArtPressed = false
+                                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                            showArtPeekMenu = true
+                                                                        }
+                                                                    },
+                                                                )
+                                                            }
                                                             .testTag("np_artwork_card"),
                                                     )
                                                 }
@@ -1250,6 +1502,167 @@ fun NowPlayingSheet(
                         }
                     },
                 )
+            }
+        }
+
+        // Long-press artwork peek quick-actions overlay
+        AnimatedVisibility(
+            visible = showArtPeekMenu,
+            enter = fadeIn(tween(180, easing = UtEasing)),
+            exit = fadeOut(tween(150, easing = UtEasing)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { showArtPeekMenu = false })
+                    }
+                    .testTag("np_art_peek_overlay"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 28.dp)
+                        .widthIn(max = 320.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(lerp(Color(0xFF14131A), primaryColor, 0.14f).copy(alpha = 0.94f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp))
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .padding(vertical = 12.dp),
+                ) {
+                    // Header: mini artwork, track info, quick like & play/pause
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrackArtwork(
+                            track = track,
+                            isPlaying = false,
+                            iconSize = 20.dp,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = track.artist,
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onToggleLike(track.id) },
+                            modifier = Modifier.testTag("np_peek_like"),
+                        ) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (isLiked) "Unlike" else "Like",
+                                tint = if (isLiked) primaryColor else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onTogglePlay() },
+                            modifier = Modifier.testTag("np_peek_play_pause"),
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (uiState.isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(Color.White.copy(alpha = 0.10f)),
+                    )
+                    Spacer(Modifier.height(4.dp))
+
+                    val crossfadeLabel = CrossfadeMath.formatDuration(uiState.store.settings.crossfadeMs)
+                    val peekRows = listOf(
+                        Triple("Add to playlist", Icons.Rounded.LibraryAdd, "np_peek_add_playlist"),
+                        Triple("Equalizer", Icons.Rounded.Equalizer, "np_peek_equalizer"),
+                        Triple("Crossfade: $crossfadeLabel", Icons.Rounded.GraphicEq, "np_peek_crossfade"),
+                        Triple("Synced lyrics", Icons.Rounded.Lyrics, "np_peek_lyrics"),
+                    )
+                    peekRows.forEach { (label, icon, tag) ->
+                        val activeTint = when (tag) {
+                            "np_peek_equalizer" -> if (uiState.store.eq.enabled) lerp(primaryColor, Color.White, 0.25f) else Color.White
+                            "np_peek_crossfade" -> if (uiState.store.settings.crossfadeMs > 0) lerp(primaryColor, Color.White, 0.25f) else Color.White
+                            else -> Color.White
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .clickable {
+                                    when (tag) {
+                                        "np_peek_add_playlist" -> {
+                                            showArtPeekMenu = false
+                                            showAddPlaylistMenu = true
+                                        }
+                                        "np_peek_equalizer" -> {
+                                            showArtPeekMenu = false
+                                            innerTab = NowPlayingTab.ART
+                                            showInlineEq = true
+                                        }
+                                        "np_peek_crossfade" -> {
+                                            val curMs = uiState.store.settings.crossfadeMs
+                                            val idx = CROSSFADE_PRESETS_MS.indexOfFirst { it >= curMs }
+                                            val nextIdx = if (idx == -1 || CROSSFADE_PRESETS_MS[idx] == curMs) {
+                                                (idx + 1).mod(CROSSFADE_PRESETS_MS.size)
+                                            } else {
+                                                idx
+                                            }
+                                            onUpdateSettings { it.copy(crossfadeMs = CROSSFADE_PRESETS_MS[nextIdx]) }
+                                        }
+                                        "np_peek_lyrics" -> {
+                                            showArtPeekMenu = false
+                                            innerTab = NowPlayingTab.LYRICS
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 12.dp)
+                                .testTag(tag),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = activeTint,
+                                modifier = Modifier.size(21.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = label,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
