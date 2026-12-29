@@ -129,6 +129,7 @@ import androidx.compose.ui.unit.sp
 import com.usic.player.R
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.LyricLine
+import com.usic.player.model.LyricWord
 import com.usic.player.model.LyricsTextSize
 import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
@@ -141,7 +142,20 @@ import kotlinx.coroutines.launch
 
 private enum class NowPlayingTab { ART, LYRICS, QUEUE }
 
-private const val LYRIC_LEAD_MS = 150L
+// Matches half a 40ms poll tick + snappy word color transition so syllables land on the beat.
+private const val LYRIC_LEAD_MS = 45L
+
+private fun findActiveWordIndex(words: List<LyricWord>, positionMs: Long): Int {
+    if (words.isEmpty()) return -1
+    for (i in words.indices) {
+        val w = words[i]
+        val isLast = i == words.lastIndex
+        if (positionMs >= w.startMs && (positionMs < w.endMs || (isLast && positionMs <= w.endMs))) {
+            return i
+        }
+    }
+    return -1
+}
 
 @Composable
 fun NowPlayingSheet(
@@ -196,10 +210,7 @@ fun NowPlayingSheet(
 
     val activeLyricIndex = remember(uiState.lyrics, syncedPosMs) {
         if (uiState.lyrics.isEmpty()) -1
-        else {
-            val idx = uiState.lyrics.indexOfLast { syncedPosMs >= it.startMs }
-            if (idx >= 0) idx else 0
-        }
+        else uiState.lyrics.indexOfLast { syncedPosMs >= it.startMs }
     }
 
     val artScale by animateFloatAsState(
@@ -1298,7 +1309,7 @@ private fun PopUpLyricLineRow(
     val wordW = remember(line) { IntArray(line.words.size) { 0 } }
 
     val activeWordIdx = remember(line, positionMs) {
-        line.words.indexOfFirst { positionMs in it.startMs..it.endMs }
+        findActiveWordIndex(line.words, positionMs)
     }
 
     LaunchedEffect(activeWordIdx, viewportWidthPx, line) {
@@ -1339,25 +1350,25 @@ private fun PopUpLyricLineRow(
                     .horizontalScroll(scrollState)
                     .padding(top = 6.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 line.words.forEachIndexed { idx, w ->
                     val current = idx == activeWordIdx
                     val reached = positionMs >= w.startMs
 
                     val popY by animateFloatAsState(
-                        targetValue = if (current) -3.5f else 0f,
+                        targetValue = if (current) -2.2f else 0f,
                         animationSpec = spring(
-                            dampingRatio = 0.56f,
-                            stiffness = 900f,
+                            dampingRatio = 0.68f,
+                            stiffness = 1100f,
                         ),
                         label = "lyric_word_y_$idx",
                     )
                     val popScale by animateFloatAsState(
-                        targetValue = if (current) 1.13f else 1.0f,
+                        targetValue = if (current) 1.07f else 1.0f,
                         animationSpec = spring(
-                            dampingRatio = 0.56f,
-                            stiffness = 900f,
+                            dampingRatio = 0.68f,
+                            stiffness = 1100f,
                         ),
                         label = "lyric_word_scale_$idx",
                     )
@@ -1367,7 +1378,7 @@ private fun PopUpLyricLineRow(
                             reached -> Color.White.copy(alpha = 0.78f)
                             else -> Color.White.copy(alpha = 0.42f)
                         },
-                        animationSpec = tween(70, easing = UtEasing),
+                        animationSpec = tween(55, easing = UtEasing),
                         label = "lyric_word_color_$idx",
                     )
 
@@ -1438,25 +1449,29 @@ private fun WordHighlightText(
         return
     }
 
+    val activeWordIdx = remember(line, positionMs) {
+        findActiveWordIndex(line.words, positionMs)
+    }
+
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         line.words.forEachIndexed { idx, w ->
-            val current = positionMs in w.startMs..w.endMs
+            val current = idx == activeWordIdx
             val reached = positionMs >= w.startMs
 
             val popY by animateFloatAsState(
-                targetValue = if (current) -3.5f else 0f,
-                animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f),
+                targetValue = if (current) -2.2f else 0f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 950f),
                 label = "pane_word_y_$idx",
             )
             val popScale by animateFloatAsState(
-                targetValue = if (current) 1.12f else 1.0f,
-                animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f),
+                targetValue = if (current) 1.07f else 1.0f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 950f),
                 label = "pane_word_scale_$idx",
             )
             val wordColor by animateColorAsState(
@@ -1465,7 +1480,7 @@ private fun WordHighlightText(
                     reached -> Color.White
                     else -> Color.White.copy(alpha = 0.46f)
                 },
-                animationSpec = tween(140, easing = UtEasing),
+                animationSpec = tween(65, easing = UtEasing),
                 label = "pane_word_color_$idx",
             )
 

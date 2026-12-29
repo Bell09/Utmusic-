@@ -207,26 +207,21 @@ fun MiniPlayer(
             .clickable { onExpand() }
             .testTag("mini_player"),
     ) {
-        // Layer 1: Strong upward ambient underglow cast by the progress bar behind the controls
+        // Layer 1: Focused luminous underglow cast upward by the active progress bar
         Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
             val w = size.width
             val h = size.height
             val activeX = (w * smoothProgress).coerceIn(0f, w)
-            val featherPx = 44.dp.toPx()
-            val glowEndX = (activeX + featherPx).coerceAtMost(w)
 
             if (activeX > 1f) {
-                val midStop = ((activeX * 0.55f) / glowEndX.coerceAtLeast(1f)).coerceIn(0.05f, 0.75f)
-                val coreStop = (activeX / glowEndX.coerceAtLeast(1f)).coerceIn(midStop + 0.02f, 0.98f)
-
-                // Soft upward wash rising along the active bar span
+                // Smooth glow rising softly from the active bar span into the glass
                 drawRect(
                     brush = Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.40f to Color.Transparent,
-                        0.72f to glowStart.copy(alpha = if (isDarkSurface) 0.16f else 0.12f),
-                        0.92f to glowMid.copy(alpha = if (isDarkSurface) 0.34f else 0.24f),
-                        1.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.42f else 0.28f),
+                        0.50f to Color.Transparent,
+                        0.76f to glowStart.copy(alpha = if (isDarkSurface) 0.14f else 0.10f),
+                        0.93f to glowMid.copy(alpha = if (isDarkSurface) 0.30f else 0.22f),
+                        1.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.46f else 0.32f),
                         startY = 0f,
                         endY = h,
                     ),
@@ -234,49 +229,20 @@ fun MiniPlayer(
                     size = Size(activeX, h),
                 )
 
-                // Intense horizontal + upward dynamic gradient sheet across the bottom zone
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        0.0f to glowStart.copy(alpha = if (isDarkSurface) 0.30f else 0.22f),
-                        midStop to glowMid.copy(alpha = if (isDarkSurface) 0.38f else 0.28f),
-                        coreStop to tipHighlight.copy(alpha = if (isDarkSurface) 0.48f else 0.34f),
-                        1.0f to Color.Transparent,
-                        startX = 0f,
-                        endX = glowEndX,
-                    ),
-                    topLeft = Offset(0f, h * 0.70f),
-                    size = Size(glowEndX, h * 0.30f),
-                )
-
-                // Leading-edge radial bloom radiating softly upward into the glass
-                val bloomRadius = 52.dp.toPx()
+                // Soft radiant bloom hugging the crisp leading edge
+                val bloomRadius = 38.dp.toPx()
                 val bloomCenter = Offset(activeX, h)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.56f else 0.36f),
-                        0.32f to glowEnd.copy(alpha = if (isDarkSurface) 0.34f else 0.24f),
-                        0.68f to glowMid.copy(alpha = if (isDarkSurface) 0.14f else 0.10f),
+                        0.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.58f else 0.38f),
+                        0.30f to glowEnd.copy(alpha = if (isDarkSurface) 0.30f else 0.22f),
+                        0.68f to glowMid.copy(alpha = if (isDarkSurface) 0.10f else 0.08f),
                         1.0f to Color.Transparent,
                         center = bloomCenter,
                         radius = bloomRadius,
                     ),
                     radius = bloomRadius,
                     center = bloomCenter,
-                )
-
-                // Secondary soft color pool near the left artwork bottom edge
-                val leftBloomRadius = 46.dp.toPx()
-                val leftCenter = Offset((activeX * 0.25f).coerceAtMost(72.dp.toPx()), h)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to glowStart.copy(alpha = if (isDarkSurface) 0.34f else 0.22f),
-                        0.6f to glowStart.copy(alpha = if (isDarkSurface) 0.12f else 0.08f),
-                        1.0f to Color.Transparent,
-                        center = leftCenter,
-                        radius = leftBloomRadius,
-                    ),
-                    radius = leftBloomRadius,
-                    center = leftCenter,
                 )
             }
         }
@@ -371,64 +337,91 @@ fun MiniPlayer(
             }
         }
 
-        // Layer 2: Flush bottom glowing vibrant gradient progress bar with feathered leading edge
+        // Layer 2: Crisp flush bottom-edge glowing progress bar (matches pill curve with clean straight end)
         Canvas(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(14.dp)
+                .height(22.dp)
                 .graphicsLayer(),
         ) {
             val w = size.width
             val h = size.height
             val activeX = (w * smoothProgress).coerceIn(0f, w)
-            val trackH = 2.6.dp.toPx()
-            val barH = 3.2.dp.toPx()
-            val featherPx = 32.dp.toPx()
-            val drawEndX = (activeX + featherPx).coerceAtMost(w)
+            val barH = 4.dp.toPx()
 
-            // Faint full-width unplayed base track flush along bottom edge
+            // Ultra-subtle full-width hairline so the unplayed bottom edge stays clean
             drawRect(
-                color = if (tokens.isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.16f),
-                topLeft = Offset(0f, h - trackH),
-                size = Size(w, trackH),
+                color = if (tokens.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.06f),
+                topLeft = Offset(0f, h - 1.dp.toPx()),
+                size = Size(w, 1.dp.toPx()),
             )
 
             if (activeX > 1f) {
-                val midStop = ((activeX * 0.55f) / drawEndX.coerceAtLeast(1f)).coerceIn(0.05f, 0.72f)
-                val endColorStop = ((activeX * 0.90f) / drawEndX.coerceAtLeast(1f)).coerceIn(midStop + 0.02f, 0.88f)
-                val hotTipStop = (activeX / drawEndX.coerceAtLeast(1f)).coerceIn(endColorStop, 0.97f)
+                val barStart = lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
+                val barMid = lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
+                val barTip = lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
 
                 val barBrush = Brush.horizontalGradient(
-                    0.0f to glowStart,
-                    midStop to glowMid,
-                    endColorStop to glowEnd,
-                    hotTipStop to tipHighlight,
-                    1.0f to Color.Transparent,
+                    0.0f to barStart,
+                    0.58f to barMid,
+                    1.0f to barTip,
                     startX = 0f,
-                    endX = drawEndX,
+                    endX = activeX,
                 )
 
-                // Soft feathered multi-tier glow hugging the bottom bar (no hard top seam)
-                val tiers = listOf(
-                    11.dp.toPx() to (if (isDarkSurface) 0.10f else 0.07f),
-                    7.5.dp.toPx() to (if (isDarkSurface) 0.22f else 0.15f),
-                    5.2.dp.toPx() to (if (isDarkSurface) 0.42f else 0.28f),
+                // Soft multi-tier upward glow hugging the crisp bar without blurring its edges
+                val glowTiers = listOf(
+                    18.dp.toPx() to (if (isDarkSurface) 0.10f else 0.07f),
+                    12.dp.toPx() to (if (isDarkSurface) 0.20f else 0.13f),
+                    7.5.dp.toPx() to (if (isDarkSurface) 0.36f else 0.22f),
                 )
-                tiers.forEach { (tierH, tierAlpha) ->
+                glowTiers.forEach { (tierH, tierAlpha) ->
                     drawRect(
-                        brush = barBrush,
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            1.0f to barTip.copy(alpha = tierAlpha),
+                            startY = h - tierH,
+                            endY = h,
+                        ),
                         topLeft = Offset(0f, h - tierH),
-                        size = Size(drawEndX, tierH),
-                        alpha = tierAlpha,
+                        size = Size(activeX, tierH),
                     )
                 }
 
-                // Crisp luminous vibrant gradient line fading smoothly past the leading edge
+                // Luminous radial halo around the crisp leading edge
+                val tipRadius = 18.dp.toPx()
+                val tipCenter = Offset(activeX, h - barH * 0.5f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.60f else 0.36f),
+                        0.32f to barTip.copy(alpha = if (isDarkSurface) 0.42f else 0.26f),
+                        1.0f to Color.Transparent,
+                        center = tipCenter,
+                        radius = tipRadius,
+                    ),
+                    radius = tipRadius,
+                    center = tipCenter,
+                )
+
+                // Crisp solid gradient fill flush along the bottom edge with a clean vertical cut-off
                 drawRect(
                     brush = barBrush,
                     topLeft = Offset(0f, h - barH),
-                    size = Size(drawEndX, barH),
+                    size = Size(activeX, barH),
+                )
+
+                // Delicate bright inner highlight along the top edge of the bar so it feels backlit
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.18f else 0.14f),
+                        0.75f to Color.White.copy(alpha = if (isDarkSurface) 0.42f else 0.28f),
+                        1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.80f else 0.52f),
+                        startX = 0f,
+                        endX = activeX,
+                    ),
+                    topLeft = Offset(0f, h - barH),
+                    size = Size(activeX, 1.dp.toPx()),
                 )
             }
         }

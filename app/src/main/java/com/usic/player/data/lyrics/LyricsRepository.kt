@@ -30,6 +30,13 @@ data class CachedLyrics(
     val lines: List<LyricLine>,
     val provider: String,
     val savedAtMs: Long = System.currentTimeMillis(),
+    val wordSynced: Boolean = false,
+    val cacheVersion: Int = 1,
+)
+
+private data class ParsedLyrics(
+    val lines: List<LyricLine>,
+    val wordSynced: Boolean,
 )
 
 @Serializable
@@ -124,41 +131,71 @@ class LyricsRepository(context: Context) {
             ensureLoadedLocked()
             if (force) null else disk.entries[track.id]
         }
-        if (cached != null) {
-            return@withContext LyricsFetchResult(cached.lines.map(LyricTiming::retime), cached.provider, getOffset(track.id))
+        if (cached != null && cached.cacheVersion >= CACHE_VERSION) {
+            val resolved = if (cached.wordSynced) cached.lines else cached.lines.map { LyricTiming.retime(it) }
+            return@withContext LyricsFetchResult(resolved, cached.provider, getOffset(track.id))
         }
 
         val (cleanTitle, cleanArtist) = cleanQuery(track.title, track.artist)
         val durationMs = track.durationMs.coerceAtLeast(1_000L)
-        val providers: List<Pair<String, suspend () -> List<LyricLine>?>> = buildList {
-            add("LRCLIB" to { fetchLrclib(cleanTitle, cleanArtist, durationMs) })
-            add("KuGou" to { fetchKugou(cleanTitle, cleanArtist, track.album, durationMs) })
+        val providers: List<Pair<String, suspend () -> ParsedLyrics?>> = buildList {
             if (!track.youtubeVideoId.isNullOrBlank()) {
                 add("SimpMusic" to { fetchSimpMusic(track.youtubeVideoId.orEmpty(), durationMs) })
             }
-            if (remoteLyrics != null) {
-                add("YouTube Music" to { runCatching { remoteLyrics.invoke() }.getOrNull()?.takeIf { it.isNotEmpty() } })
-            }
-            add("lrc.red" to { fetchLrcred(cleanTitle, cleanArtist, durationMs) })
             add("BetterLyrics" to { fetchBetterLyrics(cleanTitle, cleanArtist, track.album, durationMs) })
+            add("lrc.red" to { fetchLrcred(cleanTitle, cleanArtist, durationMs) })
+            add("LRCLIB" to { fetchLrclib(cleanTitle, cleanArtist, durationMs) })
+            add("KuGou" to { fetchKugou(cleanTitle, cleanArtist, track.album, durationMs) })
+            if (remoteLyrics != null) {
+                add("YouTube Music" to {
+                    runCatching { remoteLyrics.invoke() }.getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { lines ->
+                            val hasRealWords = lines.any { it.words.size >= 2 }
+                            ParsedLyrics(
+                                lines = if (hasRealWords) lines else addWordTimings(lines, durationMs).lines,
+                                wordSynced = hasRealWords,
+                            )
+                        }
+                })
+            }
         }
 
-        var foundLines: List<LyricLine> = emptyList()
+        var found: ParsedLyrics? = null
         var foundProvider = ""
+        var bestLineSynced: Pair<String, ParsedLyrics>? = null
+
         for ((name, fn) in providers) {
-            val lines = runCatching { fn() }.getOrNull()
-            if (!lines.isNullOrEmpty()) {
-                foundLines = lines
+            val parsed = runCatching { fn() }.getOrNull() ?: continue
+            if (parsed.lines.isEmpty()) continue
+            if (parsed.wordSynced) {
+                found = parsed
                 foundProvider = name
                 break
             }
+            if (bestLineSynced == null) {
+                bestLineSynced = name to parsed
+            }
         }
 
-        if (foundLines.isNotEmpty()) {
+        if (found == null && bestLineSynced != null) {
+            foundProvider = bestLineSynced.first
+            found = bestLineSynced.second
+        }
+
+        val finalLines = found?.lines.orEmpty()
+        val finalWordSynced = found?.wordSynced == true
+        if (finalLines.isNotEmpty()) {
             synchronized(lock) {
                 ensureLoadedLocked()
                 val updated = disk.entries.toMutableMap()
-                updated[track.id] = CachedLyrics(foundLines, foundProvider, System.currentTimeMillis())
+                updated[track.id] = CachedLyrics(
+                    lines = finalLines,
+                    provider = foundProvider,
+                    savedAtMs = System.currentTimeMillis(),
+                    wordSynced = finalWordSynced,
+                    cacheVersion = CACHE_VERSION,
+                )
                 if (updated.size > MAX_CACHE_ENTRIES) {
                     updated.entries
                         .sortedBy { it.value.savedAtMs }
@@ -169,7 +206,7 @@ class LyricsRepository(context: Context) {
                 persistLocked()
             }
         }
-        LyricsFetchResult(foundLines, foundProvider, getOffset(track.id))
+        LyricsFetchResult(finalLines, foundProvider, getOffset(track.id))
     }
 
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")
@@ -214,7 +251,7 @@ class LyricsRepository(context: Context) {
 
     // ---------- LRCLIB ----------
 
-    private fun fetchLrclib(title: String, artist: String, durationMs: Long): List<LyricLine>? {
+    private fun fetchLrclib(title: String, artist: String, durationMs: Long): ParsedLyrics? {
         if (title.isBlank() || artist.isBlank()) return null
         val targetSec = (durationMs / 1000L).toInt()
         val durParam = if (targetSec in 11..1199) "&duration=$targetSec" else ""
@@ -243,7 +280,7 @@ class LyricsRepository(context: Context) {
         return null
     }
 
-    private fun parseLrclibRecord(rec: JsonObject, durationMs: Long): List<LyricLine>? {
+    private fun parseLrclibRecord(rec: JsonObject, durationMs: Long): ParsedLyrics? {
         val synced = rec["syncedLyrics"]?.jsonPrimitive?.contentOrNull
         val plain = rec["plainLyrics"]?.jsonPrimitive?.contentOrNull
         return when {
@@ -255,7 +292,7 @@ class LyricsRepository(context: Context) {
 
     // ---------- KuGou ----------
 
-    private fun fetchKugou(title: String, artist: String, album: String, durationMs: Long): List<LyricLine>? {
+    private fun fetchKugou(title: String, artist: String, album: String, durationMs: Long): ParsedLyrics? {
         if (title.isBlank()) return null
         val keyword = buildString {
             append(title)
@@ -303,7 +340,7 @@ class LyricsRepository(context: Context) {
 
     // ---------- SimpMusic ----------
 
-    private fun fetchSimpMusic(videoId: String, durationMs: Long): List<LyricLine>? {
+    private fun fetchSimpMusic(videoId: String, durationMs: Long): ParsedLyrics? {
         if (videoId.isBlank()) return null
         val body = get(
             "https://api-lyrics.simpmusic.org/v1/${encode(videoId)}",
@@ -317,21 +354,26 @@ class LyricsRepository(context: Context) {
         val best = data.minByOrNull { o ->
             abs((o["durationSeconds"]?.jsonPrimitive?.intOrNull ?: targetSec) - targetSec)
         } ?: return null
-        val raw = best["richSyncLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: best["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: return null
+        val rich = best["richSyncLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val synced = best["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val raw = rich ?: synced ?: return null
         val cleaned = raw.lineSequence()
             .filterNot { line ->
                 line.trim().replace(Regex("^(?:\\[\\d{1,2}:\\d{2}\\.\\d{2,3}])+"), "").trim()
                     .equals("Synced by Noob.exe", ignoreCase = true)
             }
             .joinToString("\n")
-        return parseLrc(cleaned, durationMs)
+        val parsed = parseLrc(cleaned, durationMs)
+        if (!parsed.wordSynced && rich != null && synced != null) {
+            val fallback = parseLrc(synced, durationMs)
+            if (fallback.lines.isNotEmpty()) return fallback
+        }
+        return parsed
     }
 
     // ---------- lrc.red / BetterLyrics (TTML) ----------
 
-    private fun fetchLrcred(title: String, artist: String, durationMs: Long): List<LyricLine>? {
+    private fun fetchLrcred(title: String, artist: String, durationMs: Long): ParsedLyrics? {
         val query = "$title $artist".trim()
         if (query.isBlank()) return null
         val body = get("https://lrc.red/api/v1?q=${encode(query)}") ?: return null
@@ -351,7 +393,7 @@ class LyricsRepository(context: Context) {
         return parseTtml(ttml, durationMs)
     }
 
-    private fun fetchBetterLyrics(title: String, artist: String, album: String, durationMs: Long): List<LyricLine>? {
+    private fun fetchBetterLyrics(title: String, artist: String, album: String, durationMs: Long): ParsedLyrics? {
         if (title.isBlank() || artist.isBlank()) return null
         val sec = (durationMs / 1000L).coerceAtLeast(1L)
         val url = buildString {
@@ -369,44 +411,145 @@ class LyricsRepository(context: Context) {
         return parseTtml(ttml, durationMs)
     }
 
-    private fun parseTtml(ttml: String, fallbackDurationMs: Long): List<LyricLine>? {
+    private fun decodeXmlEntities(input: String): String = input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+
+    /**
+     * Parses TTML <p> lines AND preserves real word/syllable <span begin="..." end="..."> timestamps.
+     * Adjacent syllable spans with no whitespace between them are merged into a single LyricWord
+     * spanning [firstSyllable.startMs, lastSyllable.endMs] so words never split with false spaces.
+     */
+    private fun parseTtml(ttml: String, fallbackDurationMs: Long): ParsedLyrics? {
         if (ttml.isBlank()) return null
         val pRegex = Regex("<p\\b([^>]*)>(.*?)</p>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        val raw = mutableListOf<Triple<Long, Long, String>>()
+        val spanRegex = Regex("<span\\b([^>]*)>(.*?)</span>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val beginRegex = Regex("\\bbegin=\"([^\"]+)\"")
+        val endRegex = Regex("\\bend=\"([^\"]+)\"")
+        val bgRoleRegex = Regex("ttm:role=\"x-bg\"", RegexOption.IGNORE_CASE)
+
+        val raw = mutableListOf<LyricLine>()
+        var anyRealWordSync = false
+
         for (m in pRegex.findAll(ttml)) {
             val attrs = m.groupValues[1]
-            val begin = Regex("begin=\"([^\"]+)\"").find(attrs)?.groupValues?.get(1) ?: continue
-            val end = Regex("end=\"([^\"]+)\"").find(attrs)?.groupValues?.get(1)
-            val startMs = parseTtmlTime(begin) ?: continue
-            val endMs = end?.let { parseTtmlTime(it) }
-            val body = m.groupValues[2]
-                .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-                .replace(Regex("<[^>]+>"), "")
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&apos;", "'")
-                .replace(Regex("[ \\t]+"), " ")
-                .trim()
-            if (body.isEmpty()) continue
-            raw.add(Triple(startMs, endMs ?: -1L, body))
+            val pBegin = beginRegex.find(attrs)?.groupValues?.get(1)?.let(::parseTtmlTime) ?: continue
+            val pEnd = endRegex.find(attrs)?.groupValues?.get(1)?.let(::parseTtmlTime)
+            val innerHtml = m.groupValues[2]
+                .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
+
+            // Extract real timed <span> chunks, ignoring background echo blocks.
+            val timedWords = mutableListOf<LyricWord>()
+            val spanMatches = spanRegex.findAll(innerHtml).toList()
+            var lastMatchEnd = 0
+            for (sm in spanMatches) {
+                val sAttrs = sm.groupValues[1]
+                if (bgRoleRegex.containsMatchIn(sAttrs)) {
+                    lastMatchEnd = sm.range.last + 1
+                    continue
+                }
+                val sBegin = beginRegex.find(sAttrs)?.groupValues?.get(1)?.let(::parseTtmlTime)
+                val sEnd = endRegex.find(sAttrs)?.groupValues?.get(1)?.let(::parseTtmlTime)
+                val sText = decodeXmlEntities(sm.groupValues[2].replace(Regex("<[^>]+>"), ""))
+                val gapText = decodeXmlEntities(innerHtml.substring(lastMatchEnd, sm.range.first).replace(Regex("<[^>]+>"), ""))
+                lastMatchEnd = sm.range.last + 1
+
+                if (sBegin == null || sText.isBlank()) continue
+                val cleanChunk = sText.replace(Regex("[ \\t\\r\\n]+"), " ").trim()
+                if (cleanChunk.isEmpty()) continue
+                val effectiveEnd = sEnd?.takeIf { it > sBegin } ?: (sBegin + 280L)
+                val hasSpaceBefore = gapText.any { it.isWhitespace() } || sText.first().isWhitespace()
+
+                if (timedWords.isNotEmpty() && !hasSpaceBefore) {
+                    val prev = timedWords.removeAt(timedWords.lastIndex)
+                    timedWords.add(
+                        prev.copy(
+                            text = prev.text + cleanChunk,
+                            endMs = maxOf(prev.endMs, effectiveEnd),
+                        ),
+                    )
+                } else {
+                    // Handle rare multi-word spans by keeping them cleanly spaced.
+                    val subParts = cleanChunk.split(' ').filter { it.isNotBlank() }
+                    if (subParts.size == 1) {
+                        timedWords.add(LyricWord(subParts[0], sBegin, effectiveEnd))
+                    } else {
+                        val subDur = (effectiveEnd - sBegin).coerceAtLeast(100L)
+                        val totalLen = subParts.sumOf { it.length }.coerceAtLeast(1)
+                        var acc = 0
+                        subParts.forEachIndexed { si, part ->
+                            val ws = sBegin + subDur * acc / totalLen
+                            acc += part.length
+                            val we = if (si == subParts.lastIndex) effectiveEnd else sBegin + subDur * acc / totalLen
+                            timedWords.add(LyricWord(part, ws, maxOf(ws + 40L, we)))
+                        }
+                    }
+                }
+            }
+
+            val strippedText = decodeXmlEntities(
+                innerHtml.replace(Regex("<span\\b[^>]*ttm:role=\"x-bg\"[^>]*>.*?</span>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
+                    .replace(Regex("<[^>]+>"), ""),
+            ).replace(Regex("[ \\t\\r\\n]+"), " ").trim()
+            if (strippedText.isEmpty()) continue
+
+            val useTimedWords = timedWords.size >= 2
+            if (useTimedWords) anyRealWordSync = true
+            val lineStart = if (useTimedWords) timedWords.first().startMs else pBegin
+            val lineEnd = when {
+                pEnd != null && pEnd > lineStart -> pEnd
+                useTimedWords && timedWords.last().endMs > lineStart -> timedWords.last().endMs
+                else -> -1L
+            }
+            raw.add(
+                LyricLine(
+                    startMs = lineStart,
+                    endMs = lineEnd,
+                    text = if (useTimedWords) timedWords.joinToString(" ") { it.text } else strippedText,
+                    words = if (useTimedWords) timedWords else emptyList(),
+                ),
+            )
         }
         if (raw.isEmpty()) {
             // Some endpoints return plain LRC inside the ttml field.
             if (ttml.contains(Regex("\\[\\d{1,3}:\\d{2}"))) return parseLrc(ttml, fallbackDurationMs)
             return null
         }
-        raw.sortBy { it.first }
-        val lines = mutableListOf<LyricLine>()
-        raw.forEachIndexed { idx, (startMs, explicitEnd, text) ->
-            val nextStart = raw.getOrNull(idx + 1)?.first
-            val fallbackEnd = nextStart ?: maxOf(startMs + 3_000L, fallbackDurationMs)
-            val endMs = explicitEnd.takeIf { it > startMs } ?: fallbackEnd
-            lines.add(LyricLine(startMs, maxOf(startMs + 200L, endMs), text))
+        val sorted = raw.sortedBy { it.startMs }
+        val lines = sorted.mapIndexed { idx, line ->
+            val nextStart = sorted.getOrNull(idx + 1)?.startMs
+            val fallbackEnd = nextStart ?: maxOf(line.startMs + 3_000L, fallbackDurationMs)
+            val endMs = line.endMs.takeIf { it > line.startMs } ?: fallbackEnd
+            line.copy(endMs = maxOf(line.startMs + 200L, endMs))
         }
-        return addWordTimings(lines, fallbackDurationMs)
+        return if (anyRealWordSync) {
+            ParsedLyrics(
+                lines = lines.map { line ->
+                    if (line.words.isNotEmpty()) {
+                        val cleaned = line.words.mapIndexed { wi, w ->
+                            val nextWStart = line.words.getOrNull(wi + 1)?.startMs
+                            val wEnd = when {
+                                w.endMs > w.startMs -> if (nextWStart != null) minOf(w.endMs, nextWStart) else w.endMs
+                                nextWStart != null -> nextWStart
+                                else -> line.endMs
+                            }
+                            w.copy(endMs = maxOf(w.startMs + 40L, wEnd))
+                        }
+                        line.copy(words = cleaned)
+                    } else {
+                        LyricTiming.retime(line, forceEstimated = true)
+                    }
+                },
+                wordSynced = true,
+            )
+        } else {
+            addWordTimings(lines, fallbackDurationMs)
+        }
     }
 
     private fun parseTtmlTime(raw: String): Long? {
@@ -446,11 +589,13 @@ class LyricsRepository(context: Context) {
         return min * 60_000L + sec * 1_000L + frac
     }
 
-    private fun parseLrc(lrc: String, fallbackDurationMs: Long): List<LyricLine> {
+    private fun parseLrc(lrc: String, fallbackDurationMs: Long): ParsedLyrics {
         val offsetMs = Regex("\\[offset:([+-]?\\d+)]").find(lrc)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val tagRe = Regex("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?]")
-        val wordRe = Regex("<(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?>\\s*([^<]+)")
+        val wordRe = Regex("<(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?>([^<]*)")
         val lines = mutableListOf<LyricLine>()
+        var anyRealWordSync = false
+
         for (raw in lrc.lineSequence()) {
             val matches = tagRe.findAll(raw).toList()
             if (matches.isEmpty()) continue
@@ -459,29 +604,85 @@ class LyricsRepository(context: Context) {
             }
             val rawBody = raw.replace(tagRe, "").trim()
             if (rawBody.isEmpty()) continue
-            val wordRegexMatches = if (timestamps.size == 1) wordRe.findAll(rawBody).toList() else emptyList()
-            val enhancedWords = wordRegexMatches.mapNotNull { wm ->
+
+            val wordMatches = if (timestamps.size == 1) wordRe.findAll(rawBody).toList() else emptyList()
+            val enhancedWords = mutableListOf<LyricWord>()
+            var explicitLineEndMs: Long? = null
+
+            for (i in wordMatches.indices) {
+                val wm = wordMatches[i]
                 val ws = (parseLrcTimestamp(wm.groupValues[1], wm.groupValues[2], wm.groupValues[3]) - offsetMs).coerceAtLeast(0L)
-                val wt = wm.groupValues[4].trim()
-                if (wt.isNotEmpty()) LyricWord(wt, ws, ws + 350L) else null
+                val chunkRaw = wm.groupValues[4]
+                if (chunkRaw.isBlank()) {
+                    // Trailing <mm:ss.xx> timestamp marks the true end of the preceding word/syllable.
+                    if (enhancedWords.isNotEmpty()) {
+                        explicitLineEndMs = maxOf(ws, enhancedWords.last().startMs + 40L)
+                    }
+                    continue
+                }
+                val nextStart = wordMatches.getOrNull(i + 1)?.let { nm ->
+                    (parseLrcTimestamp(nm.groupValues[1], nm.groupValues[2], nm.groupValues[3]) - offsetMs).coerceAtLeast(ws + 40L)
+                }
+                val cleanChunk = chunkRaw.trim()
+                val endsWithSpace = chunkRaw.last().isWhitespace()
+                val startsWithSpace = chunkRaw.first().isWhitespace()
+                val prevChunkEndedWithSpace = i == 0 || wordMatches[i - 1].groupValues[4].let { it.isNotEmpty() && it.last().isWhitespace() }
+
+                val shouldMergeWithPrev = enhancedWords.isNotEmpty() && !startsWithSpace && !prevChunkEndedWithSpace
+                if (shouldMergeWithPrev) {
+                    val prev = enhancedWords.removeAt(enhancedWords.lastIndex)
+                    enhancedWords.add(prev.copy(text = prev.text + cleanChunk, endMs = nextStart ?: (ws + 350L)))
+                } else {
+                    enhancedWords.add(LyricWord(cleanChunk, ws, nextStart ?: (ws + 350L)))
+                }
+                if (endsWithSpace && nextStart != null && enhancedWords.isNotEmpty()) {
+                    val last = enhancedWords.removeAt(enhancedWords.lastIndex)
+                    enhancedWords.add(last.copy(endMs = maxOf(last.startMs + 40L, nextStart)))
+                }
             }
+
+            if (enhancedWords.size >= 2) anyRealWordSync = true
             val cleanText = rawBody.replace(Regex("<\\d{1,3}:\\d{2}(?:\\.\\d{1,3})?>"), "")
                 .replace(Regex("\\s+"), " ").trim()
             if (cleanText.isEmpty()) continue
             for (startMs in timestamps) {
-                lines.add(LyricLine(startMs, startMs + 4000L, cleanText, enhancedWords))
+                val endEstimate = explicitLineEndMs ?: (startMs + 4000L)
+                lines.add(LyricLine(startMs, maxOf(startMs + 200L, endEstimate), cleanText, enhancedWords))
             }
         }
         val sorted = lines.sortedBy { it.startMs }
         val withEnds = sorted.mapIndexed { idx, line ->
             val nextStart = sorted.getOrNull(idx + 1)?.startMs
-            val endMs = maxOf(line.startMs + 400L, nextStart ?: maxOf(line.startMs + 4000L, fallbackDurationMs))
+            val wordEnd = line.words.lastOrNull()?.endMs
+            val endMs = when {
+                wordEnd != null && wordEnd > line.startMs && (nextStart == null || wordEnd <= nextStart) -> wordEnd
+                nextStart != null -> maxOf(line.startMs + 250L, nextStart)
+                else -> maxOf(line.startMs + 4000L, fallbackDurationMs)
+            }
             line.copy(endMs = endMs)
         }
-        return addWordTimings(withEnds, fallbackDurationMs)
+        return if (anyRealWordSync) {
+            ParsedLyrics(
+                lines = withEnds.map { line ->
+                    if (line.words.size >= 2) {
+                        val refined = line.words.mapIndexed { wi, w ->
+                            val nextWStart = line.words.getOrNull(wi + 1)?.startMs
+                            val wEnd = nextWStart ?: minOf(line.endMs, w.startMs + 1800L)
+                            w.copy(endMs = maxOf(w.startMs + 40L, wEnd))
+                        }
+                        line.copy(words = refined)
+                    } else {
+                        LyricTiming.retime(line, forceEstimated = true)
+                    }
+                },
+                wordSynced = true,
+            )
+        } else {
+            addWordTimings(withEnds, fallbackDurationMs)
+        }
     }
 
-    private fun parsePlain(plain: String, durationMs: Long): List<LyricLine>? {
+    private fun parsePlain(plain: String, durationMs: Long): ParsedLyrics? {
         val split = plain.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         if (split.isEmpty()) return null
         val step = maxOf(2500L, (if (durationMs > 0) durationMs else 180_000L) / split.size)
@@ -491,23 +692,19 @@ class LyricsRepository(context: Context) {
         return addWordTimings(lines, durationMs)
     }
 
-    private fun addWordTimings(lines: List<LyricLine>, durationMs: Long): List<LyricLine> =
-        lines.mapIndexed { idx, line ->
-            val endMs = if (line.endMs > line.startMs) line.endMs else {
-                lines.getOrNull(idx + 1)?.startMs ?: maxOf(line.startMs + 3000L, durationMs)
-            }
-            if (line.words.isEmpty()) {
-                LyricTiming.retime(line.copy(endMs = endMs))
-            } else {
-                val words = line.words.mapIndexed { wi, w ->
-                    val wEnd = if (wi + 1 < line.words.size) line.words[wi + 1].startMs else endMs
-                    w.copy(endMs = maxOf(w.startMs + 60L, wEnd))
+    private fun addWordTimings(lines: List<LyricLine>, durationMs: Long): ParsedLyrics =
+        ParsedLyrics(
+            lines = lines.mapIndexed { idx, line ->
+                val endMs = if (line.endMs > line.startMs) line.endMs else {
+                    lines.getOrNull(idx + 1)?.startMs ?: maxOf(line.startMs + 3000L, durationMs)
                 }
-                LyricTiming.retime(line.copy(endMs = endMs, words = words))
-            }
-        }
+                LyricTiming.retime(line.copy(endMs = endMs), forceEstimated = line.words.size < 2)
+            },
+            wordSynced = false,
+        )
 
     private companion object {
         const val MAX_CACHE_ENTRIES = 200
+        const val CACHE_VERSION = 2
     }
 }
