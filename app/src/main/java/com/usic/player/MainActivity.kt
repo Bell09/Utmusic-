@@ -18,7 +18,9 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -58,22 +60,41 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.NavTab
 import com.usic.player.model.RailSection
 import com.usic.player.model.ThemeMode
@@ -82,6 +103,7 @@ import com.usic.player.ui.components.AnimatedModalOverlay
 import com.usic.player.ui.components.MiniPlayer
 import com.usic.player.ui.components.NowPlayingSheet
 import com.usic.player.ui.components.OfflineIndicator
+import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.VerticalNavRail
 import com.usic.player.ui.components.utSpring
@@ -380,11 +402,42 @@ private fun UsicApp(
         }
     }
 
+    val density = LocalDensity.current
+    val morphScope = rememberCoroutineScope()
+    val playerMorph = remember { Animatable(if (uiState.playerExpanded) 1f else 0f) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var miniPlayerRect by remember { mutableStateOf(Rect.Zero) }
+    var miniArtRect by remember { mutableStateOf(Rect.Zero) }
+    var fullArtRect by remember { mutableStateOf(Rect.Zero) }
+    var isMorphArtTabActive by remember { mutableStateOf(true) }
+    var isDraggingMorph by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.playerExpanded, uiState.currentTrack != null) {
+        if (uiState.currentTrack == null) {
+            isDraggingMorph = false
+            playerMorph.snapTo(0f)
+        } else if (!isDraggingMorph) {
+            val target = if (uiState.playerExpanded) 1f else 0f
+            if (target == 1f) {
+                playerMorph.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 310f),
+                )
+            } else {
+                playerMorph.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 340f),
+                )
+            }
+        }
+    }
+
     UsicTheme(tokens = tokens, appFont = settings.appFont, fontScale = settings.fontScale) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(bgColor),
+                        .background(bgColor)
+                        .onSizeChanged { if (it.width > 0 && it.height > 0) rootSize = it },
                 ) {
                     // Background + main content captured as live blur source for floating MiniPlayer & Search FAB
                     Box(
@@ -625,8 +678,10 @@ private fun UsicApp(
                             }
                         }
 
+                        val morphVal = playerMorph.value.coerceIn(0f, 1f)
+                        val isMorphActive = morphVal > 0.004f && morphVal < 0.996f
                         AnimatedVisibility(
-                            visible = uiState.currentTrack != null && !uiState.playerExpanded,
+                            visible = uiState.currentTrack != null,
                             enter = fadeIn(tween(240, easing = UtEasing)) +
                                 slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.85f, 360f)) +
                                 scaleIn(initialScale = 0.94f, animationSpec = utSpring(0.85f, 360f)),
@@ -653,10 +708,20 @@ private fun UsicApp(
                                     accent = accentColor,
                                     glowColors = miniGlowColors,
                                     hazeState = hazeState,
+                                    artworkAlpha = if (isMorphActive && isMorphArtTabActive) 0f else if (morphVal >= 0.996f) 0f else 1f,
+                                    onArtworkBoundsChanged = { miniArtRect = it },
                                     onExpand = { vm.setPlayerExpanded(true) },
                                     onTogglePlay = vm::togglePlayPause,
                                     onNext = vm::handleNext,
                                     onPrev = vm::handlePrev,
+                                    modifier = Modifier
+                                        .onGloballyPositioned { coords ->
+                                            val r = coords.boundsInRoot()
+                                            if (!r.isEmpty && r.width > 10f) miniPlayerRect = r
+                                        }
+                                        .graphicsLayer {
+                                            alpha = (1f - (morphVal / 0.24f)).coerceIn(0f, 1f)
+                                        },
                                 )
                             }
                         }
@@ -692,43 +757,164 @@ private fun UsicApp(
                         }
                     }
 
-                    // Full-screen Now Playing sheet
-                    AnimatedVisibility(
-                        visible = uiState.playerExpanded && uiState.currentTrack != null,
-                        enter = slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.90f, 360f)) +
-                            fadeIn(tween(220, easing = UtEasing)),
-                        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(240, easing = UtEasing)) +
-                            fadeOut(tween(180, easing = UtEasing)),
-                        modifier = Modifier.graphicsLayer(),
-                    ) {
-                        NowPlayingSheet(
-                            uiState = uiState,
-                            accent = accentColor,
-                            activePalette = activePalette,
-                            onCollapse = { vm.setPlayerExpanded(false) },
-                            onTogglePlay = vm::togglePlayPause,
-                            onNext = vm::handleNext,
-                            onPrev = vm::handlePrev,
-                            onSeekFraction = vm::seekToFraction,
-                            onToggleLike = vm::toggleLike,
-                            onToggleShuffle = vm::toggleShuffle,
-                            onCycleRepeat = vm::cycleRepeat,
-                            onVolumeChange = vm::setVolume,
-                            onOpenEffects = { vm.setEffectsOpen(true) },
-                            onOpenEq = { vm.setEqOpen(true) },
-                            onAdjustLyricOffset = vm::adjustLyricOffset,
-                            onPlayTrack = { t, q -> vm.playTrack(t, q) },
-                            onReorderQueue = vm::reorderQueue,
-                            onRemoveFromQueue = vm::removeFromQueue,
-                            onClearQueue = vm::clearQueue,
-                            onAddTrackToPlaylist = vm::addTrackToPlaylist,
-                            onCreatePlaylist = vm::createPlaylist,
-                            onBlockTrack = vm::blockTrack,
-                            onBlockArtist = vm::blockArtist,
-                            onUpdateSettings = vm::updateSettings,
-                            spectrumProvider = vm::getSpectrumLevels,
-                            onUpdateEq = vm::updateEq,
+                    // Shared-bounds morphing Full-screen Now Playing sheet (no design change at rest)
+                    val morphP = playerMorph.value.coerceIn(0f, 1f)
+                    val showFullPlayer = uiState.currentTrack != null && (uiState.playerExpanded || morphP > 0.004f)
+                    val isMorphFlying = morphP > 0.004f && morphP < 0.996f
+                    val rootW = rootSize.width.toFloat().coerceAtLeast(1f)
+                    val rootH = rootSize.height.toFloat().coerceAtLeast(1f)
+                    val safeMiniRect = if (!miniPlayerRect.isEmpty) {
+                        miniPlayerRect
+                    } else {
+                        val padX = with(density) { 12.dp.toPx() }
+                        val barH = with(density) { 64.dp.toPx() }
+                        val bottomPad = with(density) { 18.dp.toPx() }
+                        Rect(padX, (rootH - barH - bottomPad).coerceAtLeast(0f), (rootW - padX).coerceAtLeast(padX + 1f), (rootH - bottomPad).coerceAtLeast(1f))
+                    }
+                    val safeMiniArtRect = if (!miniArtRect.isEmpty) {
+                        miniArtRect
+                    } else {
+                        val artSz = with(density) { 44.dp.toPx() }
+                        val l = safeMiniRect.left + with(density) { 12.dp.toPx() }
+                        val t = safeMiniRect.top + (safeMiniRect.height - artSz) / 2f
+                        Rect(l, t, l + artSz, t + artSz)
+                    }
+                    val safeFullArtRect = if (!fullArtRect.isEmpty) {
+                        fullArtRect
+                    } else {
+                        val maxSz = with(density) { 310.dp.toPx() }
+                        val sz = minOf(rootW * 0.86f, maxSz)
+                        val l = (rootW - sz) / 2f
+                        val t = rootH * 0.16f
+                        Rect(l, t, l + sz, t + sz)
+                    }
+
+                    if (showFullPlayer) {
+                        val currentTrack = uiState.currentTrack
+                        val miniCornerPx = with(density) { 24.dp.toPx() }
+                        val midCornerPx = with(density) { 30.dp.toPx() }
+                        val currentContainerRect = Rect(
+                            left = lerpF(safeMiniRect.left, 0f, morphP),
+                            top = lerpF(safeMiniRect.top, 0f, morphP),
+                            right = lerpF(safeMiniRect.right, rootW, morphP),
+                            bottom = lerpF(safeMiniRect.bottom, rootH, morphP),
                         )
+                        val currentCornerPx = if (morphP < 0.7f) {
+                            lerpF(miniCornerPx, midCornerPx, morphP / 0.7f)
+                        } else {
+                            lerpF(midCornerPx, 0f, (morphP - 0.7f) / 0.3f)
+                        }
+                        val morphShape = MorphContainerShape(currentContainerRect, currentCornerPx)
+
+                        // Softening scrim behind the expanding card
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = (0.48f * morphP).coerceIn(0f, 0.48f) }
+                                .background(Color.Black),
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = (morphP / 0.14f).coerceIn(0f, 1f)
+                                    if (morphP < 0.998f) {
+                                        shape = morphShape
+                                        clip = true
+                                    }
+                                },
+                        ) {
+                            NowPlayingSheet(
+                                uiState = uiState,
+                                accent = accentColor,
+                                activePalette = activePalette,
+                                onCollapse = { vm.setPlayerExpanded(false) },
+                                onTogglePlay = vm::togglePlayPause,
+                                onNext = vm::handleNext,
+                                onPrev = vm::handlePrev,
+                                onSeekFraction = vm::seekToFraction,
+                                onToggleLike = vm::toggleLike,
+                                onToggleShuffle = vm::toggleShuffle,
+                                onCycleRepeat = vm::cycleRepeat,
+                                onVolumeChange = vm::setVolume,
+                                onOpenEffects = { vm.setEffectsOpen(true) },
+                                onOpenEq = { vm.setEqOpen(true) },
+                                onAdjustLyricOffset = vm::adjustLyricOffset,
+                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                onReorderQueue = vm::reorderQueue,
+                                onRemoveFromQueue = vm::removeFromQueue,
+                                onClearQueue = vm::clearQueue,
+                                onAddTrackToPlaylist = vm::addTrackToPlaylist,
+                                onCreatePlaylist = vm::createPlaylist,
+                                onBlockTrack = vm::blockTrack,
+                                onBlockArtist = vm::blockArtist,
+                                onUpdateSettings = vm::updateSettings,
+                                spectrumProvider = vm::getSpectrumLevels,
+                                onUpdateEq = vm::updateEq,
+                                externalMorphMode = true,
+                                hideArtworkDuringMorph = isMorphFlying && isMorphArtTabActive,
+                                morphContentAlphaProvider = { ((playerMorph.value - 0.16f) / 0.48f).coerceIn(0f, 1f) },
+                                onArtworkBoundsChanged = { fullArtRect = it },
+                                onArtTabActiveChanged = { isMorphArtTabActive = it },
+                                onMorphDragFraction = { frac ->
+                                    isDraggingMorph = true
+                                    morphScope.launch {
+                                        playerMorph.snapTo((1f - frac).coerceIn(0.02f, 1f))
+                                    }
+                                },
+                                onMorphDragEnd = { frac, velocityY ->
+                                    val shouldCollapse = frac > 0.22f || velocityY > 900f
+                                    morphScope.launch {
+                                        if (shouldCollapse) {
+                                            vm.setPlayerExpanded(false)
+                                            playerMorph.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+                                                initialVelocity = -(velocityY / rootH).coerceIn(0f, 6f),
+                                            )
+                                        } else {
+                                            playerMorph.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                                            )
+                                        }
+                                        isDraggingMorph = false
+                                    }
+                                },
+                            )
+                        }
+
+                        // Floating shared artwork gliding between mini player pill and full player center
+                        if (isMorphFlying && isMorphArtTabActive && currentTrack != null) {
+                            val artLeft = lerpF(safeMiniArtRect.left, safeFullArtRect.left, morphP)
+                            val artTop = lerpF(safeMiniArtRect.top, safeFullArtRect.top, morphP)
+                            val artW = lerpF(safeMiniArtRect.width, safeFullArtRect.width, morphP).coerceAtLeast(1f)
+                            val artH = lerpF(safeMiniArtRect.height, safeFullArtRect.height, morphP).coerceAtLeast(1f)
+                            val miniArtCornerPx = with(density) {
+                                if (settings.miniPlayerShape == MiniPlayerShape.CIRCULAR) 22.dp.toPx() else 12.dp.toPx()
+                            }
+                            val fullArtCornerPx = with(density) { 24.dp.toPx() }
+                            val artCornerDp = with(density) { lerpF(miniArtCornerPx, fullArtCornerPx, morphP).toDp() }
+                            TrackArtwork(
+                                track = currentTrack,
+                                isPlaying = false,
+                                iconSize = with(density) { lerpF(18.dp.toPx(), 56.dp.toPx(), morphP).toDp() },
+                                modifier = Modifier
+                                    .layout { measurable, _ ->
+                                        val w = artW.roundToInt().coerceAtLeast(1)
+                                        val h = artH.roundToInt().coerceAtLeast(1)
+                                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                                        layout(w, h) {
+                                            placeable.placeRelative(artLeft.roundToInt(), artTop.roundToInt())
+                                        }
+                                    }
+                                    .clip(RoundedCornerShape(artCornerDp))
+                                    .graphicsLayer {
+                                        alpha = if (morphP < 0.08f) (morphP / 0.08f) else 1f
+                                    },
+                            )
+                        }
                     }
 
                     // Modals with smooth scrim fade + spring scale/slide enter & exit
@@ -819,3 +1005,26 @@ private fun UsicApp(
                 }
     }
 }
+
+private fun lerpF(start: Float, stop: Float, fraction: Float): Float =
+    start + (stop - start) * fraction
+
+private class MorphContainerShape(
+    private val rect: Rect,
+    private val cornerPx: Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline = Outline.Rounded(
+        RoundRect(
+            left = rect.left,
+            top = rect.top,
+            right = rect.right,
+            bottom = rect.bottom,
+            cornerRadius = CornerRadius(cornerPx, cornerPx),
+        ),
+    )
+}
+

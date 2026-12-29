@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,6 +56,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -89,6 +92,8 @@ fun MiniPlayer(
     onPrev: () -> Unit,
     modifier: Modifier = Modifier,
     glowColors: List<Color> = emptyList(),
+    artworkAlpha: Float = 1f,
+    onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     val tokens = LocalUsicTokens.current
     val isDarkSurface = !tokens.isLight
@@ -438,6 +443,13 @@ fun MiniPlayer(
                         iconSize = 18.dp,
                         modifier = Modifier
                             .size(44.dp)
+                            .onGloballyPositioned { coords ->
+                                if (onArtworkBoundsChanged != null) {
+                                    val r = coords.boundsInRoot()
+                                    if (!r.isEmpty && r.width > 1f) onArtworkBoundsChanged(r)
+                                }
+                            }
+                            .graphicsLayer { alpha = artworkAlpha }
                             .clip(artShape),
                     )
 

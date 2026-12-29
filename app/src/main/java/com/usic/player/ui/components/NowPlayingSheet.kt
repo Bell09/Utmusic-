@@ -116,6 +116,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -124,6 +125,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -231,6 +233,13 @@ fun NowPlayingSheet(
     onUpdateSettings: ((AppSettingsState) -> AppSettingsState) -> Unit = {},
     spectrumProvider: () -> FloatArray = { FloatArray(0) },
     onUpdateEq: (EqSettings) -> Unit = {},
+    externalMorphMode: Boolean = false,
+    hideArtworkDuringMorph: Boolean = false,
+    morphContentAlphaProvider: () -> Float = { 1f },
+    onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    onArtTabActiveChanged: ((Boolean) -> Unit)? = null,
+    onMorphDragFraction: ((Float) -> Unit)? = null,
+    onMorphDragEnd: ((dragFraction: Float, velocityY: Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val track = uiState.currentTrack ?: return
@@ -268,9 +277,15 @@ fun NowPlayingSheet(
         }
     }
 
-    val animateCollapse: (Float) -> Unit = remember(onCollapse) {
+    LaunchedEffect(innerTab, showInlineEq) {
+        onArtTabActiveChanged?.invoke(innerTab == NowPlayingTab.ART && !showInlineEq)
+    }
+
+    val animateCollapse: (Float) -> Unit = remember(onCollapse, externalMorphMode) {
         { initialVelocity ->
-            if (!isCollapsing) {
+            if (externalMorphMode) {
+                onCollapse()
+            } else if (!isCollapsing) {
                 isCollapsing = true
                 dismissScope.launch {
                     val target = sheetHeightPx.coerceAtLeast(dismissThresholdPx * 4f) * 1.04f
@@ -371,7 +386,7 @@ fun NowPlayingSheet(
         )
     }
 
-    val swipeToDismissModifier = Modifier.pointerInput(dismissThresholdPx, animateCollapse) {
+    val swipeToDismissModifier = Modifier.pointerInput(dismissThresholdPx, animateCollapse, externalMorphMode) {
         val velocityTracker = VelocityTracker()
         val maxPullUpPx = with(density) { 28.dp.toPx() }
         var rawDragY = 0f
@@ -380,12 +395,16 @@ fun NowPlayingSheet(
             onDragStart = {
                 if (isCollapsing) return@detectVerticalDragGestures
                 velocityTracker.resetTracking()
-                rawDragY = dismissOffset.value
+                rawDragY = if (externalMorphMode) 0f else dismissOffset.value
             },
             onDragEnd = {
                 if (isCollapsing) return@detectVerticalDragGestures
                 val velocityY = velocityTracker.calculateVelocity().y
-                if (dismissOffset.value > dismissThresholdPx || velocityY > 950f) {
+                if (externalMorphMode && onMorphDragEnd != null) {
+                    val frac = (rawDragY / (sheetHeightPx.coerceAtLeast(1f) * 0.62f)).coerceIn(0f, 1f)
+                    onMorphDragEnd(frac, velocityY)
+                    rawDragY = 0f
+                } else if (dismissOffset.value > dismissThresholdPx || velocityY > 950f) {
                     animateCollapse(velocityY)
                 } else {
                     dismissScope.launch {
@@ -399,8 +418,13 @@ fun NowPlayingSheet(
             },
             onDragCancel = {
                 if (isCollapsing) return@detectVerticalDragGestures
-                dismissScope.launch {
-                    dismissOffset.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
+                if (externalMorphMode && onMorphDragEnd != null) {
+                    onMorphDragEnd(0f, 0f)
+                    rawDragY = 0f
+                } else {
+                    dismissScope.launch {
+                        dismissOffset.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
+                    }
                 }
             },
             onVerticalDrag = { change, dragAmount ->
@@ -409,14 +433,19 @@ fun NowPlayingSheet(
                 rawDragY += dragAmount
                 // Feed cumulative offset so sheet translation never distorts fling velocity.
                 velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rawDragY))
-                val target = if (rawDragY >= 0f) {
-                    rawDragY
+                if (externalMorphMode && onMorphDragFraction != null) {
+                    val frac = (rawDragY / (sheetHeightPx.coerceAtLeast(1f) * 0.62f)).coerceIn(0f, 1f)
+                    onMorphDragFraction(frac)
                 } else {
-                    // Subtle elastic rubber-band resistance when pulling upward at the top.
-                    -((-rawDragY) * 0.14f).coerceAtMost(maxPullUpPx)
-                }
-                dismissScope.launch {
-                    dismissOffset.snapTo(target)
+                    val target = if (rawDragY >= 0f) {
+                        rawDragY
+                    } else {
+                        // Subtle elastic rubber-band resistance when pulling upward at the top.
+                        -((-rawDragY) * 0.14f).coerceAtMost(maxPullUpPx)
+                    }
+                    dismissScope.launch {
+                        dismissOffset.snapTo(target)
+                    }
                 }
             },
         )
@@ -430,38 +459,42 @@ fun NowPlayingSheet(
             },
     ) {
         // Live backdrop scrim that softens as the player is dragged away, revealing Home underneath
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val y = dismissOffset.value.coerceAtLeast(0f)
-                    val total = sheetHeightPx.coerceAtLeast(1f)
-                    val progress = (y / total).coerceIn(0f, 1f)
-                    alpha = (0.48f * (1f - progress)).coerceIn(0f, 0.48f)
-                }
-                .background(Color.Black),
-        )
+        if (!externalMorphMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val y = dismissOffset.value.coerceAtLeast(0f)
+                        val total = sheetHeightPx.coerceAtLeast(1f)
+                        val progress = (y / total).coerceIn(0f, 1f)
+                        alpha = (0.48f * (1f - progress)).coerceIn(0f, 0.48f)
+                    }
+                    .background(Color.Black),
+            )
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val raw = dismissOffset.value
-                    val total = sheetHeightPx.coerceAtLeast(1f)
-                    val progress = (raw.coerceAtLeast(0f) / total).coerceIn(0f, 1f)
-                    val scale = if (raw >= 0f) {
-                        1f - progress * 0.08f
-                    } else {
-                        1f + ((-raw) / total).coerceIn(0f, 0.03f) * 0.35f
-                    }
-                    translationY = raw
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = 1f - progress * 0.20f
-                    transformOrigin = TransformOrigin(0.5f, 0.20f)
-                    if (raw > 1f) {
-                        shape = dragShape
-                        clip = true
+                    if (!externalMorphMode) {
+                        val raw = dismissOffset.value
+                        val total = sheetHeightPx.coerceAtLeast(1f)
+                        val progress = (raw.coerceAtLeast(0f) / total).coerceIn(0f, 1f)
+                        val scale = if (raw >= 0f) {
+                            1f - progress * 0.08f
+                        } else {
+                            1f + ((-raw) / total).coerceIn(0f, 0.03f) * 0.35f
+                        }
+                        translationY = raw
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = 1f - progress * 0.20f
+                        transformOrigin = TransformOrigin(0.5f, 0.20f)
+                        if (raw > 1f) {
+                            shape = dragShape
+                            clip = true
+                        }
                     }
                 }
                 .background(tokens.bg)
@@ -482,6 +515,13 @@ fun NowPlayingSheet(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        if (externalMorphMode) {
+                            val ca = morphContentAlphaProvider().coerceIn(0f, 1f)
+                            alpha = ca
+                            translationY = (1f - ca) * 26.dp.toPx()
+                        }
+                    }
                     .statusBarsPadding(),
             ) {
                 // Top bar with minimize chevron (swipe down anywhere here on all tabs)
@@ -953,6 +993,12 @@ fun NowPlayingSheet(
                                                         iconSize = 56.dp,
                                                         modifier = Modifier
                                                             .fillMaxSize()
+                                                            .onGloballyPositioned { coords ->
+                                                                if (onArtworkBoundsChanged != null && !isSkippingArt && abs(artDragX.value) < 1f && dismissOffset.value == 0f && !hideArtworkDuringMorph) {
+                                                                    val r = coords.boundsInRoot()
+                                                                    if (!r.isEmpty && r.width > 20f) onArtworkBoundsChanged(r)
+                                                                }
+                                                            }
                                                             .graphicsLayer {
                                                                 val p = (dismissOffset.value.coerceAtLeast(0f) / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                                                                 val hRatio = (artDragX.value / artContainerWidthPx.coerceAtLeast(1f)).coerceIn(-1.2f, 1.2f)
@@ -962,7 +1008,7 @@ fun NowPlayingSheet(
                                                                 translationX = artDragX.value
                                                                 translationY = p * 12.dp.toPx()
                                                                 rotationZ = hRatio * 8.5f
-                                                                alpha = (1f - abs(hRatio) * 0.28f).coerceIn(0.65f, 1f)
+                                                                alpha = if (hideArtworkDuringMorph) 0f else (1f - abs(hRatio) * 0.28f).coerceIn(0.65f, 1f)
                                                             }
                                                             .clip(RoundedCornerShape(24.dp))
                                                             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
