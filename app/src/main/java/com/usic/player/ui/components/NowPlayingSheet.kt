@@ -7,11 +7,17 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -82,6 +88,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -115,10 +122,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -2005,7 +2015,24 @@ private fun LyricsPane(
                 else -> {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                val h = size.height.coerceAtLeast(1f)
+                                val fadeTop = (36.dp.toPx() / h).coerceIn(0.02f, 0.16f)
+                                val fadeBottom = (1f - 48.dp.toPx() / h).coerceIn(0.80f, 0.98f)
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        fadeTop to Color.Black,
+                                        fadeBottom to Color.Black,
+                                        1f to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            },
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
@@ -2015,14 +2042,27 @@ private fun LyricsPane(
                             contentType = { _, _ -> "lyric_line" },
                         ) { idx, line ->
                             val isActive = idx == activeIndex
+                            val dist = if (activeIndex >= 0) abs(idx - activeIndex) else 1
+                            val targetScale = when {
+                                isActive -> 1.035f
+                                dist == 1 -> 0.99f
+                                else -> 0.96f
+                            }
+                            val targetAlpha = when {
+                                isActive -> 1f
+                                dist == 1 && idx > activeIndex -> 0.60f
+                                dist == 1 -> 0.48f
+                                dist == 2 -> 0.36f
+                                else -> 0.26f
+                            }
                             val lineScale by animateFloatAsState(
-                                targetValue = if (isActive) 1.03f else 1.0f,
-                                animationSpec = tween(220, easing = UtEasing),
+                                targetValue = targetScale,
+                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
                                 label = "lyric_line_scale_$idx",
                             )
                             val inactiveAlpha by animateFloatAsState(
-                                targetValue = if (idx < activeIndex) 0.42f else 0.56f,
-                                animationSpec = tween(220, easing = UtEasing),
+                                targetValue = targetAlpha,
+                                animationSpec = tween(300, easing = FastOutSlowInEasing),
                                 label = "lyric_line_alpha_$idx",
                             )
                             val translated = translations.getOrNull(idx)?.trim()
@@ -2149,7 +2189,7 @@ private fun InlinePopUpLyricBar(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .animateContentSize(animationSpec = tween(220, easing = UtEasing))
+            .animateContentSize(animationSpec = tween(260, easing = FastOutSlowInEasing))
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onOpenLyrics)
             .padding(top = 12.dp, bottom = 0.dp),
@@ -2159,11 +2199,19 @@ private fun InlinePopUpLyricBar(
             targetState = when {
                 loadingLyrics -> -2
                 activeIndex in lyrics.indices -> activeIndex
+                lyrics.isNotEmpty() -> -3
                 else -> -1
             },
             transitionSpec = {
-                (fadeIn(tween(220, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
-                    (fadeOut(tween(150)) + slideOutVertically { -it / 3 })
+                val enter = slideInVertically(
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                    initialOffsetY = { (it * 0.68f).toInt() },
+                ) + fadeIn(tween(260, easing = FastOutSlowInEasing))
+                val exit = slideOutVertically(
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    targetOffsetY = { (-it * 0.58f).toInt() },
+                ) + fadeOut(tween(180, easing = FastOutSlowInEasing))
+                (enter togetherWith exit).using(SizeTransform(clip = true))
             },
             label = "np_inline_lyric",
         ) { stateIdx ->
@@ -2171,9 +2219,15 @@ private fun InlinePopUpLyricBar(
                 stateIdx == -2 -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(vertical = 4.dp),
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.55f),
+                            modifier = Modifier.size(16.dp),
+                        )
                         Text(
                             text = "Loading lyrics…",
                             color = Color.White.copy(alpha = 0.48f),
@@ -2184,6 +2238,43 @@ private fun InlinePopUpLyricBar(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "Open synced lyrics",
                             tint = Color.White.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                stateIdx == -3 -> {
+                    val pulse = rememberInfiniteTransition(label = "lyric_wait_pulse")
+                    val noteAlpha by pulse.animateFloat(
+                        initialValue = 0.42f,
+                        targetValue = 0.90f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(900, easing = FastOutSlowInEasing),
+                            repeatMode = AnimRepeatMode.Reverse,
+                        ),
+                        label = "lyric_wait_note_alpha",
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = "Instrumental",
+                            tint = Color.White.copy(alpha = noteAlpha),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "•••",
+                            color = Color.White.copy(alpha = noteAlpha * 0.8f),
+                            fontSize = 14.sp,
+                            letterSpacing = 2.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open synced lyrics",
+                            tint = Color.White.copy(alpha = 0.48f),
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -2240,10 +2331,10 @@ private fun PopUpLyricLineRow(
             val ww = wordW[activeWordIdx]
             if (wx >= 0) {
                 val target = (wx - (viewportWidthPx - ww) / 2).coerceIn(0, scrollState.maxValue)
-                scrollState.animateScrollTo(target, tween(240, easing = UtEasing))
+                scrollState.animateScrollTo(target, tween(340, easing = FastOutSlowInEasing))
             }
         } else if (activeWordIdx < 0 && scrollState.value > 0) {
-            scrollState.animateScrollTo(0, tween(200, easing = UtEasing))
+            scrollState.animateScrollTo(0, tween(220, easing = FastOutSlowInEasing))
         }
     }
 
@@ -2255,7 +2346,7 @@ private fun PopUpLyricLineRow(
         if (line.words.isEmpty()) {
             Text(
                 text = line.text,
-                color = Color.White.copy(alpha = 0.90f),
+                color = Color.White.copy(alpha = 0.92f),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -2269,61 +2360,74 @@ private fun PopUpLyricLineRow(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .onSizeChanged { viewportWidthPx = it.width }
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val fadeLeft = scrollState.value > 4
+                        val fadeRight = scrollState.maxValue > 4 && scrollState.value < scrollState.maxValue - 4
+                        if (fadeLeft || fadeRight) {
+                            val w = size.width.coerceAtLeast(1f)
+                            val edgeL = if (fadeLeft) (26.dp.toPx() / w).coerceIn(0.02f, 0.22f) else 0f
+                            val edgeR = if (fadeRight) (1f - 26.dp.toPx() / w).coerceIn(0.78f, 0.98f) else 1f
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to if (fadeLeft) Color.Transparent else Color.Black,
+                                    edgeL to Color.Black,
+                                    edgeR to Color.Black,
+                                    1f to if (fadeRight) Color.Transparent else Color.Black,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    }
                     .horizontalScroll(scrollState)
                     .padding(top = 6.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 line.words.forEachIndexed { idx, w ->
                     val current = idx == activeWordIdx
                     val reached = positionMs >= w.startMs
 
                     val popY by animateFloatAsState(
-                        targetValue = if (current) -2.2f else 0f,
+                        targetValue = if (current) -1.6f else 0f,
                         animationSpec = spring(
-                            dampingRatio = 0.68f,
-                            stiffness = 1100f,
+                            dampingRatio = 0.78f,
+                            stiffness = 700f,
                         ),
                         label = "lyric_word_y_$idx",
                     )
                     val popScale by animateFloatAsState(
-                        targetValue = if (current) 1.07f else 1.0f,
+                        targetValue = if (current) 1.045f else 1.0f,
                         animationSpec = spring(
-                            dampingRatio = 0.68f,
-                            stiffness = 1100f,
+                            dampingRatio = 0.78f,
+                            stiffness = 700f,
                         ),
                         label = "lyric_word_scale_$idx",
                     )
                     val wordColor by animateColorAsState(
                         targetValue = when {
                             current -> Color.White
-                            reached -> Color.White.copy(alpha = 0.78f)
+                            reached -> Color.White.copy(alpha = 0.92f)
                             else -> Color.White.copy(alpha = 0.42f)
                         },
-                        animationSpec = tween(55, easing = UtEasing),
+                        animationSpec = tween(90, easing = FastOutSlowInEasing),
                         label = "lyric_word_color_$idx",
                     )
 
                     Text(
                         text = w.text,
-                        color = if (current && w.syllables.isNotEmpty()) Color.Unspecified else wordColor,
+                        color = if (current) Color.Unspecified else wordColor,
                         fontSize = 15.5.sp,
-                        fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
-                        style = if (current && w.syllables.isNotEmpty()) {
+                        fontWeight = if (current || reached) FontWeight.Bold else FontWeight.Medium,
+                        style = if (current) {
                             syllableFill(
                                 word = w,
                                 positionMs = positionMs,
                                 lit = Color.White,
+                                dim = Color.White.copy(alpha = 0.42f),
                                 shadow = Shadow(
-                                    color = Color.White.copy(alpha = 0.18f),
-                                    offset = Offset(0f, 1f),
-                                    blurRadius = 6f,
-                                ),
-                            )
-                        } else if (current) {
-                            TextStyle(
-                                shadow = Shadow(
-                                    color = Color.White.copy(alpha = 0.18f),
+                                    color = Color.White.copy(alpha = 0.16f),
                                     offset = Offset(0f, 1f),
                                     blurRadius = 6f,
                                 ),
@@ -2360,17 +2464,29 @@ private fun PopUpLyricLineRow(
     }
 }
 
-/** Sweeps the highlight across a word as each of its syllables is sung. */
+/** Sweeps the highlight smoothly across a word (per-syllable when available, or across its duration). */
 private fun syllableFill(
     word: LyricWord,
     positionMs: Long,
     lit: Color,
+    dim: Color = Color.White.copy(alpha = 0.42f),
     shadow: Shadow? = null,
 ): TextStyle {
-    val at = sungFraction(word, positionMs)
-    val dim = Color.White.copy(alpha = 0.42f)
+    val at = if (word.syllables.isNotEmpty()) {
+        sungFraction(word, positionMs)
+    } else {
+        val dur = (word.endMs - word.startMs).coerceAtLeast(1L)
+        ((positionMs - word.startMs).toFloat() / dur).coerceIn(0f, 1f)
+    }
+    val edgeStart = (at - 0.10f).coerceIn(0f, 1f)
+    val edgeEnd = (at + 0.06f).coerceIn(0f, 1f)
     return TextStyle(
-        brush = Brush.horizontalGradient(0f to lit, at to lit, at to dim, 1f to dim),
+        brush = Brush.horizontalGradient(
+            0f to lit,
+            edgeStart to lit,
+            edgeEnd to dim,
+            1f to dim,
+        ),
         shadow = shadow,
     )
 }
@@ -2432,42 +2548,42 @@ private fun WordHighlightText(
             val reached = positionMs >= w.startMs
 
             val popY by animateFloatAsState(
-                targetValue = if (current) -2.2f else 0f,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 950f),
+                targetValue = if (current) -1.8f else 0f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 700f),
                 label = "pane_word_y_$idx",
             )
             val popScale by animateFloatAsState(
-                targetValue = if (current) 1.07f else 1.0f,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 950f),
+                targetValue = if (current) 1.055f else 1.0f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 700f),
                 label = "pane_word_scale_$idx",
             )
             val wordColor by animateColorAsState(
                 targetValue = when {
                     current -> accent
                     reached -> Color.White
-                    else -> Color.White.copy(alpha = 0.46f)
+                    else -> Color.White.copy(alpha = 0.44f)
                 },
-                animationSpec = tween(65, easing = UtEasing),
+                animationSpec = tween(90, easing = FastOutSlowInEasing),
                 label = "pane_word_color_$idx",
             )
 
             val wordShadow = if (current) {
                 Shadow(
-                    color = accent.copy(alpha = 0.30f),
+                    color = accent.copy(alpha = 0.28f),
                     offset = Offset.Zero,
                     blurRadius = 12f,
                 )
             } else {
                 null
             }
-            val hasSyllables = current && w.syllables.isNotEmpty()
             Text(
                 text = w.text,
-                style = if (hasSyllables) {
+                style = if (current) {
                     syllableFill(
                         word = w,
                         positionMs = positionMs,
                         lit = accent,
+                        dim = Color.White.copy(alpha = 0.44f),
                         shadow = wordShadow,
                     ).copy(
                         fontSize = fontSize.sp,
@@ -2477,7 +2593,7 @@ private fun WordHighlightText(
                     TextStyle(
                         color = wordColor,
                         fontSize = fontSize.sp,
-                        fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Bold,
+                        fontWeight = FontWeight.Bold,
                         shadow = wordShadow,
                     )
                 },
