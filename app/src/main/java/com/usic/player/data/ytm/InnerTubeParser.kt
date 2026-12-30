@@ -359,8 +359,28 @@ object InnerTubeParser {
                     ?: uniqueTracks.drop(16).ifEmpty { uniqueTracks.take(12) },
                 playlists = uniquePlaylists.take(16),
                 shelves = shelves,
+                chips = parseHomeChips(root),
             )
         }.getOrDefault(YtmHomeData())
+    }
+
+    /** Parses the YouTube Music home chip cloud used by Metrolist-style home filters. */
+    private fun parseHomeChips(root: JsonObject): List<YtmHomeChip> {
+        val renderers = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "chipCloudChipRenderer", renderers)
+        return renderers.mapIndexedNotNull { index, chip ->
+            val title = runsText(chip["text"]).ifBlank { runsText(chip["chipText"]) }
+            if (title.isBlank()) return@mapIndexedNotNull null
+            val browseEndpoint = chip["navigationEndpoint"].obj()?.get("browseEndpoint").obj()
+            val params = browseEndpoint?.get("params").str()
+            val browseId = browseEndpoint?.get("browseId").str()
+            YtmHomeChip(
+                id = "home_chip_${index}_${title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}",
+                title = title,
+                params = params,
+                browseId = browseId,
+            )
+        }.distinctBy { it.title to it.params }
     }
 
     /** Parses InnerTube `/browse` response for Explore shelves and mood/genre buttons. */

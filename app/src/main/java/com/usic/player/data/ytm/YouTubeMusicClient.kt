@@ -430,10 +430,17 @@ class YouTubeMusicClient(
         }
     }
 
-    suspend fun fetchHome(): YtmHomeData {
+    suspend fun fetchHome(
+        params: String? = null,
+        browseId: String = "FEmusic_home",
+    ): YtmHomeData {
+        val payload = buildMap<String, Any> {
+            put("browseId", browseId.ifBlank { "FEmusic_home" })
+            if (!params.isNullOrBlank()) put("params", params)
+        }
         val res = postInnerTube(
             endpoint = "browse",
-            bodyPayload = mapOf("browseId" to "FEmusic_home"),
+            bodyPayload = payload,
             profile = webRemixProfile,
             requireAuth = false,
         )
