@@ -71,7 +71,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -680,34 +679,6 @@ fun NowPlayingSheet(
                                 modifier = Modifier.size(21.dp),
                             )
                         }
-                        val eqActive = uiState.store.eq.enabled || showInlineEq
-                        val eqTint by animateColorAsState(
-                            targetValue = when {
-                                showInlineEq -> expressiveOnPillColor
-                                uiState.store.eq.enabled -> lerp(primaryColor, Color.White, 0.36f)
-                                else -> Color.White.copy(alpha = 0.68f)
-                            },
-                            animationSpec = UtColorTween,
-                            label = "np_top_eq_tint",
-                        )
-                        IconButton(
-                            onClick = { showInlineEq = !showInlineEq },
-                            modifier = Modifier
-                                .tapScale(pressedScale = 0.82f)
-                                .glowHalo(
-                                    color = if (showInlineEq) secondaryColor else primaryColor,
-                                    alpha = if (showInlineEq || uiState.store.eq.enabled) 0.24f else 0.10f,
-                                    radiusDp = 22.dp,
-                                )
-                                .testTag("np_dock_eq_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Equalizer",
-                                tint = eqTint,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
                         Box {
                             IconButton(
                                 onClick = { showMoreMenu = true },
@@ -1273,7 +1244,7 @@ fun NowPlayingSheet(
                             Spacer(Modifier.height(10.dp))
 
                             // Control Row 1 (matches reference screenshot):
-                            // [Heart] [Add] [Shuffle] [Queue]      PLAY / PAUSE      [>>]
+                            // [Heart] [Add] [Shuffle] [EQ]      PLAY / PAUSE      [>>]
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1366,26 +1337,32 @@ fun NowPlayingSheet(
                                     )
                                 }
 
-                                val queueActive = innerTab == NowPlayingTab.QUEUE
-                                val queueTint by animateColorAsState(
-                                    targetValue = if (queueActive) expressiveOnPillColor else expressiveTitleColor.copy(alpha = 0.72f),
+                                val eqActive = uiState.store.eq.enabled || showInlineEq
+                                val eqTint by animateColorAsState(
+                                    targetValue = when {
+                                        showInlineEq -> expressiveOnPillColor
+                                        uiState.store.eq.enabled -> lerp(primaryColor, Color.White, 0.36f)
+                                        else -> expressiveTitleColor.copy(alpha = 0.72f)
+                                    },
                                     animationSpec = UtColorTween,
-                                    label = "np_act_queue_tint",
+                                    label = "np_act_eq_tint",
                                 )
                                 IconButton(
-                                    onClick = {
-                                        innerTab = if (innerTab == NowPlayingTab.QUEUE) NowPlayingTab.ART else NowPlayingTab.QUEUE
-                                    },
+                                    onClick = { showInlineEq = !showInlineEq },
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.82f)
-                                        .glowHalo(secondaryColor, alpha = if (queueActive) 0.24f else 0.10f, radiusDp = 22.dp)
-                                        .testTag("np_dock_queue_button"),
+                                        .glowHalo(
+                                            color = if (showInlineEq) secondaryColor else primaryColor,
+                                            alpha = if (eqActive) 0.24f else 0.10f,
+                                            radiusDp = 22.dp,
+                                        )
+                                        .testTag("np_dock_eq_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                        contentDescription = stringResource(R.string.cd_queue),
-                                        tint = queueTint,
-                                        modifier = Modifier.size(24.dp),
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "Equalizer",
+                                        tint = eqTint,
+                                        modifier = Modifier.size(23.dp),
                                     )
                                 }
 
