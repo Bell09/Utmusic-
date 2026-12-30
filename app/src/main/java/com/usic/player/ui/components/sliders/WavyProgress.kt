@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -138,6 +139,9 @@ internal fun WavyProgress(
     moving: Boolean,
     thumbRadius: Dp = 0.dp,
     bufferedFraction: () -> Float = { 0f },
+    waveColors: List<Color> = emptyList(),
+    glowEnabled: Boolean = false,
+    isDarkSurface: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val strokeDp = with(LocalDensity.current) { stroke.width.toDp() }
@@ -211,7 +215,57 @@ internal fun WavyProgress(
                             true,
                         )
                         translate(left = -shift) {
-                            drawPath(progressPath, color, style = stroke)
+                            if (waveColors.size >= 2) {
+                                val activeEnd = headX.coerceAtLeast(capWidth + 1f)
+                                val c0 = waveColors[0]
+                                val c1 = waveColors[1]
+                                val c2 = waveColors.last()
+                                val barBrush = Brush.horizontalGradient(
+                                    0.0f to c0,
+                                    0.58f to c1,
+                                    1.0f to c2,
+                                    startX = shift,
+                                    endX = shift + activeEnd,
+                                )
+                                if (glowEnabled) {
+                                    val glowTiers = listOf(
+                                        3.8f to (if (isDarkSurface) 0.11f else 0.08f),
+                                        2.4f to (if (isDarkSurface) 0.22f else 0.14f),
+                                        1.55f to (if (isDarkSurface) 0.36f else 0.22f),
+                                    )
+                                    glowTiers.forEach { (widthMult, tierAlpha) ->
+                                        val tierBrush = Brush.horizontalGradient(
+                                            0.0f to c0.copy(alpha = tierAlpha * 0.72f),
+                                            0.58f to c1.copy(alpha = tierAlpha * 0.88f),
+                                            1.0f to c2.copy(alpha = tierAlpha),
+                                            startX = shift,
+                                            endX = shift + activeEnd,
+                                        )
+                                        drawPath(
+                                            path = progressPath,
+                                            brush = tierBrush,
+                                            style = Stroke(width = stroke.width * widthMult, cap = stroke.cap),
+                                        )
+                                    }
+                                }
+                                drawPath(progressPath, barBrush, style = stroke)
+                                if (glowEnabled) {
+                                    val sheenBrush = Brush.horizontalGradient(
+                                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.16f else 0.12f),
+                                        0.75f to Color.White.copy(alpha = if (isDarkSurface) 0.38f else 0.24f),
+                                        1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.72f else 0.45f),
+                                        startX = shift,
+                                        endX = shift + activeEnd,
+                                    )
+                                    drawPath(
+                                        path = progressPath,
+                                        brush = sheenBrush,
+                                        style = Stroke(width = (stroke.width * 0.28f).coerceAtLeast(1f), cap = stroke.cap),
+                                    )
+                                }
+                            } else {
+                                drawPath(progressPath, color, style = stroke)
+                            }
                         }
                     }
 
@@ -264,7 +318,7 @@ internal fun WavyProgress(
                     }
                     if (stopSize > 0f) {
                         drawCircle(
-                            color,
+                            waveColors.lastOrNull() ?: color,
                             stopSize / 2f,
                             Offset(stopX + stopSize / 2f, centerY),
                         )

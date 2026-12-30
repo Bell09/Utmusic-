@@ -138,6 +138,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -159,6 +162,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
@@ -378,6 +382,7 @@ fun NowPlayingSheet(
     val fallbackSecondary = remember(track.accentSecondary) { parseHexColor(track.accentSecondary, Color(0xFF4F46E5)) }
     val targetPrimary = activePalette?.primary ?: fallbackPrimary
     val targetSecondary = activePalette?.secondary ?: fallbackSecondary
+    val targetHighlight = activePalette?.highlight ?: lerp(targetPrimary, targetSecondary, 0.5f)
     val primaryColor by animateColorAsState(
         targetValue = targetPrimary,
         animationSpec = tween(420, easing = UtEasing),
@@ -387,6 +392,11 @@ fun NowPlayingSheet(
         targetValue = targetSecondary,
         animationSpec = tween(420, easing = UtEasing),
         label = "np_secondary_color",
+    )
+    val highlightColor by animateColorAsState(
+        targetValue = targetHighlight,
+        animationSpec = tween(420, easing = UtEasing),
+        label = "np_highlight_color",
     )
     val expressiveTitleColor = remember(primaryColor) {
         lerp(Color(0xFFF3EAE7), primaryColor, 0.16f)
@@ -418,7 +428,7 @@ fun NowPlayingSheet(
 
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            val inSwipeZone = !isCollapsing && !showArtPeekMenu &&
+            val inSwipeZone = !isCollapsing && !showArtPeekMenu && innerTab != NowPlayingTab.QUEUE &&
                 ((innerTab == NowPlayingTab.ART && !showInlineEq && down.position.y < bottomQueueHandleTopLocalY) ||
                     down.position.y <= topBarBottomLocalY)
             if (!inSwipeZone) return@awaitEachGesture
@@ -572,7 +582,8 @@ fun NowPlayingSheet(
                     }
                     .statusBarsPadding(),
             ) {
-                // Top bar with minimize chevron (swipe down anywhere here on all tabs)
+                // Top bar with minimize chevron (swipe down to minimize on Art/Lyrics, or return to Player from Queue)
+                val queueTopTriggerPx = remember(density) { with(density) { 28.dp.toPx() } }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -583,6 +594,26 @@ fun NowPlayingSheet(
                             } else 0f
                             val localBottom = (coords.boundsInRoot().bottom - shift - contentShift) - rootTopInRoot
                             if (localBottom > 20f) topBarBottomLocalY = localBottom
+                        }
+                        .pointerInput(innerTab, queueTopTriggerPx) {
+                            if (innerTab != NowPlayingTab.QUEUE) return@pointerInput
+                            var totalDown = 0f
+                            var returned = false
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    totalDown = 0f
+                                    returned = false
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    totalDown += dragAmount
+                                    if (!returned && totalDown >= queueTopTriggerPx) {
+                                        returned = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        innerTab = NowPlayingTab.ART
+                                    }
+                                },
+                            )
                         }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
@@ -798,7 +829,7 @@ fun NowPlayingSheet(
                             }
                         }
                     }
-                } else {
+                } else if (innerTab == NowPlayingTab.LYRICS) {
                     IconButton(
                         onClick = { innerTab = NowPlayingTab.ART },
                         modifier = Modifier
@@ -1490,19 +1521,21 @@ fun NowPlayingSheet(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(0.dp),
                                 ) {
-                                    val waveActiveColor = remember(primaryColor) {
-                                        lerp(primaryColor, Color.White, 0.34f)
+                                    val waveGlowColors = remember(primaryColor, secondaryColor, highlightColor) {
+                                        listOf(primaryColor, secondaryColor, highlightColor)
                                     }
-                                    val waveTrackColor = remember(waveActiveColor) {
-                                        waveActiveColor.copy(alpha = 0.36f)
+                                    val waveTrackColor = remember(primaryColor) {
+                                        lerp(primaryColor, Color.White, 0.34f).copy(alpha = 0.24f)
                                     }
                                     ExpressiveWaveProgressBar(
                                         progress = progress,
-                                        waveColor = waveActiveColor,
+                                        waveColor = primaryColor,
                                         trackColor = waveTrackColor,
                                         isPlaying = uiState.isPlaying,
                                         onSeek = onSeekFraction,
                                         onScrubChange = { scrubFraction = it },
+                                        glowColors = waveGlowColors,
+                                        isDarkSurface = isDark,
                                         modifier = Modifier.testTag("np_progress_bar"),
                                     )
                                     Row(
@@ -1581,6 +1614,7 @@ fun NowPlayingSheet(
                             onReorder = onReorderQueue,
                             onRemove = onRemoveFromQueue,
                             onClear = onClearQueue,
+                            onSwipeDownToPlayer = { innerTab = NowPlayingTab.ART },
                         )
                     }
                 }
@@ -2760,11 +2794,121 @@ private fun QueuePane(
     onReorder: (Int, Int) -> Unit,
     onRemove: (Int) -> Unit,
     onClear: () -> Unit,
+    onSwipeDownToPlayer: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val queueListState = rememberLazyListState()
+    val dismissTriggerPx = remember(density) { with(density) { 56.dp.toPx() } }
+    var pullOffsetY by remember { mutableFloatStateOf(0f) }
+    var hapticFired by remember { mutableStateOf(false) }
+    val animatedPullY by animateFloatAsState(
+        targetValue = pullOffsetY,
+        animationSpec = utSpring(0.82f, 440f),
+        label = "queue_pull_y",
+    )
+
+    val nestedScrollConnection = remember(queueListState, dismissTriggerPx, onSwipeDownToPlayer) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (pullOffsetY > 0f && available.y < 0f) {
+                    val consumed = (-available.y).coerceAtMost(pullOffsetY)
+                    pullOffsetY = (pullOffsetY - consumed).coerceAtLeast(0f)
+                    if (pullOffsetY < dismissTriggerPx * 0.85f) hapticFired = false
+                    return Offset(0f, -consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val atTop = queueListState.firstVisibleItemIndex == 0 &&
+                    queueListState.firstVisibleItemScrollOffset == 0
+                if (source == NestedScrollSource.UserInput && atTop && available.y > 0f) {
+                    pullOffsetY = (pullOffsetY + available.y * 0.68f).coerceIn(0f, dismissTriggerPx * 2.2f)
+                    if (!hapticFired && pullOffsetY >= dismissTriggerPx) {
+                        hapticFired = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val atTop = queueListState.firstVisibleItemIndex == 0 &&
+                    queueListState.firstVisibleItemScrollOffset == 0
+                val shouldReturn = pullOffsetY >= dismissTriggerPx || (atTop && available.y > 750f)
+                pullOffsetY = 0f
+                hapticFired = false
+                if (shouldReturn) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSwipeDownToPlayer()
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                pullOffsetY = 0f
+                hapticFired = false
+                return Velocity.Zero
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection)
+            .graphicsLayer {
+                translationY = animatedPullY
+                alpha = (1f - (animatedPullY / (dismissTriggerPx * 3.4f))).coerceIn(0.65f, 1f)
+            }
+            .testTag("queue_pane"),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .pointerInput(dismissTriggerPx, onSwipeDownToPlayer) {
+                    val velocityTracker = VelocityTracker()
+                    var dragY = 0f
+                    var headerHaptic = false
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            velocityTracker.resetTracking()
+                            dragY = 0f
+                            headerHaptic = false
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragY += dragAmount
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, dragY))
+                            pullOffsetY = dragY.coerceIn(0f, dismissTriggerPx * 2.2f)
+                            if (!headerHaptic && pullOffsetY >= dismissTriggerPx) {
+                                headerHaptic = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (headerHaptic && pullOffsetY < dismissTriggerPx * 0.85f) {
+                                headerHaptic = false
+                            }
+                        },
+                        onDragEnd = {
+                            val vy = velocityTracker.calculateVelocity().y
+                            val shouldReturn = pullOffsetY >= dismissTriggerPx || vy > 700f
+                            pullOffsetY = 0f
+                            if (shouldReturn) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSwipeDownToPlayer()
+                            }
+                        },
+                        onDragCancel = {
+                            pullOffsetY = 0f
+                        },
+                    )
+                }
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -2787,6 +2931,7 @@ private fun QueuePane(
         }
 
         LazyColumn(
+            state = queueListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),

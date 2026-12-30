@@ -43,6 +43,8 @@ import com.usic.player.ui.components.sliders.MaterialWavyStrokeWidth
 import com.usic.player.ui.components.sliders.WavyIndicatorDefaults
 import com.usic.player.ui.components.sliders.WavyProgress
 import com.usic.player.ui.components.sliders.rememberWaveMotionEnabled
+import com.usic.player.ui.theme.boostVibrantGlowColor
+import com.usic.player.ui.theme.lerpColor
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -236,6 +238,8 @@ fun ExpressiveWaveProgressBar(
     onSeek: (Float) -> Unit,
     onScrubChange: ((Float?) -> Unit)? = null,
     bufferedFraction: Float = 0f,
+    glowColors: List<Color> = emptyList(),
+    isDarkSurface: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -314,6 +318,32 @@ fun ExpressiveWaveProgressBar(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val rawC1 = glowColors.getOrNull(0) ?: waveColor
+        val rawC2 = glowColors.getOrNull(1) ?: waveColor
+        val rawC3 = glowColors.getOrNull(2) ?: lerpColor(rawC1, rawC2, 0.5f)
+
+        val glowStart = remember(rawC1, isDarkSurface) {
+            boostVibrantGlowColor(rawC1, isDarkSurface = isDarkSurface, minSat = 0.78f, lightnessBoost = 0.04f)
+        }
+        val glowMid = remember(rawC2, isDarkSurface) {
+            boostVibrantGlowColor(rawC2, isDarkSurface = isDarkSurface, minSat = 0.84f, lightnessBoost = 0.08f)
+        }
+        val glowEnd = remember(rawC3, isDarkSurface) {
+            boostVibrantGlowColor(rawC3, isDarkSurface = isDarkSurface, minSat = 0.82f, lightnessBoost = 0.14f)
+        }
+        val barStart = remember(glowStart, isDarkSurface) {
+            lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
+        }
+        val barMid = remember(glowMid, isDarkSurface) {
+            lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
+        }
+        val barTip = remember(glowEnd, isDarkSurface) {
+            lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
+        }
+        val barColors = remember(barStart, barMid, barTip) {
+            listOf(barStart, barMid, barTip)
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -325,12 +355,15 @@ fun ExpressiveWaveProgressBar(
                 progress = { displayFraction },
                 bufferedFraction = { bufferedFraction },
                 amplitude = amplitude,
-                color = waveColor,
+                color = barTip,
                 trackColor = trackColor,
                 stroke = stroke,
                 gapSize = WavyIndicatorDefaults.LinearIndicatorTrackGapSize + thumbRadius,
                 moving = motionEnabled && isPlaying && !dragging,
                 thumbRadius = thumbRadius,
+                waveColors = barColors,
+                glowEnabled = true,
+                isDarkSurface = isDarkSurface,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -339,10 +372,23 @@ fun ExpressiveWaveProgressBar(
                     .fillMaxWidth()
                     .height(thumbRadius * 2),
             ) {
+                val thumbCenter = Offset(size.width * displayFraction, center.y)
+                val tipRadius = if (dragging) 22.dp.toPx() else 18.dp.toPx()
                 drawCircle(
-                    color = waveColor,
+                    brush = Brush.radialGradient(
+                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.60f else 0.36f),
+                        0.32f to barTip.copy(alpha = if (isDarkSurface) 0.42f else 0.26f),
+                        1.0f to Color.Transparent,
+                        center = thumbCenter,
+                        radius = tipRadius,
+                    ),
+                    radius = tipRadius,
+                    center = thumbCenter,
+                )
+                drawCircle(
+                    color = barTip,
                     radius = thumbRadius.toPx(),
-                    center = Offset(size.width * displayFraction, center.y),
+                    center = thumbCenter,
                 )
             }
         }

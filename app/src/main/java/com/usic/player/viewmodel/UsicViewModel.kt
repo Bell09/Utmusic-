@@ -1211,6 +1211,19 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startCollectionRadio(tracks: List<Track>) {
+        val seed = tracks.firstOrNull { !it.youtubeVideoId.isNullOrBlank() }
+        if (seed != null) {
+            startRadio(seed)
+            return
+        }
+        if (tracks.isNotEmpty()) {
+            shuffleArtistTracks(tracks)
+        } else {
+            showNotice("No tracks available for radio.")
+        }
+    }
+
     fun loadYtmShelves() {
         ytmFeedJob?.cancel()
         ytmFeedJob = viewModelScope.launch {
@@ -2835,6 +2848,26 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             if (queued) "Queued \"${track.title}\" for download." else "\"${track.title}\" is already downloaded or queued.",
         )
         refreshCacheStats()
+    }
+
+    fun enqueueDownloads(tracks: List<Track>) {
+        if (OfflineMode.enabled) {
+            showNotice("Turn off offline mode before downloading.")
+            return
+        }
+        if (tracks.isEmpty()) {
+            showNotice("No tracks available to download.")
+            return
+        }
+        var queuedCount = 0
+        tracks.forEach { track ->
+            if (downloadManager.enqueue(track)) queuedCount++
+        }
+        refreshCacheStats()
+        showNotice(
+            if (queuedCount > 0) "Queued $queuedCount ${if (queuedCount == 1) "song" else "songs"} for download."
+            else "All songs are already downloaded or queued.",
+        )
     }
 
     fun removeDownloadedTrack(trackId: String) {

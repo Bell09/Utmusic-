@@ -114,12 +114,12 @@ import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.VerticalNavRail
 import com.usic.player.ui.components.utSpring
 import com.usic.player.data.ytm.YtmAuthStatus
+import com.usic.player.data.ytm.YtmBrowseDetail
 import com.usic.player.ui.modals.AudioEffectsModal
 import com.usic.player.ui.modals.EqualizerModal
-import com.usic.player.ui.modals.PlaylistModal
-import com.usic.player.ui.modals.YtmBrowseModal
 import com.usic.player.ui.modals.YtmSignInDialog
 import com.usic.player.ui.screens.ArtistScreen
+import com.usic.player.ui.screens.CollectionScreen
 import com.usic.player.ui.screens.CustomizeFontScreen
 import com.usic.player.ui.screens.ExploreScreen
 import com.usic.player.ui.screens.HomeScreen
@@ -409,8 +409,15 @@ private fun UsicApp(
     if (uiState.selectedPlaylist != null) {
         lastSelectedPlaylist = uiState.selectedPlaylist
     }
+    var lastYtmCollectionDetail by remember { mutableStateOf<YtmBrowseDetail?>(null) }
+    if (uiState.ytmBrowseOpen && !uiState.ytmBrowseIsArtist && uiState.ytmBrowseDetail != null) {
+        lastYtmCollectionDetail = uiState.ytmBrowseDetail
+    }
     val hazeState = rememberHazeState()
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
+    val downloadedSet = remember(uiState.downloads.downloadedTracks) {
+        uiState.downloads.downloadedTracks.mapTo(HashSet()) { it.id }
+    }
 
     // Back handling for secondary tabs
     BackHandler(
@@ -727,6 +734,145 @@ private fun UsicApp(
                                 onDismiss = { vm.closeYtmBrowse(forceCloseAll = true) },
                             )
                         }
+
+                        // Dedicated full-screen Album & YouTube Playlist screen overlay
+                        AnimatedVisibility(
+                            visible = uiState.ytmBrowseOpen && !uiState.ytmBrowseIsArtist,
+                            enter = fadeIn(tween(240, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it / 10 }, animationSpec = utSpring(0.88f, 360f)),
+                            exit = fadeOut(tween(190, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it / 10 }, animationSpec = tween(190, easing = UtEasing)),
+                        ) {
+                            val colDetail = if (uiState.ytmBrowseOpen && !uiState.ytmBrowseIsArtist) {
+                                uiState.ytmBrowseDetail ?: lastYtmCollectionDetail
+                            } else {
+                                lastYtmCollectionDetail
+                            }
+                            val colTracks = colDetail?.tracks.orEmpty()
+                            val kindLabel = when (colDetail?.kind) {
+                                "album" -> "Album"
+                                "playlist" -> "Playlist"
+                                else -> "Release"
+                            }
+                            CollectionScreen(
+                                collectionKey = colDetail?.browseId?.ifBlank { "ytm_collection" } ?: "ytm_collection",
+                                title = colDetail?.title.orEmpty(),
+                                kindLabel = kindLabel,
+                                subtitle = colDetail?.subtitle.orEmpty(),
+                                description = colDetail?.description.orEmpty(),
+                                artworkUrl = colDetail?.artworkUrl,
+                                accentHex = colTracks.firstOrNull()?.accent ?: uiState.effectiveAccentHex,
+                                accentSecondaryHex = colTracks.firstOrNull()?.accentSecondary ?: "#4F46E5",
+                                tracks = colTracks,
+                                relatedReleases = colDetail?.albums.orEmpty(),
+                                isLoading = uiState.ytmBrowseLoading,
+                                errorMessage = uiState.ytmBrowseError,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                radioLoading = uiState.radioLoading,
+                                likedTrackIds = likedSet,
+                                downloadedTrackIds = downloadedSet,
+                                accent = accentColor,
+                                isDark = isDarkTheme,
+                                ambientBackgroundEnabled = settings.ambientBackground,
+                                backgroundMotion = settings.backgroundMotion,
+                                hasMiniPlayer = uiState.currentTrack != null,
+                                onPlayAll = { list ->
+                                    if (list.isNotEmpty()) vm.playTrack(list.first(), list)
+                                },
+                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                onShuffleTracks = vm::shuffleArtistTracks,
+                                onStartRadio = { vm.startCollectionRadio(colTracks) },
+                                onDownloadAll = { vm.enqueueDownloads(colTracks) },
+                                onOpenArtist = if (colDetail?.kind != "playlist") {
+                                    { artistHint -> vm.openArtist("", artistHint, colDetail?.artworkUrl) }
+                                } else {
+                                    null
+                                },
+                                onOpenRelease = vm::openYtmBrowse,
+                                onToggleLike = vm::toggleLike,
+                                onShare = {
+                                    val title = colDetail?.title?.takeIf { it.isNotBlank() } ?: kindLabel
+                                    val bId = colDetail?.browseId.orEmpty()
+                                    val shareBody = when {
+                                        bId.startsWith("VL") ->
+                                            "Listen to $title on YouTube Music\nhttps://music.youtube.com/playlist?list=${bId.removePrefix("VL")}"
+                                        bId.startsWith("PL") ->
+                                            "Listen to $title on YouTube Music\nhttps://music.youtube.com/playlist?list=$bId"
+                                        bId.isNotBlank() ->
+                                            "Listen to $title on YouTube Music\nhttps://music.youtube.com/browse/$bId"
+                                        else -> "Listen to $title on Utmusic"
+                                    }
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, title)
+                                        putExtra(Intent.EXTRA_TEXT, shareBody)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share $title"))
+                                },
+                                onDismiss = { vm.closeYtmBrowse() },
+                            )
+                        }
+
+                        // Dedicated full-screen Local / User Playlist screen overlay
+                        AnimatedVisibility(
+                            visible = uiState.selectedPlaylist != null && !uiState.ytmBrowseOpen,
+                            enter = fadeIn(tween(240, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it / 10 }, animationSpec = utSpring(0.88f, 360f)),
+                            exit = fadeOut(tween(190, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it / 10 }, animationSpec = tween(190, easing = UtEasing)),
+                        ) {
+                            lastSelectedPlaylist?.let { pl ->
+                                val plTracks = uiState.playlistModalTracks
+                                val isSmart = pl.source == "smart" || pl.id.startsWith("smart-")
+                                val kindLabel = if (isSmart) "Smart Mix" else "Playlist"
+                                CollectionScreen(
+                                    collectionKey = pl.id,
+                                    title = pl.name,
+                                    kindLabel = kindLabel,
+                                    subtitle = when {
+                                        isSmart -> "Smart Mix"
+                                        pl.source == "ytm" -> "YouTube Music"
+                                        else -> "Your Playlist"
+                                    },
+                                    description = pl.description,
+                                    artworkUrl = pl.artworkUrl ?: plTracks.firstOrNull()?.artworkUrl,
+                                    accentHex = plTracks.firstOrNull()?.accent ?: pl.accent,
+                                    accentSecondaryHex = plTracks.firstOrNull()?.accentSecondary ?: pl.accentSecondary,
+                                    tracks = plTracks,
+                                    relatedReleases = emptyList(),
+                                    isLoading = false,
+                                    errorMessage = null,
+                                    currentTrackId = uiState.currentTrack?.id,
+                                    isPlaying = uiState.isPlaying,
+                                    radioLoading = uiState.radioLoading,
+                                    likedTrackIds = likedSet,
+                                    downloadedTrackIds = downloadedSet,
+                                    accent = accentColor,
+                                    isDark = isDarkTheme,
+                                    ambientBackgroundEnabled = settings.ambientBackground,
+                                    backgroundMotion = settings.backgroundMotion,
+                                    hasMiniPlayer = uiState.currentTrack != null,
+                                    onPlayAll = { vm.playPlaylist(pl) },
+                                    onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                    onShuffleTracks = vm::shuffleArtistTracks,
+                                    onStartRadio = { vm.startCollectionRadio(plTracks) },
+                                    onDownloadAll = { vm.enqueueDownloads(plTracks) },
+                                    onOpenArtist = null,
+                                    onToggleLike = vm::toggleLike,
+                                    onShare = {
+                                        val shareBody = "Listen to ${pl.name} on Utmusic (${plTracks.size} songs)"
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, pl.name)
+                                            putExtra(Intent.EXTRA_TEXT, shareBody)
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share ${pl.name}"))
+                                    },
+                                    onDismiss = vm::closePlaylist,
+                                )
+                            }
+                        }
                     }
 
                     // Bottom floating Search FAB + MiniPlayer stack
@@ -748,7 +894,7 @@ private fun UsicApp(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         AnimatedVisibility(
-                            visible = !fabHidden && !uiState.ytmBrowseOpen && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
+                            visible = !fabHidden && !uiState.ytmBrowseOpen && uiState.selectedPlaylist == null && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
                             enter = fadeIn(tween(220, easing = UtEasing)) +
                                 scaleIn(initialScale = 0.78f, animationSpec = utSpring(0.76f, 400f)) +
                                 slideInVertically(initialOffsetY = { it / 2 }, animationSpec = utSpring(0.84f, 380f)),
@@ -1086,45 +1232,6 @@ private fun UsicApp(
                             accent = accentColor,
                             onUpdateEq = vm::updateEq,
                             onDismiss = { vm.setEqOpen(false) },
-                        )
-                    }
-
-                    AnimatedModalOverlay(
-                        visible = uiState.selectedPlaylist != null,
-                        onDismiss = vm::closePlaylist,
-                    ) {
-                        lastSelectedPlaylist?.let { pl ->
-                            PlaylistModal(
-                                playlist = pl,
-                                tracks = uiState.playlistModalTracks,
-                                currentTrackId = uiState.currentTrack?.id,
-                                isPlaying = uiState.isPlaying,
-                                likedTrackIds = likedSet,
-                                accent = accentColor,
-                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
-                                onPlayAll = { vm.playPlaylist(pl) },
-                                onToggleLike = vm::toggleLike,
-                                onDismiss = vm::closePlaylist,
-                            )
-                        }
-                    }
-
-                    AnimatedModalOverlay(
-                        visible = uiState.ytmBrowseOpen && !uiState.ytmBrowseIsArtist,
-                        onDismiss = { vm.closeYtmBrowse() },
-                    ) {
-                        YtmBrowseModal(
-                            detail = uiState.ytmBrowseDetail,
-                            isLoading = uiState.ytmBrowseLoading,
-                            errorMessage = uiState.ytmBrowseError,
-                            currentTrackId = uiState.currentTrack?.id,
-                            isPlaying = uiState.isPlaying,
-                            likedTrackIds = likedSet,
-                            accent = accentColor,
-                            onPlayTrack = { t, q -> vm.playTrack(t, q) },
-                            onOpenAlbum = vm::openYtmBrowse,
-                            onToggleLike = vm::toggleLike,
-                            onDismiss = { vm.closeYtmBrowse() },
                         )
                     }
 
