@@ -57,7 +57,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +85,7 @@ import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
 
@@ -129,13 +129,13 @@ fun LibraryScreen(
     var newPlDesc by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    val isScrolledDown by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            onScrollDirectionChanged(true)
+        } else {
+            kotlinx.coroutines.delay(220L)
+            onScrollDirectionChanged(false)
         }
-    }
-    LaunchedEffect(isScrolledDown) {
-        onScrollDirectionChanged(isScrolledDown)
     }
 
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
@@ -224,6 +224,7 @@ fun LibraryScreen(
                         text = title,
                         style = TextStyle(
                             color = tokens.textHeading,
+                            fontFamily = LocalAlloFontFamily.current,
                             fontSize = 36.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.8).sp,

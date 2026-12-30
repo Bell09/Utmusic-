@@ -56,6 +56,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -93,6 +94,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.usic.player.model.AppFont
@@ -181,6 +185,18 @@ private fun UsicApp(
 ) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> vm.onAppBackground()
+                Lifecycle.Event.ON_START -> vm.onAppForeground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val settings = uiState.store.settings
     val linkFlow = pendingLink ?: remember { MutableStateFlow<String?>(null) }
     val incomingLink by linkFlow.collectAsStateWithLifecycle()
@@ -386,6 +402,9 @@ private fun UsicApp(
     }
 
     var fabHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.activeTab, uiState.libraryTab) {
+        fabHidden = false
+    }
     var lastSelectedPlaylist by remember { mutableStateOf<com.usic.player.model.Playlist?>(null) }
     if (uiState.selectedPlaylist != null) {
         lastSelectedPlaylist = uiState.selectedPlaylist
@@ -1142,7 +1161,7 @@ private fun UsicApp(
                     ) {
                         YtmSignInDialog(
                             accent = accentColor,
-                            isVerifying = uiState.ytmAuthStatus is YtmAuthStatus.Checking,
+                            isVerifying = uiState.ytmSignInVerifying,
                             errorMessage = uiState.ytmSignInError,
                             onCaptureSession = vm::completeYtmSignIn,
                             onDismiss = vm::closeYtmSignIn,

@@ -46,6 +46,7 @@ import com.usic.player.R
 import com.usic.player.data.ytm.YtmShelf
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import kotlinx.coroutines.launch
 
@@ -92,6 +93,7 @@ fun YtmShelfSection(
                 text = shelf.title,
                 style = TextStyle(
                     color = tokens.text,
+                    fontFamily = LocalAlloFontFamily.current,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.3).sp,

@@ -25,12 +25,10 @@ class UsicStorage(private val context: Context) {
         return try {
             val prefs = context.usicDataStore.data.first()
             val raw = prefs[stateKey] ?: return StoredState()
-            val migrated = raw
-                .replace("\"appFont\":\"CLASSIC\"", "\"appFont\":\"SYSTEM\"")
-                .replace(
-                    Regex("\"appFont\":\"(LIBRA_SANS|TAN_PEARL|DREAM_AVENUE|KUGILE|OLEAGIE|AFRA|ARSENICA|FRUNCHY_SAGE)\""),
-                    "\"appFont\":\"SAIL\"",
-                )
+            val migrated = raw.replace(
+                Regex("\"appFont\":\"[^\"]+\""),
+                "\"appFont\":\"ALLO\"",
+            )
             json.decodeFromString<StoredState>(migrated)
         } catch (_: Exception) {
             StoredState()

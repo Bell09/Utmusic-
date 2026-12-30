@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +65,7 @@ import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.components.headingGlowShadow
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
@@ -97,13 +97,13 @@ fun ExploreScreen(
     var selectedLocalMood by remember { mutableStateOf<MoodId?>(null) }
     val listState = rememberLazyListState()
 
-    val isScrolledDown by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            onScrollDirectionChanged(true)
+        } else {
+            kotlinx.coroutines.delay(220L)
+            onScrollDirectionChanged(false)
         }
-    }
-    LaunchedEffect(isScrolledDown) {
-        onScrollDirectionChanged(isScrolledDown)
     }
 
     val filteredTracks = remember(uiState.allTracks, selectedLocalMood) {
@@ -134,6 +134,7 @@ fun ExploreScreen(
                     text = "Explore",
                     style = TextStyle(
                         color = tokens.textHeading,
+                        fontFamily = LocalAlloFontFamily.current,
                         fontSize = 36.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.8).sp,
@@ -187,6 +188,7 @@ fun ExploreScreen(
                             text = "Moods & genres",
                             style = TextStyle(
                                 color = tokens.text,
+                                fontFamily = LocalAlloFontFamily.current,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.3).sp,
@@ -279,6 +281,7 @@ fun ExploreScreen(
                             text = "Filter charts by mood",
                             style = TextStyle(
                                 color = tokens.text,
+                                fontFamily = LocalAlloFontFamily.current,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.3).sp,
@@ -434,6 +437,7 @@ fun ExploreScreen(
                             text = heading,
                             style = TextStyle(
                                 color = tokens.text,
+                                fontFamily = LocalAlloFontFamily.current,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.3).sp,
@@ -499,6 +503,7 @@ fun ExploreScreen(
                     text = "Top charts",
                     style = TextStyle(
                         color = tokens.text,
+                        fontFamily = LocalAlloFontFamily.current,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.3).sp,
@@ -534,6 +539,7 @@ fun ExploreScreen(
                         text = "Artists to discover",
                         style = TextStyle(
                             color = tokens.text,
+                            fontFamily = LocalAlloFontFamily.current,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.3).sp,

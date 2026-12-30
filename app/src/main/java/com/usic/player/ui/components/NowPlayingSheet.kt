@@ -39,6 +39,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -175,6 +176,7 @@ import com.usic.player.model.Track
 import com.usic.player.model.formatTime
 import com.usic.player.ui.modals.InlineEqualizerPanel
 import com.usic.player.ui.theme.GradientPalette
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
@@ -281,6 +283,8 @@ fun NowPlayingSheet(
     var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 800.dp.toPx() }) }
     var rootTopInRoot by remember { mutableFloatStateOf(0f) }
     var topBarBottomLocalY by remember { mutableFloatStateOf(with(density) { 120.dp.toPx() }) }
+    var bottomQueueHandleTopLocalY by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    var queueHandleDragPx by remember { mutableFloatStateOf(0f) }
     var isCollapsing by remember { mutableStateOf(false) }
     val dragShape = remember { RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp) }
 
@@ -415,7 +419,8 @@ fun NowPlayingSheet(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val inSwipeZone = !isCollapsing && !showArtPeekMenu &&
-                ((innerTab == NowPlayingTab.ART && !showInlineEq) || down.position.y <= topBarBottomLocalY)
+                ((innerTab == NowPlayingTab.ART && !showInlineEq && down.position.y < bottomQueueHandleTopLocalY) ||
+                    down.position.y <= topBarBottomLocalY)
             if (!inSwipeZone) return@awaitEachGesture
 
             var rawDragY = if (externalMorphMode) 0f else dismissOffset.value
@@ -809,10 +814,24 @@ fun NowPlayingSheet(
             AnimatedContent(
                 targetState = innerTab,
                 transitionSpec = {
-                    (fadeIn(tween(240, easing = UtEasing)) +
-                        scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = UtEasing)) +
-                        slideInVertically(initialOffsetY = { it / 28 }, animationSpec = tween(260, easing = UtEasing))) togetherWith
-                        (fadeOut(tween(160, easing = UtEasing)) + scaleOut(targetScale = 0.97f))
+                    when {
+                        targetState == NowPlayingTab.QUEUE -> {
+                            (fadeIn(tween(260, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it / 3 }, animationSpec = tween(280, easing = UtEasing))) togetherWith
+                                (fadeOut(tween(180, easing = UtEasing)) + scaleOut(targetScale = 0.96f))
+                        }
+                        initialState == NowPlayingTab.QUEUE -> {
+                            (fadeIn(tween(220, easing = UtEasing)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = UtEasing))) togetherWith
+                                (fadeOut(tween(200, easing = UtEasing)) +
+                                    slideOutVertically(targetOffsetY = { it / 3 }, animationSpec = tween(240, easing = UtEasing)))
+                        }
+                        else -> {
+                            (fadeIn(tween(240, easing = UtEasing)) +
+                                scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it / 28 }, animationSpec = tween(260, easing = UtEasing))) togetherWith
+                                (fadeOut(tween(160, easing = UtEasing)) + scaleOut(targetScale = 0.97f))
+                        }
+                    }
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -1166,7 +1185,7 @@ fun NowPlayingSheet(
                                                     text = currentTrack.title,
                                                     style = TextStyle(
                                                         brush = dynamicTextBrush,
-                                                        fontFamily = FontFamily.Serif,
+                                                        fontFamily = LocalAlloFontFamily.current,
                                                         fontStyle = FontStyle.Italic,
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 32.sp,
@@ -1186,6 +1205,7 @@ fun NowPlayingSheet(
                                                     text = currentTrack.artist,
                                                     style = TextStyle(
                                                         brush = dynamicMutedTextBrush,
+                                                        fontFamily = LocalAlloFontFamily.current,
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         letterSpacing = 0.8.sp,
@@ -1397,7 +1417,7 @@ fun NowPlayingSheet(
                                                 text = "PAUSE",
                                                 style = TextStyle(
                                                     brush = dynamicTextBrush,
-                                                    fontFamily = FontFamily.Serif,
+                                                    fontFamily = LocalAlloFontFamily.current,
                                                     fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     letterSpacing = 2.6.sp,
@@ -1410,7 +1430,7 @@ fun NowPlayingSheet(
                                                 text = "PLAY",
                                                 style = TextStyle(
                                                     brush = dynamicTextBrush,
-                                                    fontFamily = FontFamily.Serif,
+                                                    fontFamily = LocalAlloFontFamily.current,
                                                     fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     letterSpacing = 2.6.sp,
@@ -1447,7 +1467,7 @@ fun NowPlayingSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 14.dp),
+                                    .padding(bottom = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1503,6 +1523,7 @@ fun NowPlayingSheet(
                                             text = formatTime(effectivePosMs),
                                             style = TextStyle(
                                                 brush = dynamicMutedTextBrush,
+                                                fontFamily = LocalAlloFontFamily.current,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 shadow = timeGlowShadow,
@@ -1512,6 +1533,7 @@ fun NowPlayingSheet(
                                             text = formatTime(durMs),
                                             style = TextStyle(
                                                 brush = dynamicMutedTextBrush,
+                                                fontFamily = LocalAlloFontFamily.current,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 shadow = timeGlowShadow,
@@ -1561,6 +1583,81 @@ fun NowPlayingSheet(
                             onClear = onClearQueue,
                         )
                     }
+                }
+            }
+
+            // Bottom drag pill below the player — swipe up (or tap) to reveal the Queue
+            AnimatedVisibility(
+                visible = innerTab == NowPlayingTab.ART && !showInlineEq,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(140)),
+            ) {
+                val queueOpenTriggerPx = remember(density) { with(density) { 26.dp.toPx() } }
+                val pullProgress = ((-queueHandleDragPx) / queueOpenTriggerPx).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .onGloballyPositioned { coords ->
+                            val shift = if (externalMorphMode) (morphTranslationYProvider?.invoke() ?: 0f) else dismissOffset.value
+                            val contentShift = if (externalMorphMode) {
+                                (1f - morphContentAlphaProvider().coerceIn(0f, 1f)) * with(density) { 26.dp.toPx() }
+                            } else 0f
+                            val localTop = (coords.boundsInRoot().top - shift - contentShift) - rootTopInRoot
+                            if (localTop > 0f) bottomQueueHandleTopLocalY = localTop
+                        }
+                        .pointerInput(queueOpenTriggerPx) {
+                            detectTapGestures {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                innerTab = NowPlayingTab.QUEUE
+                            }
+                        }
+                        .pointerInput(queueOpenTriggerPx) {
+                            var totalY = 0f
+                            var opened = false
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    totalY = 0f
+                                    opened = false
+                                    queueHandleDragPx = 0f
+                                },
+                                onDragEnd = {
+                                    if (!opened && totalY <= -queueOpenTriggerPx) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        innerTab = NowPlayingTab.QUEUE
+                                    }
+                                    queueHandleDragPx = 0f
+                                },
+                                onDragCancel = {
+                                    queueHandleDragPx = 0f
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    totalY += dragAmount
+                                    queueHandleDragPx = totalY.coerceIn(-queueOpenTriggerPx * 1.4f, 0f)
+                                    if (!opened && totalY <= -queueOpenTriggerPx) {
+                                        opened = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        innerTab = NowPlayingTab.QUEUE
+                                    }
+                                },
+                            )
+                        }
+                        .testTag("np_bottom_queue_handle"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationY = queueHandleDragPx * 0.35f
+                                scaleX = 1f + pullProgress * 0.25f
+                                alpha = (0.30f + pullProgress * 0.55f).coerceIn(0.30f, 0.85f)
+                            }
+                            .width(40.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(2.5.dp))
+                            .background(Color.White),
+                    )
                 }
             }
 
@@ -2465,6 +2562,7 @@ private fun PopUpLyricLineRow(
                                 positionMs = positionMs,
                                 lit = Color.White,
                                 dim = Color.White.copy(alpha = 0.42f),
+                                fontFamily = LocalAlloFontFamily.current,
                                 shadow = Shadow(
                                     color = Color.White.copy(alpha = 0.16f),
                                     offset = Offset(0f, 1f),
@@ -2472,7 +2570,7 @@ private fun PopUpLyricLineRow(
                                 ),
                             )
                         } else {
-                            TextStyle.Default
+                            TextStyle(fontFamily = LocalAlloFontFamily.current)
                         },
                         maxLines = 1,
                         modifier = Modifier
@@ -2509,6 +2607,7 @@ private fun syllableFill(
     positionMs: Long,
     lit: Color,
     dim: Color = Color.White.copy(alpha = 0.42f),
+    fontFamily: FontFamily? = null,
     shadow: Shadow? = null,
 ): TextStyle {
     val at = if (word.syllables.isNotEmpty()) {
@@ -2526,6 +2625,7 @@ private fun syllableFill(
             edgeEnd to dim,
             1f to dim,
         ),
+        fontFamily = fontFamily,
         shadow = shadow,
     )
 }
@@ -2555,6 +2655,7 @@ private fun WordHighlightText(
             text = line.text,
             style = TextStyle(
                 color = Color.White,
+                fontFamily = LocalAlloFontFamily.current,
                 fontSize = fontSize.sp,
                 fontWeight = FontWeight.ExtraBold,
                 textAlign = textAlign,
@@ -2623,6 +2724,7 @@ private fun WordHighlightText(
                         positionMs = positionMs,
                         lit = accent,
                         dim = Color.White.copy(alpha = 0.44f),
+                        fontFamily = LocalAlloFontFamily.current,
                         shadow = wordShadow,
                     ).copy(
                         fontSize = fontSize.sp,
@@ -2631,6 +2733,7 @@ private fun WordHighlightText(
                 } else {
                     TextStyle(
                         color = wordColor,
+                        fontFamily = LocalAlloFontFamily.current,
                         fontSize = fontSize.sp,
                         fontWeight = FontWeight.Bold,
                         shadow = wordShadow,

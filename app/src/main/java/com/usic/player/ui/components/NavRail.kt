@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
 import com.usic.player.model.RailSection
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 
 private val PRIMARY_RAIL_ITEMS = listOf(
@@ -205,7 +206,7 @@ fun VerticalLabel(
             fontWeight = fontWeight,
             letterSpacing = 0.25.sp,
             shadow = shadow,
-            fontFamily = fontFamily,
+            fontFamily = fontFamily ?: LocalAlloFontFamily.current,
         ),
         maxLines = 1,
         modifier = modifier

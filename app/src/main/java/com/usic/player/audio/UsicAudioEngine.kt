@@ -878,6 +878,9 @@ class UsicAudioEngine(context: Context) {
 
     fun isPlaying(): Boolean = activeDeck?.exo?.isPlaying == true
 
+    fun hasLoadedTrack(): Boolean =
+        activeDeck?.track != null && (activeDeck?.exo?.mediaItemCount ?: 0) > 0
+
     private fun applyPlaybackParams(exo: ExoPlayer, fx: AudioFx) {
         val speed = fx.speed.coerceIn(0.2f, 2.0f)
         val pitch = if (fx.pitchShift) speed else 1.0f

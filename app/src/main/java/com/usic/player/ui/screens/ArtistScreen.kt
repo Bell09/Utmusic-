@@ -83,6 +83,7 @@ import com.usic.player.ui.components.VerticalLabel
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.components.utSpring
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 
 private enum class ArtistSection(val label: String) {
@@ -179,6 +180,7 @@ fun ArtistScreen(
                     text = artistTitle,
                     style = TextStyle(
                         color = tokens.textHeading,
+                        fontFamily = LocalAlloFontFamily.current,
                         fontSize = 30.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.7).sp,

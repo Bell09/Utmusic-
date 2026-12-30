@@ -3,6 +3,7 @@ package com.usic.player.data.ytm
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebStorage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,7 +75,20 @@ class YouTubeAuthManager(context: Context) {
         )
 
         _authStatus.value = YtmAuthStatus.Checking
-        val verification = client.verifyAccount(overrideCredentials = candidate)
+        val verification = try {
+            client.verifyAccount(overrideCredentials = candidate)
+        } catch (ce: CancellationException) {
+            if (_authStatus.value is YtmAuthStatus.Checking) {
+                val existing = activeCredentials
+                val existingProfile = existing?.profile
+                _authStatus.value = if (existingProfile != null) {
+                    YtmAuthStatus.Authenticated(account = existingProfile, lastVerifiedMs = existing.lastVerifiedMs)
+                } else {
+                    YtmAuthStatus.SignedOut
+                }
+            }
+            throw ce
+        }
         return@withContext verification.fold(
             onSuccess = { profile ->
                 val now = System.currentTimeMillis()
@@ -116,7 +130,22 @@ class YouTubeAuthManager(context: Context) {
         creds: YtmSessionCredentials,
         isInitialRestore: Boolean,
     ): Boolean {
-        val res = client.verifyAccount(overrideCredentials = creds)
+        val res = try {
+            client.verifyAccount(overrideCredentials = creds)
+        } catch (ce: CancellationException) {
+            if (_authStatus.value is YtmAuthStatus.Checking) {
+                val profile = creds.profile
+                _authStatus.value = if (profile != null) {
+                    YtmAuthStatus.Expired(
+                        account = profile,
+                        reason = "Session check interrupted. Tap Verify to try again.",
+                    )
+                } else {
+                    YtmAuthStatus.SignedOut
+                }
+            }
+            throw ce
+        }
         return res.fold(
             onSuccess = { profile ->
                 val now = System.currentTimeMillis()

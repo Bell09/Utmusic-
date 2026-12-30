@@ -98,7 +98,6 @@ import com.usic.player.audio.CrossfadeMath
 import com.usic.player.data.LyricsTranslation
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.model.ACCENT_SWATCHES
-import com.usic.player.model.AppFont
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.AppStyle
 import com.usic.player.model.AudioQualityPreference
@@ -118,8 +117,8 @@ import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.VerticalLabel
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
-import com.usic.player.ui.theme.fontFamilyFor
 import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
 import kotlin.math.roundToInt
@@ -174,8 +173,6 @@ fun SettingsScreen(
     val tokens = LocalUsicTokens.current
     var section by remember { mutableStateOf(SettingsSection.APPEARANCE) }
     var showSwatches by remember { mutableStateOf(false) }
-    var showFontPicker by remember { mutableStateOf(false) }
-    var fontQuery by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf<String?>(null) }
 
     val settings = uiState.store.settings
@@ -612,162 +609,27 @@ fun SettingsScreen(
 
                     item {
                         SettingsActionRow(
-                            title = "Font",
-                            subtitle = "${AppFont.entries.size} fonts · Tap to choose",
+                            title = "Customize font",
+                            subtitle = "Allo · Weight ${settings.fontWeightOffset} · Roundness ${settings.fontRoundness} · Optical ${settings.fontOpticalSize}",
                             trailing = {
-                                AnimatedContent(
-                                    targetState = settings.appFont,
-                                    transitionSpec = {
-                                        (fadeIn(UtQuickTween) + slideInVertically { it / 2 }) togetherWith
-                                            (fadeOut(tween(120)) + slideOutVertically { -it / 2 })
-                                    },
-                                    label = "settings_font_label",
-                                ) { font ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Text(
-                                        text = font.label,
+                                        text = "Allo",
                                         color = accent,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        fontFamily = fontFamilyFor(
-                                            font,
-                                            settings.fontWeightOffset,
-                                            settings.fontRoundness,
-                                            settings.fontOpticalSize,
-                                        ),
+                                        fontFamily = LocalAlloFontFamily.current,
                                     )
-                                }
-                            },
-                            onClick = { showFontPicker = !showFontPicker },
-                            testTag = "settings_font_picker",
-                        )
-                    }
-
-                    if (showFontPicker) {
-                        item(key = "font_search_bar") {
-                            Row(
-                                modifier = Modifier
-                                    .animateItem()
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, tokens.outline.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = tokens.textMuted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (fontQuery.isEmpty()) {
-                                        Text(
-                                            text = "Search ${AppFont.entries.size} fonts…",
-                                            color = tokens.textMuted,
-                                            fontSize = 13.5.sp,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = fontQuery,
-                                        onValueChange = { fontQuery = it },
-                                        singleLine = true,
-                                        textStyle = TextStyle(color = tokens.text, fontSize = 13.5.sp),
-                                        cursorBrush = SolidColor(accent),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("settings_font_search"),
-                                    )
-                                }
-                                if (fontQuery.isNotEmpty()) {
-                                    IconButton(onClick = { fontQuery = "" }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Clear search",
-                                            tint = tokens.textMuted,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        val filteredFonts = AppFont.entries.filter { font ->
-                            fontQuery.isBlank() || font.label.contains(fontQuery.trim(), ignoreCase = true)
-                        }
-
-                        items(filteredFonts, key = { "font_${it.name}" }) { font ->
-                            val selected = settings.appFont == font
-                            val itemColor by animateColorAsState(
-                                targetValue = if (selected) accent else tokens.text,
-                                animationSpec = UtColorTween,
-                                label = "font_opt_${font.name}",
-                            )
-                            val sampleFamily = fontFamilyFor(
-                                font,
-                                settings.fontWeightOffset,
-                                settings.fontRoundness,
-                                settings.fontOpticalSize,
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .animateItem()
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onUpdateSettings { it.copy(appFont = font) }
-                                    }
-                                    .padding(horizontal = 8.dp)
-                                    .testTag("font_option_${font.name.lowercase()}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Text(
-                                    text = "Aa",
-                                    color = if (selected) accent else tokens.textMuted,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = sampleFamily,
-                                    modifier = Modifier.width(34.dp),
-                                )
-                                Text(
-                                    text = font.label,
-                                    color = itemColor,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    fontFamily = sampleFamily,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (selected) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Selected font",
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "Customize font",
                                         tint = accent,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
-                            }
-                        }
-                    }
-
-                    item {
-                        SettingsActionRow(
-                            title = "Customize font",
-                            subtitle = if (settings.appFont == AppFont.ALLO) {
-                                "Weight ${settings.fontWeightOffset} · Roundness ${settings.fontRoundness} · Optical ${settings.fontOpticalSize}"
-                            } else {
-                                "Tune Allo weight, roundness & optical size"
-                            },
-                            trailing = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "Customize font",
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp),
-                                )
                             },
                             onClick = onOpenCustomizeFont,
                             testTag = "settings_customize_font_button",
@@ -942,6 +804,16 @@ fun SettingsScreen(
                 }
 
                 SettingsSection.PLAYER -> {
+                    item {
+                        SettingsToggleRow(
+                            title = "Resume session on return",
+                            subtitle = "Automatically play your last song when returning to the app",
+                            checked = settings.resumePlaybackOnReopen,
+                            accent = accent,
+                            onCheckedChange = { v -> onUpdateSettings { it.copy(resumePlaybackOnReopen = v) } },
+                            testTag = "settings_resume_session_toggle",
+                        )
+                    }
                     item {
                         SettingsToggleRow(
                             title = "Carry audio effects across queue",
@@ -1561,7 +1433,10 @@ private fun CrossfadeSettingsCard(
                     color = tokens.textHeading,
                     fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
-                    style = TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 10f, alpha = 0.24f)),
+                    style = TextStyle(
+                        fontFamily = LocalAlloFontFamily.current,
+                        shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 10f, alpha = 0.24f),
+                    ),
                 )
                 Text(
                     text = if (enabled) {
@@ -1587,8 +1462,11 @@ private fun CrossfadeSettingsCard(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     style = if (enabled) {
-                        TextStyle(shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 8f, alpha = 0.28f))
-                    } else TextStyle.Default,
+                        TextStyle(
+                            fontFamily = LocalAlloFontFamily.current,
+                            shadow = headingGlowShadow(accent, tokens.isLight, blurRadius = 8f, alpha = 0.28f),
+                        )
+                    } else TextStyle(fontFamily = LocalAlloFontFamily.current),
                     modifier = Modifier.padding(start = 10.dp),
                 )
             }

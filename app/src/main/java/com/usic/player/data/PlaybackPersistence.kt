@@ -18,6 +18,7 @@ data class PlaybackSnapshot(
     val positionMs: Long = 0L,
     val shuffle: Boolean = false,
     val repeat: RepeatMode = RepeatMode.OFF,
+    val wasPlaying: Boolean = true,
     val updatedAtMs: Long = System.currentTimeMillis(),
 )
 

@@ -29,16 +29,6 @@ import com.usic.player.model.AppStyle
 import com.usic.player.model.ThemeMode
 import java.util.concurrent.ConcurrentHashMap
 
-val SFProDisplayFontFamily by lazy {
-    FontFamily(
-        Font(R.font.sf_pro_display_regular, FontWeight.Normal),
-        Font(R.font.sf_pro_display_medium, FontWeight.Medium),
-        Font(R.font.sf_pro_display_semibold, FontWeight.SemiBold),
-        Font(R.font.sf_pro_display_bold, FontWeight.Bold),
-        Font(R.font.sf_pro_display_bold, FontWeight.ExtraBold),
-    )
-}
-
 @OptIn(ExperimentalTextApi::class)
 fun createAlloFontFamily(
     weightOffset: Int = 0,
@@ -63,118 +53,35 @@ fun createAlloFontFamily(
 
 val AlloFontFamily by lazy { createAlloFontFamily() }
 
-val MetropolisExtraBold by lazy {
-    FontFamily(
-        Font(R.font.metropolis_extrabold, FontWeight.ExtraBold),
-    )
-}
+val LocalAlloFontFamily = staticCompositionLocalOf { AlloFontFamily }
 
-private fun singleFileFontFamily(resId: Int): FontFamily = FontFamily(
-    Font(resId, FontWeight.Normal),
-    Font(resId, FontWeight.Medium),
-    Font(resId, FontWeight.SemiBold),
-    Font(resId, FontWeight.Bold),
-    Font(resId, FontWeight.ExtraBold),
-)
-
-val SailFontFamily by lazy { singleFileFontFamily(R.font.sail) }
-
-private val fontFamilyCache = ConcurrentHashMap<AppFont, FontFamily>()
 private val alloVariationCache = ConcurrentHashMap<Long, FontFamily>()
 
-private fun createFontFamily(appFont: AppFont): FontFamily = when (appFont) {
-    AppFont.ALLO -> AlloFontFamily
-    AppFont.LUXURY_CORMORANT -> singleFileFontFamily(R.font.cormorant_garamond)
-    AppFont.LUXURY_CINZEL -> singleFileFontFamily(R.font.cinzel)
-    AppFont.LUXURY_PLAYFAIR -> singleFileFontFamily(R.font.playfair_display)
-    AppFont.SAIL -> SailFontFamily
-    AppFont.SYSTEM -> FontFamily.Default
-    AppFont.UF_AGAINST -> singleFileFontFamily(R.font.uf_against)
-    AppFont.UF_AMADI_VINTAGE -> singleFileFontFamily(R.font.uf_amadi_vintage)
-    AppFont.UF_AMAGARAPATI -> singleFileFontFamily(R.font.uf_amagarapati)
-    AppFont.UF_ANEFITY -> singleFileFontFamily(R.font.uf_anefity)
-    AppFont.UF_ANGERIS_DISCO -> singleFileFontFamily(R.font.uf_angeris_disco)
-    AppFont.UF_BAMINE -> singleFileFontFamily(R.font.uf_bamine)
-    AppFont.UF_BOLLGO -> singleFileFontFamily(R.font.uf_bollgo)
-    AppFont.UF_BORGENY -> singleFileFontFamily(R.font.uf_borgeny)
-    AppFont.UF_BOVERKY -> singleFileFontFamily(R.font.uf_boverky)
-    AppFont.UF_BRILLIANT_HONEY -> singleFileFontFamily(R.font.uf_brilliant_honey)
-    AppFont.UF_CARGEN -> singleFileFontFamily(R.font.uf_cargen)
-    AppFont.UF_CORDON_BLEU -> singleFileFontFamily(R.font.uf_cordon_bleu)
-    AppFont.UF_CS_AMERTA_DISTORT -> singleFileFontFamily(R.font.uf_cs_amerta_distort)
-    AppFont.UF_DEGLION -> singleFileFontFamily(R.font.uf_deglion)
-    AppFont.UF_DELIGHTED_B -> singleFileFontFamily(R.font.uf_delighted_b)
-    AppFont.UF_DIAMOND_DUST -> singleFileFontFamily(R.font.uf_diamond_dust)
-    AppFont.UF_EIGHART_VINTAGE -> singleFileFontFamily(R.font.uf_eighart_vintage)
-    AppFont.UF_EVORIA -> singleFileFontFamily(R.font.uf_evoria)
-    AppFont.UF_FALL_IS_COMING -> singleFileFontFamily(R.font.uf_fall_is_coming)
-    AppFont.UF_FOLIAGE_BOLD -> singleFileFontFamily(R.font.uf_foliage_bold)
-    AppFont.UF_FUGO -> singleFileFontFamily(R.font.uf_fugo)
-    AppFont.UF_GALLIENT -> singleFileFontFamily(R.font.uf_gallient)
-    AppFont.UF_GERYNA -> singleFileFontFamily(R.font.uf_geryna)
-    AppFont.UF_GHINA -> singleFileFontFamily(R.font.uf_ghina)
-    AppFont.UF_GILLIE_QUEST -> singleFileFontFamily(R.font.uf_gillie_quest)
-    AppFont.UF_HUTAN_BERKABUT -> singleFileFontFamily(R.font.uf_hutan_berkabut)
-    AppFont.UF_KETINSTE -> singleFileFontFamily(R.font.uf_ketinste)
-    AppFont.UF_KUGILE -> singleFileFontFamily(R.font.uf_kugile)
-    AppFont.UF_LAVONE -> singleFileFontFamily(R.font.uf_lavone)
-    AppFont.UF_LEMON_SMASH -> singleFileFontFamily(R.font.uf_lemon_smash)
-    AppFont.UF_MARIGE_THIN -> singleFileFontFamily(R.font.uf_marige_thin)
-    AppFont.UF_MAYFEST -> singleFileFontFamily(R.font.uf_mayfest)
-    AppFont.UF_MAYFORD_DISPLAY -> singleFileFontFamily(R.font.uf_mayford_display)
-    AppFont.UF_MEFONGA -> singleFileFontFamily(R.font.uf_mefonga)
-    AppFont.UF_MEYLDA -> singleFileFontFamily(R.font.uf_meylda)
-    AppFont.UF_MOGLAN -> singleFileFontFamily(R.font.uf_moglan)
-    AppFont.UF_MOLING -> singleFileFontFamily(R.font.uf_moling)
-    AppFont.UF_NESTINE_REFRACTED -> singleFileFontFamily(R.font.uf_nestine_refracted)
-    AppFont.UF_PARAGONE_SERIF -> singleFileFontFamily(R.font.uf_paragone_serif)
-    AppFont.UF_PICABRO -> singleFileFontFamily(R.font.uf_picabro)
-    AppFont.UF_PIXELTA -> singleFileFontFamily(R.font.uf_pixelta)
-    AppFont.UF_QANTHURA -> singleFileFontFamily(R.font.uf_qanthura)
-    AppFont.UF_QUASTRO -> singleFileFontFamily(R.font.uf_quastro)
-    AppFont.UF_QUESHA -> singleFileFontFamily(R.font.uf_quesha)
-    AppFont.UF_QUIN -> singleFileFontFamily(R.font.uf_quin)
-    AppFont.UF_RACLIE -> singleFileFontFamily(R.font.uf_raclie)
-    AppFont.UF_RADEYN -> singleFileFontFamily(R.font.uf_radeyn)
-    AppFont.UF_REGAIN -> singleFileFontFamily(R.font.uf_regain)
-    AppFont.UF_ROGSANT_SOFT -> singleFileFontFamily(R.font.uf_rogsant_soft)
-    AppFont.UF_ROLIVE -> singleFileFontFamily(R.font.uf_rolive)
-    AppFont.UF_SALIRIC -> singleFileFontFamily(R.font.uf_saliric)
-    AppFont.UF_SANDY_KING -> singleFileFontFamily(R.font.uf_sandy_king)
-    AppFont.UF_SWEET_REVENGE -> singleFileFontFamily(R.font.uf_sweet_revenge)
-    AppFont.UF_THE_QUNDIES -> singleFileFontFamily(R.font.uf_the_qundies)
-    AppFont.UF_THEDOUGH -> singleFileFontFamily(R.font.uf_thedough)
-}
-
 fun fontFamilyFor(
-    appFont: AppFont,
+    appFont: AppFont = AppFont.ALLO,
     weightOffset: Int = 0,
     roundness: Int = 50,
     opticalSize: Int = 21,
 ): FontFamily {
-    if (appFont == AppFont.ALLO) {
-        val w = weightOffset.coerceIn(-300, 300)
-        val r = roundness.coerceIn(0, 100)
-        val o = opticalSize.coerceIn(9, 32)
-        if (w == 0 && r == 50 && o == 21) return AlloFontFamily
-        val key = ((w.toLong() + 1000L) shl 20) or ((r.toLong() and 0xFFL) shl 8) or (o.toLong() and 0xFFL)
-        if (alloVariationCache.size > 96) alloVariationCache.clear()
-        return alloVariationCache.getOrPut(key) { createAlloFontFamily(w, r, o) }
-    }
-    return fontFamilyCache.getOrPut(appFont) { createFontFamily(appFont) }
+    val w = weightOffset.coerceIn(-300, 300)
+    val r = roundness.coerceIn(0, 100)
+    val o = opticalSize.coerceIn(9, 32)
+    if (w == 0 && r == 50 && o == 21) return AlloFontFamily
+    val key = ((w.toLong() + 1000L) shl 20) or ((r.toLong() and 0xFFL) shl 8) or (o.toLong() and 0xFFL)
+    if (alloVariationCache.size > 96) alloVariationCache.clear()
+    return alloVariationCache.getOrPut(key) { createAlloFontFamily(w, r, o) }
 }
 
 fun buildUsicTypography(
-    appFont: AppFont,
+    appFont: AppFont = AppFont.ALLO,
     weightOffset: Int = 0,
     roundness: Int = 50,
     opticalSize: Int = 21,
 ): Typography {
     val family = fontFamilyFor(appFont, weightOffset, roundness, opticalSize)
-    val displayTracking = if (appFont != AppFont.SYSTEM) 0.sp else (-0.4).sp
     return Typography(
-        displayLarge = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = displayTracking),
-        displayMedium = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = displayTracking),
+        displayLarge = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = 0.sp),
+        displayMedium = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = 0.sp),
         headlineMedium = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = 0.sp),
         titleLarge = TextStyle(fontFamily = family, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = 0.sp),
         titleMedium = TextStyle(fontFamily = family, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 21.sp),
@@ -282,9 +189,11 @@ fun UsicTheme(
         density = currentDensity.density,
         fontScale = currentDensity.fontScale * animatedFontScale,
     )
+    val alloFamily = fontFamilyFor(appFont, fontWeightOffset, fontRoundness, fontOpticalSize)
 
     CompositionLocalProvider(
         LocalUsicTokens provides tokens,
+        LocalAlloFontFamily provides alloFamily,
         LocalDensity provides scaledDensity,
     ) {
         MaterialTheme(

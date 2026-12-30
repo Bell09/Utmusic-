@@ -74,6 +74,8 @@ object YouTubeCookieUtils {
         ".gstatic.com",
     )
     private val ALLOWED_AUTH_EXACT_HOSTS = setOf(
+        "google.com",
+        "youtube.com",
         "accounts.google.com",
         "accounts.youtube.com",
         "music.youtube.com",

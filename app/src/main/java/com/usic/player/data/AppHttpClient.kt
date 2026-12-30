@@ -29,6 +29,7 @@ object AppHttpClient {
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(18, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(25, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .addInterceptor(OfflineModeInterceptor)
                 .apply { if (cache != null) cache(cache) }
@@ -43,6 +44,7 @@ object AppHttpClient {
                 .connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(18, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(25, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .addInterceptor(OfflineModeInterceptor)
                 .build()

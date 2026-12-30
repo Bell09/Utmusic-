@@ -74,6 +74,7 @@ import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
 
@@ -149,6 +150,7 @@ fun SearchScreen(
                     text = "Search",
                     style = TextStyle(
                         color = tokens.textHeading,
+                        fontFamily = LocalAlloFontFamily.current,
                         fontSize = 36.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.8).sp,

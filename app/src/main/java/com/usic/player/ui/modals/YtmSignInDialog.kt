@@ -2,8 +2,12 @@ package com.usic.player.ui.modals
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -37,9 +41,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,10 +60,28 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.usic.player.data.ytm.YouTubeCookieUtils
 import com.usic.player.ui.theme.LocalUsicTokens
+import kotlinx.coroutines.delay
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val YTM_SIGN_IN_URL =
     "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+
+private fun readYtmSessionCookies(): String {
+    val cm = CookieManager.getInstance()
+    runCatching { cm.flush() }
+    val musicCookies = runCatching { cm.getCookie("https://music.youtube.com").orEmpty() }.getOrDefault("")
+    val parsedMusic = YouTubeCookieUtils.parseCookieHeader(musicCookies)
+    if (YouTubeCookieUtils.hasRequiredSessionCookies(parsedMusic)) {
+        return musicCookies
+    }
+    val wwwCookies = runCatching { cm.getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+    if (wwwCookies.isBlank()) return musicCookies
+    val merged = LinkedHashMap<String, String>()
+    merged.putAll(YouTubeCookieUtils.parseCookieHeader(wwwCookies))
+    merged.putAll(parsedMusic)
+    return YouTubeCookieUtils.sanitizeCookiesForRequest(merged).ifBlank { musicCookies }
+}
 
 /**
  * In-app Google / YouTube Music authentication screen.
@@ -79,6 +103,10 @@ fun YtmSignInDialog(
 ) {
     val tokens = LocalUsicTokens.current
     val context = LocalContext.current
+    val latestIsVerifying by rememberUpdatedState(isVerifying)
+    val latestOnCaptureSession by rememberUpdatedState(onCaptureSession)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
     var currentUrl by remember { mutableStateOf(YTM_SIGN_IN_URL) }
     var isLoadingPage by remember { mutableStateOf(true) }
     var onYtmHome by remember { mutableStateOf(false) }
@@ -87,41 +115,74 @@ fun YtmSignInDialog(
     var rendererError by remember { mutableStateOf<String?>(null) }
 
     fun attemptCapture(webView: WebView?, manualTrigger: Boolean) {
-        if (isVerifying) return
-        val rawCookies = runCatching {
-            CookieManager.getInstance().getCookie("https://music.youtube.com").orEmpty()
-        }.getOrDefault("")
+        if (latestIsVerifying) return
+        val rawCookies = readYtmSessionCookies()
         val parsed = YouTubeCookieUtils.parseCookieHeader(rawCookies)
         if (!YouTubeCookieUtils.hasRequiredSessionCookies(parsed)) {
             if (manualTrigger) {
-                onCaptureSession(rawCookies, null, null)
+                latestOnCaptureSession(rawCookies, null, null)
             }
             return
         }
         if (!manualTrigger && captureAttempted) return
         captureAttempted = true
+
+        val delivered = AtomicBoolean(false)
+        fun deliverOnce(visitor: String?, dataSync: String?) {
+            if (delivered.compareAndSet(false, true)) {
+                latestOnCaptureSession(rawCookies, visitor, dataSync)
+            }
+        }
+
         if (webView != null) {
-            webView.evaluateJavascript(
-                "(function(){try{var v=window.ytcfg&&ytcfg.get?ytcfg.get('VISITOR_DATA'):'';var d=window.ytcfg&&ytcfg.get?ytcfg.get('DATASYNC_ID'):'';return JSON.stringify({v:v||'',d:d||''});}catch(e){return '{}';}})()",
-            ) { result ->
-                var visitor: String? = null
-                var dataSync: String? = null
-                runCatching {
-                    val unwrapped = result
-                        ?.trim()
-                        ?.removeSurrounding("\"")
-                        ?.replace("\\\"", "\"")
-                        ?.replace("\\\\", "\\")
-                    if (!unwrapped.isNullOrBlank()) {
-                        val obj = JSONObject(unwrapped)
-                        visitor = obj.optString("v").takeIf { it.isNotBlank() }
-                        dataSync = obj.optString("d").takeIf { it.isNotBlank() }
+            val fallback = Runnable { deliverOnce(null, null) }
+            mainHandler.postDelayed(fallback, 750L)
+            runCatching {
+                webView.evaluateJavascript(
+                    "(function(){try{var v=window.ytcfg&&ytcfg.get?ytcfg.get('VISITOR_DATA'):'';var d=window.ytcfg&&ytcfg.get?ytcfg.get('DATASYNC_ID'):'';return JSON.stringify({v:v||'',d:d||''});}catch(e){return '{}';}})()",
+                ) { result ->
+                    mainHandler.removeCallbacks(fallback)
+                    var visitor: String? = null
+                    var dataSync: String? = null
+                    runCatching {
+                        val unwrapped = result
+                            ?.trim()
+                            ?.removeSurrounding("\"")
+                            ?.replace("\\\"", "\"")
+                            ?.replace("\\\\", "\\")
+                        if (!unwrapped.isNullOrBlank()) {
+                            val obj = JSONObject(unwrapped)
+                            visitor = obj.optString("v").takeIf { it.isNotBlank() }
+                            dataSync = obj.optString("d").takeIf { it.isNotBlank() }
+                        }
                     }
+                    deliverOnce(visitor, dataSync)
                 }
-                onCaptureSession(rawCookies, visitor, dataSync)
+            }.onFailure {
+                mainHandler.removeCallbacks(fallback)
+                deliverOnce(null, null)
             }
         } else {
-            onCaptureSession(rawCookies, null, null)
+            deliverOnce(null, null)
+        }
+    }
+
+    // If verification failed with an error, allow subsequent automatic or manual retries.
+    LaunchedEffect(isVerifying, errorMessage) {
+        if (!isVerifying && !errorMessage.isNullOrBlank()) {
+            captureAttempted = false
+        }
+    }
+
+    // Don't wait forever for YouTube Music's heavy SPA onPageFinished: once redirected to
+    // music.youtube.com, poll CookieManager briefly and complete sign-in as soon as cookies land.
+    LaunchedEffect(onYtmHome, isVerifying, captureAttempted) {
+        if (!onYtmHome || isVerifying || captureAttempted) return@LaunchedEffect
+        repeat(45) {
+            if (!onYtmHome || latestIsVerifying || captureAttempted) return@LaunchedEffect
+            attemptCapture(webViewRef, manualTrigger = false)
+            if (captureAttempted || latestIsVerifying) return@LaunchedEffect
+            delay(350L)
         }
     }
 
@@ -136,6 +197,7 @@ fun YtmSignInDialog(
 
     DisposableEffect(Unit) {
         onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
             runCatching {
                 webViewRef?.apply {
                     stopLoading()
@@ -256,8 +318,25 @@ fun YtmSignInDialog(
                             databaseEnabled = true
                             setSupportMultipleWindows(false)
                             javaScriptCanOpenWindowsAutomatically = false
-                            userAgentString =
-                                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                            val defaultUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
+                            userAgentString = defaultUa
+                                .replace("; wv)", ")")
+                                .takeIf { it.isNotBlank() }
+                                ?: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                        }
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                isLoadingPage = newProgress < 88
+                                val url = view?.url
+                                if (!url.isNullOrBlank()) {
+                                    currentUrl = url
+                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
+                                        onYtmHome = true
+                                        attemptCapture(view, manualTrigger = false)
+                                    }
+                                }
+                            }
                         }
 
                         webViewClient = object : WebViewClient() {
@@ -275,10 +354,32 @@ fun YtmSignInDialog(
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 isLoadingPage = true
+                                rendererError = null
                                 if (!url.isNullOrBlank()) {
                                     currentUrl = url
                                     if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
                                         onYtmHome = true
+                                        attemptCapture(view, manualTrigger = false)
+                                    }
+                                }
+                            }
+
+                            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                if (!url.isNullOrBlank()) {
+                                    currentUrl = url
+                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
+                                        onYtmHome = true
+                                        attemptCapture(view, manualTrigger = false)
+                                    }
+                                }
+                            }
+
+                            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                if (!url.isNullOrBlank()) {
+                                    currentUrl = url
+                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
+                                        onYtmHome = true
+                                        attemptCapture(view, manualTrigger = false)
                                     }
                                 }
                             }
@@ -290,6 +391,20 @@ fun YtmSignInDialog(
                                     if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
                                         onYtmHome = true
                                         attemptCapture(view, manualTrigger = false)
+                                    }
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    val desc = error?.description?.toString().orEmpty()
+                                    if (!desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                        isLoadingPage = false
+                                        rendererError = "Unable to load sign-in page ($desc). Check your connection and try again."
                                     }
                                 }
                             }
