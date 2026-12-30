@@ -180,7 +180,6 @@ import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
 import com.usic.player.model.formatTime
 import com.usic.player.ui.modals.InlineEqualizerPanel
-import com.usic.player.ui.screens.FullScreenLyricsScreen
 import com.usic.player.ui.theme.GradientPalette
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
@@ -191,6 +190,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private enum class NowPlayingTab { ART, LYRICS, QUEUE }
+private enum class InlineCenterPanel { ART, EQ, LYRICS }
 
 // Matches half a 40ms poll tick + snappy word color transition so syllables land on the beat.
 private const val LYRIC_LEAD_MS = 45L
@@ -273,8 +273,8 @@ fun NowPlayingSheet(
     val currentMorphDragFraction by rememberUpdatedState(onMorphDragFraction)
     val currentMorphDragEnd by rememberUpdatedState(onMorphDragEnd)
     var innerTab by remember { mutableStateOf(NowPlayingTab.ART) }
-    var showFullScreenLyrics by remember { mutableStateOf(false) }
-    var showInlineEq by remember { mutableStateOf(false) }
+    var centerPanel by remember { mutableStateOf(InlineCenterPanel.ART) }
+    val latestCenterPanel by rememberUpdatedState(centerPanel)
     var showMoreMenu by remember { mutableStateOf(false) }
     var showAddPlaylistMenu by remember { mutableStateOf(false) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
@@ -311,8 +311,8 @@ fun NowPlayingSheet(
         }
     }
 
-    LaunchedEffect(innerTab, showInlineEq, showFullScreenLyrics) {
-        onArtTabActiveChanged?.invoke(innerTab == NowPlayingTab.ART && !showInlineEq && !showFullScreenLyrics)
+    LaunchedEffect(innerTab, centerPanel) {
+        onArtTabActiveChanged?.invoke(innerTab == NowPlayingTab.ART && centerPanel == InlineCenterPanel.ART)
     }
 
     val animateCollapse: (Float) -> Unit = remember(onCollapse, externalMorphMode) {
@@ -336,10 +336,9 @@ fun NowPlayingSheet(
 
     BackHandler {
         when {
-            showFullScreenLyrics -> showFullScreenLyrics = false
             showArtPeekMenu -> showArtPeekMenu = false
             innerTab != NowPlayingTab.ART -> innerTab = NowPlayingTab.ART
-            showInlineEq -> showInlineEq = false
+            centerPanel != InlineCenterPanel.ART -> centerPanel = InlineCenterPanel.ART
             else -> animateCollapse(0f)
         }
     }
@@ -367,7 +366,7 @@ fun NowPlayingSheet(
     val settings = uiState.store.settings
     val localView = LocalView.current
     val localContext = LocalContext.current
-    val keepScreenOn = (innerTab == NowPlayingTab.LYRICS || showFullScreenLyrics) && settings.lyricsKeepScreenOn
+    val keepScreenOn = (innerTab == NowPlayingTab.LYRICS || centerPanel == InlineCenterPanel.LYRICS) && settings.lyricsKeepScreenOn
     DisposableEffect(keepScreenOn, localView) {
         val window = localContext.findActivity()?.window
         if (window != null) {
@@ -434,7 +433,7 @@ fun NowPlayingSheet(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val inSwipeZone = !isCollapsing && !showArtPeekMenu && innerTab != NowPlayingTab.QUEUE &&
-                ((innerTab == NowPlayingTab.ART && !showInlineEq && down.position.y < bottomQueueHandleTopLocalY) ||
+                ((innerTab == NowPlayingTab.ART && latestCenterPanel == InlineCenterPanel.ART && down.position.y < bottomQueueHandleTopLocalY) ||
                     down.position.y <= topBarBottomLocalY)
             if (!inSwipeZone) return@awaitEachGesture
 
@@ -696,12 +695,13 @@ fun NowPlayingSheet(
                                 modifier = Modifier.width(220.dp),
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Synced lyrics") },
+                                    text = { Text(if (centerPanel == InlineCenterPanel.LYRICS) "Show artwork" else "Synced lyrics") },
                                     leadingIcon = { Icon(Icons.Rounded.Lyrics, null) },
                                     colors = glassMenuItemColors,
                                     onClick = {
                                         showMoreMenu = false
-                                        showFullScreenLyrics = true
+                                        innerTab = NowPlayingTab.ART
+                                        centerPanel = if (centerPanel == InlineCenterPanel.LYRICS) InlineCenterPanel.ART else InlineCenterPanel.LYRICS
                                     },
                                 )
                                 DropdownMenuItem(
@@ -757,7 +757,7 @@ fun NowPlayingSheet(
                                     onClick = {
                                         showMoreMenu = false
                                         innerTab = NowPlayingTab.ART
-                                        showInlineEq = true
+                                        centerPanel = InlineCenterPanel.EQ
                                     },
                                 )
                                 DropdownMenuItem(
@@ -884,9 +884,9 @@ fun NowPlayingSheet(
                                 .padding(horizontal = 16.dp),
                             horizontalAlignment = Alignment.Start,
                         ) {
-                            // Swaps smoothly between (artwork + title + artist + lyrics) and inline transparent EQ
+                            // Swaps smoothly between (artwork + title + artist + lyrics), inline EQ, and inline synced lyrics
                             AnimatedContent(
-                                targetState = showInlineEq,
+                                targetState = centerPanel,
                                 transitionSpec = {
                                     (fadeIn(tween(240, easing = UtEasing)) +
                                         scaleIn(initialScale = 0.95f, animationSpec = utSpring(0.86f, 360f))) togetherWith
@@ -895,26 +895,52 @@ fun NowPlayingSheet(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth(),
-                                label = "np_art_eq_switch",
-                            ) { eqVisible ->
-                                if (eqVisible) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(top = 4.dp, bottom = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        InlineEqualizerPanel(
-                                            eq = uiState.store.eq,
-                                            isPlaying = uiState.isPlaying,
-                                            spectrumProvider = spectrumProvider,
-                                            accent = lerp(primaryColor, Color.White, 0.28f),
-                                            secondaryColor = secondaryColor,
-                                            onUpdateEq = onUpdateEq,
-                                            onClose = { showInlineEq = false },
+                                label = "np_center_panel_switch",
+                            ) { activePanel ->
+                                when (activePanel) {
+                                    InlineCenterPanel.EQ -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(top = 4.dp, bottom = 6.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            InlineEqualizerPanel(
+                                                eq = uiState.store.eq,
+                                                isPlaying = uiState.isPlaying,
+                                                spectrumProvider = spectrumProvider,
+                                                accent = lerp(primaryColor, Color.White, 0.28f),
+                                                secondaryColor = secondaryColor,
+                                                onUpdateEq = onUpdateEq,
+                                                onClose = { centerPanel = InlineCenterPanel.ART },
+                                            )
+                                        }
+                                    }
+
+                                    InlineCenterPanel.LYRICS -> {
+                                        InlineSyncedLyricsPanel(
+                                            lyrics = uiState.lyrics,
+                                            loading = uiState.loadingLyrics,
+                                            activeIndex = activeLyricIndex,
+                                            syncedPosMs = syncedPosMs,
+                                            durationMs = durMs,
+                                            offsetMs = uiState.lyricOffsetMs,
+                                            translations = uiState.lyricTranslations,
+                                            romanizations = uiState.lyricRomanizations,
+                                            translating = uiState.lyricsTranslating,
+                                            settings = settings,
+                                            accent = accent,
+                                            onAdjustOffset = onAdjustLyricOffset,
+                                            onSeekFraction = onSeekFraction,
+                                            onUpdateSettings = onUpdateSettings,
+                                            onClose = { centerPanel = InlineCenterPanel.ART },
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(top = 2.dp, bottom = 4.dp),
                                         )
                                     }
-                                } else {
+
+                                    InlineCenterPanel.ART -> {
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
                                         horizontalAlignment = Alignment.Start,
@@ -1185,7 +1211,7 @@ fun NowPlayingSheet(
                                                                     },
                                                                     onTap = {
                                                                         if (!isSkippingArt && abs(artDragX.value) < 6f) {
-                                                                            showFullScreenLyrics = true
+                                                                            centerPanel = InlineCenterPanel.LYRICS
                                                                         }
                                                                     },
                                                                     onLongPress = {
@@ -1267,12 +1293,13 @@ fun NowPlayingSheet(
                                             loadingLyrics = uiState.loadingLyrics,
                                             activeIndex = activeLyricIndex,
                                             syncedPosMs = syncedPosMs,
-                                            onOpenLyrics = { showFullScreenLyrics = true },
+                                            onOpenLyrics = { centerPanel = InlineCenterPanel.LYRICS },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(Color.Transparent)
                                                 .testTag("np_inline_lyrics_strip"),
                                         )
+                                    }
                                     }
                                 }
                             }
@@ -1420,10 +1447,11 @@ fun NowPlayingSheet(
                                     }
                                 }
 
-                                val eqActive = uiState.store.eq.enabled || showInlineEq
+                                val eqPanelOpen = centerPanel == InlineCenterPanel.EQ
+                                val eqActive = uiState.store.eq.enabled || eqPanelOpen
                                 val eqTint by animateColorAsState(
                                     targetValue = when {
-                                        showInlineEq -> expressiveOnPillColor
+                                        eqPanelOpen -> expressiveOnPillColor
                                         uiState.store.eq.enabled -> lerp(primaryColor, Color.White, 0.36f)
                                         else -> expressiveTitleColor.copy(alpha = 0.72f)
                                     },
@@ -1431,11 +1459,13 @@ fun NowPlayingSheet(
                                     label = "np_act_eq_tint",
                                 )
                                 IconButton(
-                                    onClick = { showInlineEq = !showInlineEq },
+                                    onClick = {
+                                        centerPanel = if (eqPanelOpen) InlineCenterPanel.ART else InlineCenterPanel.EQ
+                                    },
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.82f)
                                         .glowHalo(
-                                            color = if (showInlineEq) secondaryColor else primaryColor,
+                                            color = if (eqPanelOpen) secondaryColor else primaryColor,
                                             alpha = if (eqActive) 0.24f else 0.10f,
                                             radiusDp = 22.dp,
                                         )
@@ -1682,7 +1712,7 @@ fun NowPlayingSheet(
 
             // Bottom drag pill below the player — swipe up (or tap) to reveal the Queue
             AnimatedVisibility(
-                visible = innerTab == NowPlayingTab.ART && !showInlineEq,
+                visible = innerTab == NowPlayingTab.ART && centerPanel == InlineCenterPanel.ART,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(140)),
             ) {
@@ -1911,7 +1941,7 @@ fun NowPlayingSheet(
                                         "np_peek_equalizer" -> {
                                             showArtPeekMenu = false
                                             innerTab = NowPlayingTab.ART
-                                            showInlineEq = true
+                                            centerPanel = InlineCenterPanel.EQ
                                         }
                                         "np_peek_crossfade" -> {
                                             val curMs = uiState.store.settings.crossfadeMs
@@ -1925,7 +1955,8 @@ fun NowPlayingSheet(
                                         }
                                         "np_peek_lyrics" -> {
                                             showArtPeekMenu = false
-                                            showFullScreenLyrics = true
+                                            innerTab = NowPlayingTab.ART
+                                            centerPanel = InlineCenterPanel.LYRICS
                                         }
                                     }
                                 }
@@ -1950,38 +1981,6 @@ fun NowPlayingSheet(
                     }
                 }
             }
-        }
-
-        AnimatedVisibility(
-            visible = showFullScreenLyrics,
-            enter = fadeIn(tween(240, easing = UtEasing)) +
-                slideInVertically(initialOffsetY = { it / 6 }, animationSpec = utSpring(0.88f, 340f)),
-            exit = fadeOut(tween(200, easing = UtEasing)) +
-                slideOutVertically(targetOffsetY = { it / 5 }, animationSpec = tween(200, easing = UtEasing)),
-        ) {
-            FullScreenLyricsScreen(
-                track = track,
-                lyrics = uiState.lyrics,
-                loading = uiState.loadingLyrics,
-                isPlaying = uiState.isPlaying,
-                positionMs = uiState.positionMs,
-                durationMs = durMs,
-                lyricOffsetMs = uiState.lyricOffsetMs,
-                translations = uiState.lyricTranslations,
-                romanizations = uiState.lyricRomanizations,
-                translating = uiState.lyricsTranslating,
-                settings = settings,
-                accent = accent,
-                primaryColorHex = track.accent,
-                secondaryColorHex = track.accentSecondary,
-                onTogglePlay = onTogglePlay,
-                onNext = onNext,
-                onPrev = onPrev,
-                onSeekFraction = onSeekFraction,
-                onAdjustLyricOffset = onAdjustLyricOffset,
-                onUpdateSettings = onUpdateSettings,
-                onDismiss = { showFullScreenLyrics = false },
-            )
         }
     }
 }
