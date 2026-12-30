@@ -238,6 +238,7 @@ fun NowPlayingSheet(
     onToggleLike: (String) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onCyclePlaybackMode: (() -> Unit)? = null,
     onVolumeChange: (Float) -> Unit,
     onOpenEffects: () -> Unit,
     onOpenEq: () -> Unit,
@@ -659,26 +660,6 @@ fun NowPlayingSheet(
                         modifier = Modifier.align(Alignment.CenterEnd),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val repeatActive = uiState.repeat != RepeatMode.OFF
-                        val repeatTint by animateColorAsState(
-                            targetValue = if (repeatActive) expressiveOnPillColor else Color.White.copy(alpha = 0.62f),
-                            animationSpec = UtColorTween,
-                            label = "np_top_repeat_tint",
-                        )
-                        IconButton(
-                            onClick = onCycleRepeat,
-                            modifier = Modifier
-                                .tapScale(pressedScale = 0.82f)
-                                .glowHalo(primaryColor, alpha = if (repeatActive) 0.24f else 0.10f, radiusDp = 22.dp)
-                                .testTag("np_repeat_button"),
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                contentDescription = stringResource(R.string.cd_repeat),
-                                tint = repeatTint,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
                         Box {
                             IconButton(
                                 onClick = { showMoreMenu = true },
@@ -712,6 +693,27 @@ fun NowPlayingSheet(
                                     leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = if (uiState.shuffle) accent else Color.Unspecified) },
                                     onClick = {
                                         onToggleShuffle()
+                                        showMoreMenu = false
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        val rLabel = when (uiState.repeat) {
+                                            RepeatMode.OFF -> "Repeat: Off"
+                                            RepeatMode.ALL -> "Repeat: All"
+                                            RepeatMode.ONE -> "Repeat: One"
+                                        }
+                                        Text(rLabel)
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (uiState.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                            contentDescription = null,
+                                            tint = if (uiState.repeat != RepeatMode.OFF) accent else Color.Unspecified,
+                                        )
+                                    },
+                                    onClick = {
+                                        onCycleRepeat()
                                         showMoreMenu = false
                                     },
                                 )
@@ -1317,24 +1319,60 @@ fun NowPlayingSheet(
                                     }
                                 }
 
-                                val shuffleTint by animateColorAsState(
-                                    targetValue = if (uiState.shuffle) expressiveOnPillColor else expressiveTitleColor.copy(alpha = 0.72f),
+                                val playbackMode = when {
+                                    uiState.shuffle -> 1
+                                    uiState.repeat == RepeatMode.ALL -> 2
+                                    uiState.repeat == RepeatMode.ONE -> 3
+                                    else -> 0
+                                }
+                                val modeActive = playbackMode != 0
+                                val modeTint by animateColorAsState(
+                                    targetValue = if (modeActive) expressiveOnPillColor else expressiveTitleColor.copy(alpha = 0.72f),
                                     animationSpec = UtColorTween,
-                                    label = "np_act_shuffle_tint",
+                                    label = "np_act_mode_tint",
                                 )
                                 IconButton(
-                                    onClick = onToggleShuffle,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (onCyclePlaybackMode != null) {
+                                            onCyclePlaybackMode()
+                                        } else {
+                                            when {
+                                                !uiState.shuffle && uiState.repeat == RepeatMode.OFF -> onToggleShuffle()
+                                                uiState.shuffle -> {
+                                                    onToggleShuffle()
+                                                    onCycleRepeat()
+                                                }
+                                                else -> onCycleRepeat()
+                                            }
+                                        }
+                                    },
                                     modifier = Modifier
                                         .tapScale(pressedScale = 0.82f)
-                                        .glowHalo(primaryColor, alpha = if (uiState.shuffle) 0.24f else 0.10f, radiusDp = 22.dp)
+                                        .glowHalo(primaryColor, alpha = if (modeActive) 0.24f else 0.10f, radiusDp = 22.dp)
                                         .testTag("np_shuffle_button"),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Shuffle,
-                                        contentDescription = "Shuffle",
-                                        tint = shuffleTint,
-                                        modifier = Modifier.size(23.dp),
-                                    )
+                                    AnimatedContent(
+                                        targetState = playbackMode,
+                                        transitionSpec = {
+                                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.74f, animationSpec = UtBounceSpring)) togetherWith
+                                                (fadeOut(tween(110)) + scaleOut(targetScale = 0.74f))
+                                        },
+                                        label = "np_mode_icon_morph",
+                                    ) { mode ->
+                                        val (modeIcon, modeDesc) = when (mode) {
+                                            1 -> Icons.Rounded.Shuffle to "Shuffle on"
+                                            2 -> Icons.Rounded.Repeat to "Repeat all"
+                                            3 -> Icons.Rounded.RepeatOne to "Repeat one"
+                                            else -> Icons.Rounded.Shuffle to "Playback mode"
+                                        }
+                                        Icon(
+                                            imageVector = modeIcon,
+                                            contentDescription = modeDesc,
+                                            tint = modeTint,
+                                            modifier = Modifier.size(23.dp),
+                                        )
+                                    }
                                 }
 
                                 val eqActive = uiState.store.eq.enabled || showInlineEq

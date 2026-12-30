@@ -1118,6 +1118,7 @@ private fun UsicApp(
                                 onToggleLike = vm::toggleLike,
                                 onToggleShuffle = vm::toggleShuffle,
                                 onCycleRepeat = vm::cycleRepeat,
+                                onCyclePlaybackMode = vm::cyclePlaybackMode,
                                 onVolumeChange = vm::setVolume,
                                 onOpenEffects = { vm.setEffectsOpen(true) },
                                 onOpenEq = { vm.setEqOpen(true) },

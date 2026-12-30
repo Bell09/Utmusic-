@@ -1993,6 +1993,34 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cyclePlaybackMode() {
+        val st = _uiState.value
+        when {
+            !st.shuffle && st.repeat == RepeatMode.OFF -> {
+                val cur = st.currentTrack
+                val nextQueue = if (st.store.settings.spreadShuffle && cur != null && st.queue.size > 2) {
+                    SpreadShuffle.spread(st.queue, cur.id)
+                } else {
+                    st.queue
+                }
+                _uiState.update { it.copy(shuffle = true, repeat = RepeatMode.OFF, queue = nextQueue) }
+                showNotice("Shuffle on")
+            }
+            st.shuffle -> {
+                _uiState.update { it.copy(shuffle = false, repeat = RepeatMode.ALL) }
+                showNotice("Repeat all")
+            }
+            st.repeat == RepeatMode.ALL -> {
+                _uiState.update { it.copy(shuffle = false, repeat = RepeatMode.ONE) }
+                showNotice("Repeat one")
+            }
+            else -> {
+                _uiState.update { it.copy(shuffle = false, repeat = RepeatMode.OFF) }
+                showNotice("Repeat & shuffle off")
+            }
+        }
+    }
+
     fun setVolume(v: Float) {
         val clamped = v.coerceIn(0f, 1f)
         audioEngine.setVolume(clamped)
