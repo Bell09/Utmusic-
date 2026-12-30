@@ -1,10 +1,14 @@
 package com.usic.player.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -14,11 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -27,8 +33,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.usic.player.model.ProgressBarStyle
 import kotlin.math.PI
@@ -210,9 +220,11 @@ fun UsicProgressBar(
 }
 
 /**
- * Expressive wavy scrubber matching the reference screenshot:
- * thick smooth sine wave for the played portion, large solid circular thumb dot,
- * clear gap before the flat rounded unplayed track, and a bright dot inside the right end-cap.
+ * Material 3 Expressive wavy media progress bar:
+ * - Animated sine wave for the played portion while playing that smoothly flattens to a
+ *   straight line when paused without snapping its phase.
+ * - Solid circular thumb dot with clean M3 Expressive gaps on both sides.
+ * - Rounded flat unplayed track with a bright stop indicator dot at the right end-cap.
  */
 @Composable
 fun ExpressiveWaveProgressBar(
@@ -224,40 +236,70 @@ fun ExpressiveWaveProgressBar(
     onScrubChange: ((Float?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(progress) }
-    val displayFraction = (if (dragging) dragFraction else progress).coerceIn(0f, 1f)
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val endPadPx = remember(density) { with(density) { 8.dp.toPx() } }
 
-    val waveShift = if (isPlaying) {
-        val inf = rememberInfiniteTransition(label = "expressive_wave")
-        val shift by inf.animateFloat(
-            initialValue = 0f,
-            targetValue = (PI * 2.0).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(2200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "expressive_wave_shift",
-        )
-        shift
-    } else 0f
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
+
+    val smoothProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 150, easing = LinearEasing),
+        label = "m3_expressive_progress",
+    )
+    val displayFraction = (if (dragging) dragFraction else smoothProgress).coerceIn(0f, 1f)
+
+    // Smoothly bloom wave amplitude when playing and flatten completely to 0 when paused
+    val waveAmplitudeScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "m3_expressive_wave_amp",
+    )
+
+    val thumbRadius by animateDpAsState(
+        targetValue = if (dragging) 8.5.dp else 7.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+        label = "m3_expressive_thumb_radius",
+    )
+
+    // Continuous phase accumulator so pausing holds phase cleanly without jumping back to 0
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastNanos = withFrameNanos { it }
+        val twoPi = (PI * 2.0).toFloat()
+        val angularSpeed = (PI * 2.0 / 1.85).toFloat()
+        while (true) {
+            val now = withFrameNanos { it }
+            val dtSec = (now - lastNanos).coerceIn(0L, 50_000_000L) / 1_000_000_000f
+            lastNanos = now
+            wavePhase = (wavePhase + dtSec * angularSpeed) % twoPi
+        }
+    }
+
+    val wavePath = remember { Path() }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
-            .pointerInput(Unit) {
+            .pointerInput(endPadPx) {
                 detectTapGestures { offset ->
-                    val f = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val usableW = (size.width - endPadPx * 2f).coerceAtLeast(1f)
+                    val f = ((offset.x - endPadPx) / usableW).coerceIn(0f, 1f)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSeek(f)
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(endPadPx) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         dragging = true
-                        val f = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val usableW = (size.width - endPadPx * 2f).coerceAtLeast(1f)
+                        val f = ((offset.x - endPadPx) / usableW).coerceIn(0f, 1f)
                         dragFraction = f
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onScrubChange?.invoke(f)
                     },
                     onDragEnd = {
@@ -271,7 +313,8 @@ fun ExpressiveWaveProgressBar(
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        val f = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val usableW = (size.width - endPadPx * 2f).coerceAtLeast(1f)
+                        val f = ((change.position.x - endPadPx) / usableW).coerceIn(0f, 1f)
                         dragFraction = f
                         onScrubChange?.invoke(f)
                     },
@@ -280,63 +323,81 @@ fun ExpressiveWaveProgressBar(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val midY = size.height / 2f
-            val thumbR = if (dragging) 9.8.dp.toPx() else 8.4.dp.toPx()
-            val horizontalPad = 9.8.dp.toPx()
-            val rightEdge = size.width - 4.dp.toPx()
-            val usableW = (rightEdge - horizontalPad).coerceAtLeast(1f)
-            val activeX = horizontalPad + usableW * displayFraction
-            val waveStrokeW = if (dragging) 5.2.dp.toPx() else 4.6.dp.toPx()
-            val trackStrokeW = 5.dp.toPx()
+            val leftEdge = endPadPx
+            val rightEdge = (size.width - endPadPx).coerceAtLeast(leftEdge + 1f)
+            val usableW = (rightEdge - leftEdge).coerceAtLeast(1f)
+            val activeX = leftEdge + usableW * displayFraction
 
-            // Flat rounded unplayed track after a clear gap past the thumb dot
-            val gapAfterThumb = 6.dp.toPx()
-            val rightStart = (activeX + thumbR + gapAfterThumb).coerceAtMost(rightEdge)
-            if (rightStart < rightEdge - 1f) {
+            val thumbR = thumbRadius.toPx()
+            val gapPx = 4.5.dp.toPx()
+            val strokeW = if (dragging) 4.4.dp.toPx() else 3.8.dp.toPx()
+
+            // Unplayed flat rounded track with M3 stop indicator dot at right end-cap
+            val inactiveStart = (activeX + thumbR + gapPx).coerceAtMost(rightEdge)
+            if (inactiveStart < rightEdge - 1.dp.toPx()) {
                 drawLine(
                     color = trackColor,
-                    start = Offset(rightStart, midY),
+                    start = Offset(inactiveStart, midY),
                     end = Offset(rightEdge, midY),
-                    strokeWidth = trackStrokeW,
+                    strokeWidth = strokeW,
                     cap = StrokeCap.Round,
                 )
-                // Bright dot nestled inside the right rounded end-cap
                 drawCircle(
                     color = waveColor,
-                    radius = 2.0.dp.toPx(),
+                    radius = 2.dp.toPx(),
                     center = Offset(rightEdge, midY),
                 )
             }
 
-            // Thick smooth sine wave connecting directly into the thumb circle
-            if (activeX > horizontalPad + 1f) {
-                val amp = if (isPlaying) 4.8.dp.toPx() else 3.2.dp.toPx()
-                val wavelength = 34.dp.toPx()
-                val path = Path()
-                val step = 1.6.dp.toPx()
-                var x = horizontalPad
-                var first = true
-                while (x <= activeX) {
-                    // Gently taper the final few pixels so the wave meets the center of the thumb cleanly
-                    val distToThumb = (activeX - x).coerceAtLeast(0f)
-                    val taper = (distToThumb / 10.dp.toPx()).coerceIn(0f, 1f)
-                    val y = midY + sin(((x - horizontalPad) / wavelength) * (PI * 2f).toFloat() - waveShift) * amp * taper
-                    if (first) {
-                        path.moveTo(x, y)
-                        first = false
-                    } else {
-                        path.lineTo(x, y)
+            // Active wavy (when playing) or flat (when paused) track ending cleanly before thumb gap
+            val activeEnd = (activeX - thumbR - gapPx).coerceAtLeast(leftEdge)
+            if (activeEnd > leftEdge + 1.dp.toPx()) {
+                val maxAmp = 3.6.dp.toPx()
+                val amp = maxAmp * waveAmplitudeScale
+                if (amp <= 0.15f) {
+                    drawLine(
+                        color = waveColor,
+                        start = Offset(leftEdge, midY),
+                        end = Offset(activeEnd, midY),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round,
+                    )
+                } else {
+                    val wavelength = 28.dp.toPx()
+                    val twoPiOverWave = (PI * 2.0 / wavelength).toFloat()
+                    val step = 1.dp.toPx()
+                    wavePath.reset()
+                    var x = leftEdge
+                    var first = true
+                    while (x < activeEnd) {
+                        val y = midY + sin((x - leftEdge) * twoPiOverWave - wavePhase) * amp
+                        if (first) {
+                            wavePath.moveTo(x, y)
+                            first = false
+                        } else {
+                            wavePath.lineTo(x, y)
+                        }
+                        x += step
                     }
-                    x += step
+                    val endY = midY + sin((activeEnd - leftEdge) * twoPiOverWave - wavePhase) * amp
+                    if (first) {
+                        wavePath.moveTo(leftEdge, endY)
+                    } else {
+                        wavePath.lineTo(activeEnd, endY)
+                    }
+                    drawPath(
+                        path = wavePath,
+                        color = waveColor,
+                        style = Stroke(
+                            width = strokeW,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
                 }
-                path.lineTo(activeX, midY)
-                drawPath(
-                    path = path,
-                    color = waveColor,
-                    style = Stroke(width = waveStrokeW, cap = StrokeCap.Round),
-                )
             }
 
-            // Prominent solid circular thumb dot at the current position
+            // Solid circular M3 Expressive scrubber thumb dot
             drawCircle(
                 color = waveColor,
                 radius = thumbR,
