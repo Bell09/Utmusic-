@@ -265,7 +265,7 @@ object InnerTubeParser {
                             Playlist(
                                 id = "ytm-pl-$browseId",
                                 name = title,
-                                description = subtitle.ifBlank { "YouTube Music Playlist" },
+                                description = cleanSubtitleWithoutCounts(subtitle).ifBlank { "YouTube Music Playlist" },
                                 artworkUrl = art,
                                 accent = c1,
                                 accentSecondary = c2,
@@ -521,7 +521,15 @@ object InnerTubeParser {
                 if (cardTitle.isBlank()) return@let
 
                 if (!videoId.isNullOrBlank()) {
-                    val artist = cardSub.split("•").firstOrNull()?.trim().orEmpty().ifBlank { "YouTube Music" }
+                    val artist = cardSub.split("•")
+                        .map { it.trim() }
+                        .firstOrNull { part ->
+                            part.isNotBlank() &&
+                                !part.equals("Song", true) &&
+                                !part.equals("Video", true) &&
+                                !part.equals("Episode", true) &&
+                                !isViewOrPlayCount(part)
+                        }.orEmpty().ifBlank { "YouTube Music" }
                     val (c1, c2) = pickPalette(videoId)
                     tracks.add(
                         Track(
@@ -564,7 +572,7 @@ object InnerTubeParser {
                                 Playlist(
                                     id = "ytm-pl-$browseId",
                                     name = cardTitle,
-                                    description = cardSub.ifBlank { "YouTube Music" },
+                                    description = cleanSubtitleWithoutCounts(cardSub).ifBlank { "YouTube Music" },
                                     artworkUrl = art,
                                     accent = c1,
                                     accentSecondary = c2,
@@ -602,7 +610,7 @@ object InnerTubeParser {
         return Playlist(
             id = "ytm-pl-$browseId",
             name = title,
-            description = subtitle.ifBlank { "YouTube Music" },
+            description = cleanSubtitleWithoutCounts(subtitle).ifBlank { "YouTube Music" },
             artworkUrl = art,
             accent = c1,
             accentSecondary = c2,
@@ -868,6 +876,17 @@ object InnerTubeParser {
             qualityLabel = "YouTube Music",
         )
     }
+
+    private val viewPlayCountRegex = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*[KMBT]?\s*(?:views?|plays?)\b""")
+
+    private fun isViewOrPlayCount(text: String): Boolean =
+        viewPlayCountRegex.containsMatchIn(text.trim())
+
+    private fun cleanSubtitleWithoutCounts(raw: String): String =
+        raw.split("•")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !isViewOrPlayCount(it) }
+            .joinToString(" • ")
 
     private fun flexColumnText(item: JsonObject, index: Int): String {
         val cols = item["flexColumns"].arr() ?: return ""

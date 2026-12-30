@@ -180,6 +180,7 @@ import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
 import com.usic.player.model.formatTime
 import com.usic.player.ui.modals.InlineEqualizerPanel
+import com.usic.player.ui.screens.FullScreenLyricsScreen
 import com.usic.player.ui.theme.GradientPalette
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
@@ -272,6 +273,7 @@ fun NowPlayingSheet(
     val currentMorphDragFraction by rememberUpdatedState(onMorphDragFraction)
     val currentMorphDragEnd by rememberUpdatedState(onMorphDragEnd)
     var innerTab by remember { mutableStateOf(NowPlayingTab.ART) }
+    var showFullScreenLyrics by remember { mutableStateOf(false) }
     var showInlineEq by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showAddPlaylistMenu by remember { mutableStateOf(false) }
@@ -309,8 +311,8 @@ fun NowPlayingSheet(
         }
     }
 
-    LaunchedEffect(innerTab, showInlineEq) {
-        onArtTabActiveChanged?.invoke(innerTab == NowPlayingTab.ART && !showInlineEq)
+    LaunchedEffect(innerTab, showInlineEq, showFullScreenLyrics) {
+        onArtTabActiveChanged?.invoke(innerTab == NowPlayingTab.ART && !showInlineEq && !showFullScreenLyrics)
     }
 
     val animateCollapse: (Float) -> Unit = remember(onCollapse, externalMorphMode) {
@@ -334,6 +336,7 @@ fun NowPlayingSheet(
 
     BackHandler {
         when {
+            showFullScreenLyrics -> showFullScreenLyrics = false
             showArtPeekMenu -> showArtPeekMenu = false
             innerTab != NowPlayingTab.ART -> innerTab = NowPlayingTab.ART
             showInlineEq -> showInlineEq = false
@@ -364,7 +367,7 @@ fun NowPlayingSheet(
     val settings = uiState.store.settings
     val localView = LocalView.current
     val localContext = LocalContext.current
-    val keepScreenOn = innerTab == NowPlayingTab.LYRICS && settings.lyricsKeepScreenOn
+    val keepScreenOn = (innerTab == NowPlayingTab.LYRICS || showFullScreenLyrics) && settings.lyricsKeepScreenOn
     DisposableEffect(keepScreenOn, localView) {
         val window = localContext.findActivity()?.window
         if (window != null) {
@@ -693,12 +696,12 @@ fun NowPlayingSheet(
                                 modifier = Modifier.width(220.dp),
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text(if (innerTab == NowPlayingTab.LYRICS) "Show artwork" else "Synced lyrics") },
+                                    text = { Text("Synced lyrics") },
                                     leadingIcon = { Icon(Icons.Rounded.Lyrics, null) },
                                     colors = glassMenuItemColors,
                                     onClick = {
                                         showMoreMenu = false
-                                        innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
+                                        showFullScreenLyrics = true
                                     },
                                 )
                                 DropdownMenuItem(
@@ -1182,7 +1185,7 @@ fun NowPlayingSheet(
                                                                     },
                                                                     onTap = {
                                                                         if (!isSkippingArt && abs(artDragX.value) < 6f) {
-                                                                            innerTab = NowPlayingTab.LYRICS
+                                                                            showFullScreenLyrics = true
                                                                         }
                                                                     },
                                                                     onLongPress = {
@@ -1264,7 +1267,7 @@ fun NowPlayingSheet(
                                             loadingLyrics = uiState.loadingLyrics,
                                             activeIndex = activeLyricIndex,
                                             syncedPosMs = syncedPosMs,
-                                            onOpenLyrics = { innerTab = NowPlayingTab.LYRICS },
+                                            onOpenLyrics = { showFullScreenLyrics = true },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(Color.Transparent)
@@ -1922,7 +1925,7 @@ fun NowPlayingSheet(
                                         }
                                         "np_peek_lyrics" -> {
                                             showArtPeekMenu = false
-                                            innerTab = NowPlayingTab.LYRICS
+                                            showFullScreenLyrics = true
                                         }
                                     }
                                 }
@@ -1947,6 +1950,38 @@ fun NowPlayingSheet(
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showFullScreenLyrics,
+            enter = fadeIn(tween(240, easing = UtEasing)) +
+                slideInVertically(initialOffsetY = { it / 6 }, animationSpec = utSpring(0.88f, 340f)),
+            exit = fadeOut(tween(200, easing = UtEasing)) +
+                slideOutVertically(targetOffsetY = { it / 5 }, animationSpec = tween(200, easing = UtEasing)),
+        ) {
+            FullScreenLyricsScreen(
+                track = track,
+                lyrics = uiState.lyrics,
+                loading = uiState.loadingLyrics,
+                isPlaying = uiState.isPlaying,
+                positionMs = uiState.positionMs,
+                durationMs = durMs,
+                lyricOffsetMs = uiState.lyricOffsetMs,
+                translations = uiState.lyricTranslations,
+                romanizations = uiState.lyricRomanizations,
+                translating = uiState.lyricsTranslating,
+                settings = settings,
+                accent = accent,
+                primaryColorHex = track.accent,
+                secondaryColorHex = track.accentSecondary,
+                onTogglePlay = onTogglePlay,
+                onNext = onNext,
+                onPrev = onPrev,
+                onSeekFraction = onSeekFraction,
+                onAdjustLyricOffset = onAdjustLyricOffset,
+                onUpdateSettings = onUpdateSettings,
+                onDismiss = { showFullScreenLyrics = false },
+            )
         }
     }
 }

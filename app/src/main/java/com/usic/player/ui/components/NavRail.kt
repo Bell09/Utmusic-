@@ -50,7 +50,6 @@ import com.usic.player.ui.theme.LocalUsicTokens
 
 private val PRIMARY_RAIL_ITEMS = listOf(
     RailSection.QUICK_PICKS to "Home",
-    RailSection.EXPLORE to "Explore",
     RailSection.PLAYLISTS to "Playlists",
     RailSection.ARTISTS to "Artists",
     RailSection.LIBRARY to "Library",

@@ -191,7 +191,6 @@ data class UsicUiState(
     val activeSection: RailSection
         get() = when (activeTab) {
             NavTab.HOME -> RailSection.QUICK_PICKS
-            NavTab.EXPLORE -> RailSection.EXPLORE
             NavTab.SEARCH -> RailSection.SEARCH
             NavTab.SETTINGS -> RailSection.SETTINGS
             NavTab.LIBRARY -> when (libraryTab) {
@@ -1527,7 +1526,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             when (section) {
                 RailSection.QUICK_PICKS -> state.copy(activeTab = NavTab.HOME)
-                RailSection.EXPLORE -> state.copy(activeTab = NavTab.EXPLORE)
                 RailSection.SEARCH -> state.copy(activeTab = NavTab.SEARCH)
                 RailSection.SETTINGS -> state.copy(
                     lastTabBeforeSettings = if (state.activeTab != NavTab.SETTINGS) state.activeTab else state.lastTabBeforeSettings,

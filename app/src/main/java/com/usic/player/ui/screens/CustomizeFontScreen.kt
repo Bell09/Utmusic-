@@ -117,7 +117,7 @@ private const val DEFAULT_WEIGHT_OFFSET = 0
 private const val DEFAULT_ROUNDNESS = 50
 private const val DEFAULT_OPTICAL_SIZE = 21
 
-private val PREVIEW_RAIL_LABELS = listOf("Home", "Explore", "Playlists", "Artists", "Library")
+private val PREVIEW_RAIL_LABELS = listOf("Home", "Playlists", "Artists", "Library")
 
 @Composable
 fun CustomizeFontScreen(

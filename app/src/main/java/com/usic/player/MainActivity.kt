@@ -130,7 +130,6 @@ import com.usic.player.ui.modals.YtmSignInDialog
 import com.usic.player.ui.screens.ArtistScreen
 import com.usic.player.ui.screens.CollectionScreen
 import com.usic.player.ui.screens.CustomizeFontScreen
-import com.usic.player.ui.screens.ExploreScreen
 import com.usic.player.ui.screens.HomeScreen
 import com.usic.player.ui.screens.LibraryScreen
 import com.usic.player.ui.screens.SearchScreen
@@ -564,7 +563,6 @@ private fun UsicApp(
                                 ) { activeSec ->
                                 val tab = when (activeSec) {
                                     RailSection.QUICK_PICKS -> NavTab.HOME
-                                    RailSection.EXPLORE -> NavTab.EXPLORE
                                     RailSection.SEARCH -> NavTab.SEARCH
                                     RailSection.SETTINGS -> NavTab.SETTINGS
                                     RailSection.PLAYLISTS,
@@ -586,22 +584,6 @@ private fun UsicApp(
                                         onOpenYtmBrowse = vm::openYtmBrowse,
                                         onRetryLoad = vm::loadMusicFeed,
                                         onRetryYtmShelves = vm::loadYtmShelves,
-                                        onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
-                                    )
-
-                                    NavTab.EXPLORE -> ExploreScreen(
-                                        uiState = uiState,
-                                        accent = accentColor,
-                                        onPlayTrack = { t, q -> vm.playTrack(t, q) },
-                                        onToggleLike = vm::toggleLike,
-                                        onOpenPlaylist = vm::openPlaylist,
-                                        onOpenYtmBrowse = vm::openYtmBrowse,
-                                        onSelectYtmMood = vm::selectYtmMood,
-                                        onClearYtmMood = vm::clearYtmMood,
-                                        onRetryYtmShelves = vm::loadYtmShelves,
-                                        onOpenArtist = { artist ->
-                                            vm.openArtist(artist.id, artist.name, artist.artworkUrl)
-                                        },
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
                                     )
 
