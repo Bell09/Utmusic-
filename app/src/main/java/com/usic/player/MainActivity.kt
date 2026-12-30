@@ -587,7 +587,6 @@ private fun UsicApp(
                                         onRetryLoad = vm::loadMusicFeed,
                                         onRetryYtmShelves = vm::loadYtmShelves,
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
-                                        onSelectHomeChip = vm::selectHomeChip,
                                     )
 
                                     NavTab.EXPLORE -> ExploreScreen(

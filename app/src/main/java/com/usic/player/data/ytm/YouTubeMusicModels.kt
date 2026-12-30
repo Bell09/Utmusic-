@@ -71,19 +71,11 @@ data class YtmMoodCategory(
     val colorHex: String = "#fa2d48",
 )
 
-data class YtmHomeChip(
-    val id: String,
-    val title: String,
-    val params: String? = null,
-    val browseId: String? = null,
-)
-
 data class YtmHomeData(
     val quickPicks: List<Track> = emptyList(),
     val trending: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val shelves: List<YtmShelf> = emptyList(),
-    val chips: List<YtmHomeChip> = emptyList(),
     val error: String? = null,
 )
 

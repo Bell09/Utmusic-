@@ -40,7 +40,6 @@ import com.usic.player.data.ytm.StreamResolutionResult
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.data.ytm.YtmBrowseDetail
 import com.usic.player.data.ytm.YtmExploreData
-import com.usic.player.data.ytm.YtmHomeChip
 import com.usic.player.data.ytm.YtmHomeData
 import com.usic.player.data.ytm.YtmLibraryData
 import com.usic.player.data.ytm.YtmMoodCategory
@@ -171,7 +170,6 @@ data class UsicUiState(
 
     val ytmHome: YtmHomeData = YtmHomeData(),
     val ytmHomeLoading: Boolean = false,
-    val selectedHomeChip: YtmHomeChip? = null,
     val ytmExplore: YtmExploreData = YtmExploreData(),
     val ytmExploreLoading: Boolean = false,
     val ytmSelectedMood: YtmMoodCategory? = null,
@@ -1226,16 +1224,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectHomeChip(chip: YtmHomeChip?) {
-        val current = _uiState.value.selectedHomeChip
-        val next = if (chip != null && current?.id == chip.id) null else chip
-        if (next?.id == current?.id) return
-        _uiState.update { it.copy(selectedHomeChip = next) }
-        loadYtmShelves()
-    }
-
     fun loadYtmShelves() {
-        val selectedChip = _uiState.value.selectedHomeChip
         ytmFeedJob?.cancel()
         ytmFeedJob = viewModelScope.launch {
             _uiState.update {
@@ -1246,21 +1235,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     loadError = null,
                 )
             }
-            val homeDef = async {
-                ytmClient.fetchHome(
-                    params = selectedChip?.params,
-                    browseId = selectedChip?.browseId ?: "FEmusic_home",
-                )
-            }
+            val homeDef = async { ytmClient.fetchHome() }
             val exploreDef = async { ytmClient.fetchExplore() }
-            val home = homeDef.await().let { result ->
-                // Chip-filtered responses can omit the original chip cloud; keep it visible.
-                if (result.chips.isEmpty() && selectedChip != null) {
-                    result.copy(chips = _uiState.value.ytmHome.chips)
-                } else {
-                    result
-                }
-            }
+            val home = homeDef.await()
             val explore = exploreDef.await()
             rawHome = home
             rawExplore = explore
