@@ -2,6 +2,11 @@ package com.usic.player.data.ytm
 
 import android.content.Context
 import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.TranscriptCue
+import com.metrolist.innertubex.bodyAsJsonObjectLimited
+import com.metrolist.innertubex.fetchCaptionText
+import com.metrolist.innertubex.models.YouTubeClient
+import com.metrolist.innertubex.transcriptCues
 import com.metrolist.innertubex.cipher.PlayerConfigRepository
 import com.metrolist.innertubex.cipher.RemotePlayerConfigStore
 import com.metrolist.innertubex.cipher.YouTubeCipherService
@@ -21,6 +26,8 @@ import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Resolves playable audio through InnerTubeX (client fallback, player cipher handling,
@@ -71,6 +78,54 @@ class InnerTubeXStreams(
         appliedSession = safe
         sessionInitialized = true
     }
+
+    // ---------- Lyrics bridge (captions / transcripts / official lyrics) ----------
+
+    private fun JsonObject.hasCaptionTracks(): Boolean =
+        ((this["captions"] as? JsonObject)?.get("playerCaptionsTracklistRenderer") as? JsonObject)
+            ?.get("captionTracks")
+            ?.let { it as? JsonArray }
+            ?.isNotEmpty() == true
+
+    suspend fun lyricsWatchNextJson(videoId: String): JsonObject =
+        withContext(Dispatchers.IO) {
+            syncSession()
+            innerTube.next(YouTubeClient.WEB_REMIX, videoId = videoId).bodyAsJsonObjectLimited(MAX_LYRICS_JSON_BYTES)
+        }
+
+    suspend fun lyricsBrowseJson(
+        client: YouTubeClient,
+        browseId: String,
+    ): JsonObject =
+        withContext(Dispatchers.IO) {
+            syncSession()
+            innerTube.browse(client, browseId = browseId).bodyAsJsonObjectLimited(MAX_LYRICS_JSON_BYTES)
+        }
+
+    suspend fun lyricsBrowseJson(browseId: String): JsonObject =
+        lyricsBrowseJson(YouTubeClient.WEB_REMIX, browseId)
+
+    suspend fun lyricsPlayerJson(videoId: String): JsonObject =
+        withContext(Dispatchers.IO) {
+            syncSession()
+            val web = innerTube.player(YouTubeClient.WEB, videoId).bodyAsJsonObjectLimited(MAX_LYRICS_JSON_BYTES)
+            if (web.hasCaptionTracks()) return@withContext web
+            // Signed out, WEB can answer UNPLAYABLE without captions; IOS still lists caption tracks.
+            val ios = innerTube.player(YouTubeClient.IOS, videoId).bodyAsJsonObjectLimited(MAX_LYRICS_JSON_BYTES)
+            if (ios.hasCaptionTracks()) ios else web
+        }
+
+    suspend fun lyricsTranscriptCues(videoId: String): List<TranscriptCue> =
+        withContext(Dispatchers.IO) {
+            syncSession()
+            innerTube.transcriptCues(YouTubeClient.WEB, videoId)
+        }
+
+    suspend fun lyricsCaptionText(url: String): String =
+        withContext(Dispatchers.IO) {
+            syncSession()
+            innerTube.fetchCaptionText(url)
+        }
 
     suspend fun invalidatePoTokenAttestation() {
         tokenProvider.invalidateAttestation()
@@ -218,6 +273,7 @@ class InnerTubeXStreams(
 
     companion object {
         private const val DEFAULT_BITRATE_BPS = 128_000
+        private const val MAX_LYRICS_JSON_BYTES = 4 * 1024 * 1024
 
         internal val HINTS =
             ContentHints(wantVideo = false).withStreamCapabilities(

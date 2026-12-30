@@ -1318,15 +1318,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val videoId = track.youtubeVideoId
             val result = lyricsRepository.fetch(
                 track = track,
-                captions = videoId?.takeIf { it.isNotBlank() }?.let { id ->
-                    suspend { ytmClient.fetchCaptionLrc(id) }
+                subtitleLyricsDocument = videoId?.takeIf { it.isNotBlank() }?.let { id ->
+                    suspend { ytmClient.fetchSubtitleLyricsDocument(id).getOrNull() }
                 },
-                remoteLyrics = {
-                    if (videoId.isNullOrBlank()) {
-                        null
-                    } else {
-                        ytmClient.fetchYtmTimedLyrics(videoId, track.durationMs).getOrNull()
-                    }
+                officialLyricsDocument = videoId?.takeIf { it.isNotBlank() }?.let { id ->
+                    suspend { ytmClient.fetchYtmLyricsDocument(id, track.durationMs).getOrNull() }
                 },
             )
             _uiState.update { st ->

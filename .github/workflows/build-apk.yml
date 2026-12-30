@@ -37,6 +37,8 @@ jobs:
     env:
       BUILD_TYPE: ${{ github.event.inputs.build_type || 'both' }}
       VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+      LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
+      LYPRIO_HMAC_KEY: ${{ secrets.LYPRIO_HMAC_KEY }}
 
     steps:
       - name: Checkout repository
@@ -144,11 +146,20 @@ jobs:
       - name: Configure optional environment file
         run: |
           set -euo pipefail
+          : > .env
           if [ -n "${VITE_GOOGLE_CLIENT_ID:-}" ]; then
-            printf 'VITE_GOOGLE_CLIENT_ID=%s\n' "$VITE_GOOGLE_CLIENT_ID" > .env
+            printf 'VITE_GOOGLE_CLIENT_ID=%s\n' "$VITE_GOOGLE_CLIENT_ID" >> .env
             echo "Wrote optional VITE_GOOGLE_CLIENT_ID to .env"
           else
             echo "No VITE_GOOGLE_CLIENT_ID secret set; continuing with empty default."
+          fi
+          if [ -n "${LYPRIO_BASE_URL:-}" ]; then
+            printf 'LYPRIO_BASE_URL=%s\n' "$LYPRIO_BASE_URL" >> .env
+            echo "Wrote optional LYPRIO_BASE_URL to .env"
+          fi
+          if [ -n "${LYPRIO_HMAC_KEY:-}" ]; then
+            printf 'LYPRIO_HMAC_KEY=%s\n' "$LYPRIO_HMAC_KEY" >> .env
+            echo "Wrote optional LYPRIO_HMAC_KEY to .env"
           fi
 
       - name: Run unit tests

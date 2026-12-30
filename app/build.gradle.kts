@@ -34,6 +34,10 @@ android {
 
         val googleClientId = readDotEnvValue("VITE_GOOGLE_CLIENT_ID")
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${googleClientId.replace("\"", "\\\"")}\"")
+        val lyprioBaseUrl = readDotEnvValue("LYPRIO_BASE_URL")
+        buildConfigField("String", "LYPRIO_BASE_URL", "\"${lyprioBaseUrl.replace("\"", "\\\"")}\"")
+        val lyprioHmacKey = readDotEnvValue("LYPRIO_HMAC_KEY")
+        buildConfigField("String", "LYPRIO_HMAC_KEY", "\"${lyprioHmacKey.replace("\"", "\\\"")}\"")
 
         vectorDrawables {
             useSupportLibrary = true

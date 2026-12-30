@@ -3,6 +3,12 @@ package com.usic.player.data.ytm
 import android.content.Context
 import com.metrolist.innertubex.extraction.AudioQuality
 import com.usic.player.data.AppHttpClient
+import com.usic.player.data.lyrics.ParsedDocument
+import com.usic.player.data.lyrics.YouTubeLyricsApi
+import com.usic.player.data.lyrics.YouTubeSubtitleLyricsProvider
+import com.usic.player.data.lyrics.YouTubeTranscriptCue
+import com.metrolist.innertubex.models.YouTubeClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -319,6 +325,81 @@ class YouTubeMusicClient(
         val lines = InnerTubeParser.parseYtmTimedLyrics(browseBody, durationMs)
             ?: return Result.failure(IOException("YouTube Music returned no lyrics content."))
         return Result.success(lines)
+    }
+
+    /** Fetches official YouTube Music lyrics as a parsed document (timed lines stay line-synced, plain fallback unsynced). */
+    suspend fun fetchYtmLyricsDocument(
+        videoId: String,
+        durationMs: Long,
+    ): Result<ParsedDocument> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty videoId"))
+        val nextRes = postInnerTube(
+            endpoint = "next",
+            bodyPayload = mapOf("videoId" to cleanId),
+            profile = webRemixProfile,
+            requireAuth = false,
+        )
+        val nextBody = nextRes.body
+            ?: return Result.failure(IOException(nextRes.errorMessage ?: "Could not reach YouTube Music."))
+        val lyricsId = InnerTubeParser.extractLyricsBrowseId(nextBody)
+            ?: return Result.failure(IOException("No official lyrics available for this track."))
+        val browseRes = postInnerTube(
+            endpoint = "browse",
+            bodyPayload = mapOf("browseId" to lyricsId),
+            profile = androidMusicProfile,
+            requireAuth = false,
+        )
+        val browseBody = browseRes.body
+            ?: return Result.failure(IOException(browseRes.errorMessage ?: "Could not load official lyrics."))
+        val document = InnerTubeParser.parseYtmLyricsDocument(browseBody, durationMs)
+            ?: return Result.failure(IOException("YouTube Music returned no lyrics content."))
+        return Result.success(document)
+    }
+
+    private fun lyricsApi(): YouTubeLyricsApi {
+        val bridge = streams
+        return object : YouTubeLyricsApi {
+            override suspend fun watchNext(videoId: String): JsonObject = bridge.lyricsWatchNextJson(videoId)
+
+            override suspend fun browse(browseId: String): JsonObject = bridge.lyricsBrowseJson(browseId)
+
+            override suspend fun browse(client: YouTubeClient, browseId: String): JsonObject =
+                bridge.lyricsBrowseJson(client, browseId)
+
+            override suspend fun player(videoId: String): JsonObject = bridge.lyricsPlayerJson(videoId)
+
+            override suspend fun transcript(videoId: String): List<YouTubeTranscriptCue> =
+                bridge.lyricsTranscriptCues(videoId).map { cue ->
+                    YouTubeTranscriptCue(
+                        text = cue.text,
+                        startMs = cue.startMs,
+                        durationMs = cue.durationMs,
+                    )
+                }
+
+            override suspend fun getText(url: String): String = bridge.lyricsCaptionText(url)
+        }
+    }
+
+    /** Fetches YouTube caption/transcript lyrics as a provider document. */
+    suspend fun fetchSubtitleLyricsDocument(videoId: String): Result<ParsedDocument> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty videoId"))
+        if (appContext == null) return Result.failure(IllegalStateException("Android context is required for captions."))
+        return try {
+            val provider = YouTubeSubtitleLyricsProvider(
+                youtubeLyricsApi = lyricsApi(),
+                preferredLanguage = { java.util.Locale.getDefault().toLanguageTag() },
+            )
+            val document = provider.getLyricsDocument(cleanId)
+                ?: return Result.failure(IOException("No caption or transcript lyrics returned."))
+            Result.success(document)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
     }
 
     // ---------- Like / dislike voting (Phase B) ----------

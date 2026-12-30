@@ -1,5 +1,7 @@
 package com.usic.player.data.ytm
 
+import com.usic.player.data.lyrics.ParsedDocument
+import com.usic.player.data.lyrics.ParsedLine
 import com.usic.player.model.LyricLine
 import com.usic.player.model.MoodId
 import com.usic.player.model.Playlist
@@ -1034,6 +1036,40 @@ object InnerTubeParser {
                     }
                 }
             }
+        }.getOrNull()
+    }
+
+    /**
+     * Parses an ANDROID_MUSIC lyrics browse response as a provider document.
+     * Timed lyric lines remain line-synced, while the plain description fallback is unsynced.
+     */
+    fun parseYtmLyricsDocument(rawJson: String, fallbackDurationMs: Long = 0L): ParsedDocument? {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val timed = mutableListOf<Triple<Long, Long, String>>()
+            collectTimedLyricLines(root, timed)
+            val hasTimings = timed.any { it.first > 0L || it.second > 0L }
+            if (timed.isNotEmpty() && hasTimings) {
+                val visible = timed.filter { it.third.isNotBlank() }.sortedBy { it.first }
+                if (visible.isNotEmpty()) {
+                    val lines = visible.mapIndexed { index, (startMs, endMs, text) ->
+                        val start = startMs.coerceAtLeast(0L)
+                        val nextStart = visible.getOrNull(index + 1)?.first
+                        val resolvedEnd = endMs.takeIf { it > start }
+                            ?: nextStart?.takeIf { it > start }
+                            ?: maxOf(start + 4_000L, fallbackDurationMs)
+                        ParsedLine(startMs = start, endMs = resolvedEnd.coerceAtLeast(start + 1L), text = text.trim())
+                    }
+                    return@runCatching ParsedDocument(lines = lines, provider = "YouTube Music")
+                }
+            }
+            val description = collectDescriptionRunsText(root, StringBuilder())
+            if (!description.isNullOrBlank()) {
+                val lines = description.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
+                    .map { ParsedLine(text = it) }.toList()
+                if (lines.isNotEmpty()) return@runCatching ParsedDocument(lines = lines, provider = "YouTube Music")
+            }
+            null
         }.getOrNull()
     }
 
