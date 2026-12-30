@@ -1,14 +1,12 @@
 package com.usic.player.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -17,14 +15,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -33,7 +32,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,6 +39,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.usic.player.model.ProgressBarStyle
+import com.usic.player.ui.components.sliders.MaterialWavyStrokeWidth
+import com.usic.player.ui.components.sliders.WavyIndicatorDefaults
+import com.usic.player.ui.components.sliders.WavyProgress
+import com.usic.player.ui.components.sliders.rememberWaveMotionEnabled
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -220,11 +222,10 @@ fun UsicProgressBar(
 }
 
 /**
- * Material 3 Expressive wavy media progress bar:
- * - Animated sine wave for the played portion while playing that smoothly flattens to a
- *   straight line when paused without snapping its phase.
- * - Solid circular thumb dot with clean M3 Expressive gaps on both sides.
- * - Rounded flat unplayed track with a bright stop indicator dot at the right end-cap.
+ * Material 3 Expressive wavy media progress bar ported from WavyProgress:
+ * - Quadratic Bézier wave with PathMeasure segment clipping and 30fps lifecycle-aware phase.
+ * - Spring amplitude flattening to straight when paused.
+ * - 8dp round thumb with Material 3 track gap and stop indicator dot.
  */
 @Composable
 fun ExpressiveWaveProgressBar(
@@ -234,51 +235,42 @@ fun ExpressiveWaveProgressBar(
     isPlaying: Boolean,
     onSeek: (Float) -> Unit,
     onScrubChange: ((Float?) -> Unit)? = null,
+    bufferedFraction: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val endPadPx = remember(density) { with(density) { 8.dp.toPx() } }
+    val motionEnabled = rememberWaveMotionEnabled()
+
+    val trackThickness = MaterialWavyStrokeWidth
+    val thumbRadius = maxOf(8.dp, trackThickness)
+    val endPadPx = remember(density, thumbRadius) { with(density) { thumbRadius.toPx() } }
 
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
+    val displayFraction = (if (dragging) dragFraction else progress).coerceIn(0f, 1f)
 
-    val smoothProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 150, easing = LinearEasing),
-        label = "m3_expressive_progress",
-    )
-    val displayFraction = (if (dragging) dragFraction else smoothProgress).coerceIn(0f, 1f)
-
-    // Smoothly bloom wave amplitude when playing and flatten completely to 0 when paused
-    val waveAmplitudeScale by animateFloatAsState(
+    val amplitude by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "m3_expressive_wave_amp",
+        animationSpec = if (motionEnabled) {
+            ProgressIndicatorDefaults.ProgressAnimationSpec
+        } else {
+            snap()
+        },
+        label = "amplitude",
     )
 
-    val thumbRadius by animateDpAsState(
-        targetValue = if (dragging) 8.5.dp else 7.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
-        label = "m3_expressive_thumb_radius",
-    )
-
-    // Continuous phase accumulator so pausing holds phase cleanly without jumping back to 0
-    var wavePhase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
-        var lastNanos = withFrameNanos { it }
-        val twoPi = (PI * 2.0).toFloat()
-        val angularSpeed = (PI * 2.0 / 1.85).toFloat()
-        while (true) {
-            val now = withFrameNanos { it }
-            val dtSec = (now - lastNanos).coerceIn(0L, 50_000_000L) / 1_000_000_000f
-            lastNanos = now
-            wavePhase = (wavePhase + dtSec * angularSpeed) % twoPi
+    val stroke = remember(density, trackThickness) {
+        with(density) {
+            Stroke(
+                width = trackThickness.toPx(),
+                cap = StrokeCap.Round,
+            )
         }
     }
-
-    val wavePath = remember { Path() }
+    val waveHeight =
+        WavyIndicatorDefaults.LinearContainerHeight *
+            (trackThickness / MaterialWavyStrokeWidth)
 
     Box(
         modifier = modifier
@@ -320,89 +312,39 @@ fun ExpressiveWaveProgressBar(
                     },
                 )
             },
+        contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val midY = size.height / 2f
-            val leftEdge = endPadPx
-            val rightEdge = (size.width - endPadPx).coerceAtLeast(leftEdge + 1f)
-            val usableW = (rightEdge - leftEdge).coerceAtLeast(1f)
-            val activeX = leftEdge + usableW * displayFraction
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = thumbRadius)
+                .height(maxOf(waveHeight, thumbRadius * 2)),
+            contentAlignment = Alignment.Center,
+        ) {
+            WavyProgress(
+                progress = { displayFraction },
+                bufferedFraction = { bufferedFraction },
+                amplitude = amplitude,
+                color = waveColor,
+                trackColor = trackColor,
+                stroke = stroke,
+                gapSize = WavyIndicatorDefaults.LinearIndicatorTrackGapSize + thumbRadius,
+                moving = motionEnabled && isPlaying && !dragging,
+                thumbRadius = thumbRadius,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
-            val thumbR = thumbRadius.toPx()
-            val gapPx = 4.5.dp.toPx()
-            val strokeW = if (dragging) 4.4.dp.toPx() else 3.8.dp.toPx()
-
-            // Unplayed flat rounded track with M3 stop indicator dot at right end-cap
-            val inactiveStart = (activeX + thumbR + gapPx).coerceAtMost(rightEdge)
-            if (inactiveStart < rightEdge - 1.dp.toPx()) {
-                drawLine(
-                    color = trackColor,
-                    start = Offset(inactiveStart, midY),
-                    end = Offset(rightEdge, midY),
-                    strokeWidth = strokeW,
-                    cap = StrokeCap.Round,
-                )
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(thumbRadius * 2),
+            ) {
                 drawCircle(
                     color = waveColor,
-                    radius = 2.dp.toPx(),
-                    center = Offset(rightEdge, midY),
+                    radius = thumbRadius.toPx(),
+                    center = Offset(size.width * displayFraction, center.y),
                 )
             }
-
-            // Active wavy (when playing) or flat (when paused) track ending cleanly before thumb gap
-            val activeEnd = (activeX - thumbR - gapPx).coerceAtLeast(leftEdge)
-            if (activeEnd > leftEdge + 1.dp.toPx()) {
-                val maxAmp = 3.6.dp.toPx()
-                val amp = maxAmp * waveAmplitudeScale
-                if (amp <= 0.15f) {
-                    drawLine(
-                        color = waveColor,
-                        start = Offset(leftEdge, midY),
-                        end = Offset(activeEnd, midY),
-                        strokeWidth = strokeW,
-                        cap = StrokeCap.Round,
-                    )
-                } else {
-                    val wavelength = 28.dp.toPx()
-                    val twoPiOverWave = (PI * 2.0 / wavelength).toFloat()
-                    val step = 1.dp.toPx()
-                    wavePath.reset()
-                    var x = leftEdge
-                    var first = true
-                    while (x < activeEnd) {
-                        val y = midY + sin((x - leftEdge) * twoPiOverWave - wavePhase) * amp
-                        if (first) {
-                            wavePath.moveTo(x, y)
-                            first = false
-                        } else {
-                            wavePath.lineTo(x, y)
-                        }
-                        x += step
-                    }
-                    val endY = midY + sin((activeEnd - leftEdge) * twoPiOverWave - wavePhase) * amp
-                    if (first) {
-                        wavePath.moveTo(leftEdge, endY)
-                    } else {
-                        wavePath.lineTo(activeEnd, endY)
-                    }
-                    drawPath(
-                        path = wavePath,
-                        color = waveColor,
-                        style = Stroke(
-                            width = strokeW,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
-                    )
-                }
-            }
-
-            // Solid circular M3 Expressive scrubber thumb dot
-            drawCircle(
-                color = waveColor,
-                radius = thumbR,
-                center = Offset(activeX, midY),
-            )
         }
     }
 }
