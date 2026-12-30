@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -412,6 +413,7 @@ private fun UsicApp(
     var fullArtRect by remember { mutableStateOf(Rect.Zero) }
     var isMorphArtTabActive by remember { mutableStateOf(true) }
     var isDraggingMorph by remember { mutableStateOf(false) }
+    var morphDragStart by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(uiState.playerExpanded, uiState.currentTrack != null) {
         if (uiState.currentTrack == null) {
@@ -422,12 +424,12 @@ private fun UsicApp(
             if (target == 1f) {
                 playerMorph.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 310f),
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 230f),
                 )
             } else {
                 playerMorph.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 340f),
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 260f),
                 )
             }
         }
@@ -765,6 +767,11 @@ private fun UsicApp(
                                         activePalette.primary,
                                     )
                                 }
+                                val fallbackMiniTop = (rootSize.height.toFloat() - with(density) { 82.dp.toPx() }).coerceAtLeast(1f)
+                                val miniTravelTop = {
+                                    if (!miniPlayerRect.isEmpty && miniPlayerRect.top > 1f) miniPlayerRect.top
+                                    else fallbackMiniTop
+                                }
                                 MiniPlayer(
                                     track = track,
                                     isPlaying = uiState.isPlaying,
@@ -774,18 +781,47 @@ private fun UsicApp(
                                     glowColors = miniGlowColors,
                                     hazeState = hazeState,
                                     artworkAlpha = if (isMorphActive && isMorphArtTabActive) 0f else if (morphVal >= 0.996f) 0f else 1f,
-                                    onArtworkBoundsChanged = { miniArtRect = it },
+                                    onArtworkBoundsChanged = { if (playerMorph.value < 0.004f) miniArtRect = it },
+                                    onExpandDragStart = {
+                                        isDraggingMorph = true
+                                        morphDragStart = playerMorph.value
+                                    },
+                                    onExpandDrag = { pulled ->
+                                        val travel = miniTravelTop()
+                                        morphScope.launch {
+                                            playerMorph.snapTo((morphDragStart + pulled / travel).coerceIn(0f, 1f))
+                                        }
+                                    },
+                                    onExpandDragEnd = { velocityY ->
+                                        morphScope.launch {
+                                            val travel = miniTravelTop()
+                                            val open = velocityY < -520f ||
+                                                (playerMorph.value > 0.16f && velocityY < 520f)
+                                            vm.setPlayerExpanded(open)
+                                            playerMorph.animateTo(
+                                                targetValue = if (open) 1f else 0f,
+                                                animationSpec = spring(dampingRatio = 1f, stiffness = 260f),
+                                                initialVelocity = (-velocityY / travel).coerceIn(-6f, 6f),
+                                            )
+                                            isDraggingMorph = false
+                                        }
+                                    },
+                                    visualTranslationYProvider = {
+                                        -miniTravelTop() * playerMorph.value.coerceIn(0f, 1f)
+                                    },
+                                    visualAlphaProvider = {
+                                        (1f - (playerMorph.value.coerceIn(0f, 1f) / 0.24f)).coerceIn(0f, 1f)
+                                    },
                                     onExpand = { vm.setPlayerExpanded(true) },
                                     onTogglePlay = vm::togglePlayPause,
                                     onNext = vm::handleNext,
                                     onPrev = vm::handlePrev,
                                     modifier = Modifier
                                         .onGloballyPositioned { coords ->
-                                            val r = coords.boundsInRoot()
-                                            if (!r.isEmpty && r.width > 10f) miniPlayerRect = r
-                                        }
-                                        .graphicsLayer {
-                                            alpha = (1f - (morphVal / 0.24f)).coerceIn(0f, 1f)
+                                            if (playerMorph.value < 0.004f) {
+                                                val r = coords.boundsInRoot()
+                                                if (!r.isEmpty && r.width > 10f) miniPlayerRect = r
+                                            }
                                         },
                                 )
                             }
@@ -858,11 +894,14 @@ private fun UsicApp(
                         val currentTrack = uiState.currentTrack
                         val miniCornerPx = with(density) { 24.dp.toPx() }
                         val midCornerPx = with(density) { 30.dp.toPx() }
+                        val invP = 1f - morphP
+                        val sideP = 1f - invP * invP * invP
+                        val bottomP = 1f - invP * invP * invP * invP
                         val currentContainerRect = Rect(
-                            left = lerpF(safeMiniRect.left, 0f, morphP),
+                            left = lerpF(safeMiniRect.left, 0f, sideP),
                             top = lerpF(safeMiniRect.top, 0f, morphP),
-                            right = lerpF(safeMiniRect.right, rootW, morphP),
-                            bottom = lerpF(safeMiniRect.bottom, rootH, morphP),
+                            right = lerpF(safeMiniRect.right, rootW, sideP),
+                            bottom = lerpF(safeMiniRect.bottom, rootH, bottomP),
                         )
                         val currentCornerPx = if (morphP < 0.7f) {
                             lerpF(miniCornerPx, midCornerPx, morphP / 0.7f)
@@ -919,31 +958,34 @@ private fun UsicApp(
                                 onUpdateEq = vm::updateEq,
                                 externalMorphMode = true,
                                 hideArtworkDuringMorph = isMorphFlying && isMorphArtTabActive,
-                                morphContentAlphaProvider = { ((playerMorph.value - 0.16f) / 0.48f).coerceIn(0f, 1f) },
-                                onArtworkBoundsChanged = { fullArtRect = it },
+                                morphContentAlphaProvider = { ((playerMorph.value - 0.04f) / 0.30f).coerceIn(0f, 1f) },
+                                morphTranslationYProvider = { lerpF(safeMiniRect.top, 0f, playerMorph.value.coerceIn(0f, 1f)) },
+                                onArtworkBoundsChanged = {
+                                    val ca = ((playerMorph.value - 0.04f) / 0.30f).coerceIn(0f, 1f)
+                                    val contentShift = (1f - ca) * with(density) { 26.dp.toPx() }
+                                    val shift = lerpF(safeMiniRect.top, 0f, playerMorph.value.coerceIn(0f, 1f)) + contentShift
+                                    fullArtRect = it.translate(0f, -shift)
+                                },
                                 onArtTabActiveChanged = { isMorphArtTabActive = it },
-                                onMorphDragFraction = { frac ->
+                                onMorphDragStart = {
                                     isDraggingMorph = true
+                                    morphDragStart = playerMorph.value
+                                },
+                                onMorphDragFraction = { frac ->
                                     morphScope.launch {
-                                        playerMorph.snapTo((1f - frac).coerceIn(0.02f, 1f))
+                                        playerMorph.snapTo((morphDragStart - frac).coerceIn(0.02f, 1f))
                                     }
                                 },
-                                onMorphDragEnd = { frac, velocityY ->
-                                    val shouldCollapse = frac > 0.22f || velocityY > 900f
+                                onMorphDragEnd = { _, velocityY ->
+                                    val collapsedFrac = 1f - playerMorph.value
+                                    val shouldCollapse = velocityY > 900f || (collapsedFrac > 0.16f && velocityY > -500f)
                                     morphScope.launch {
-                                        if (shouldCollapse) {
-                                            vm.setPlayerExpanded(false)
-                                            playerMorph.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
-                                                initialVelocity = -(velocityY / rootH).coerceIn(0f, 6f),
-                                            )
-                                        } else {
-                                            playerMorph.animateTo(
-                                                targetValue = 1f,
-                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                                            )
-                                        }
+                                        vm.setPlayerExpanded(!shouldCollapse)
+                                        playerMorph.animateTo(
+                                            targetValue = if (shouldCollapse) 0f else 1f,
+                                            animationSpec = spring(dampingRatio = 1f, stiffness = 260f),
+                                            initialVelocity = (-velocityY / rootH).coerceIn(-6f, 6f),
+                                        )
                                         isDraggingMorph = false
                                     }
                                 },
@@ -953,7 +995,8 @@ private fun UsicApp(
                         // Floating shared artwork gliding between mini player pill and full player center
                         if (isMorphFlying && isMorphArtTabActive && currentTrack != null) {
                             val artLeft = lerpF(safeMiniArtRect.left, safeFullArtRect.left, morphP)
-                            val artTop = lerpF(safeMiniArtRect.top, safeFullArtRect.top, morphP)
+                            val artTop = currentContainerRect.top +
+                                lerpF(safeMiniArtRect.top - safeMiniRect.top, safeFullArtRect.top, morphP)
                             val artW = lerpF(safeMiniArtRect.width, safeFullArtRect.width, morphP).coerceAtLeast(1f)
                             val artH = lerpF(safeMiniArtRect.height, safeFullArtRect.height, morphP).coerceAtLeast(1f)
                             val miniArtCornerPx = with(density) {
@@ -976,7 +1019,7 @@ private fun UsicApp(
                                     }
                                     .clip(RoundedCornerShape(artCornerDp))
                                     .graphicsLayer {
-                                        alpha = if (morphP < 0.08f) (morphP / 0.08f) else 1f
+                                        alpha = 1f
                                     },
                             )
                         }

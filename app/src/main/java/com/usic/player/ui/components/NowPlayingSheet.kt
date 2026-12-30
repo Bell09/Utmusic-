@@ -34,9 +34,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -117,6 +120,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,6 +138,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -246,13 +251,18 @@ fun NowPlayingSheet(
     externalMorphMode: Boolean = false,
     hideArtworkDuringMorph: Boolean = false,
     morphContentAlphaProvider: () -> Float = { 1f },
+    morphTranslationYProvider: (() -> Float)? = null,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onArtTabActiveChanged: ((Boolean) -> Unit)? = null,
+    onMorphDragStart: (() -> Unit)? = null,
     onMorphDragFraction: ((Float) -> Unit)? = null,
     onMorphDragEnd: ((dragFraction: Float, velocityY: Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val track = uiState.currentTrack ?: return
+    val currentMorphDragStart by rememberUpdatedState(onMorphDragStart)
+    val currentMorphDragFraction by rememberUpdatedState(onMorphDragFraction)
+    val currentMorphDragEnd by rememberUpdatedState(onMorphDragEnd)
     var innerTab by remember { mutableStateOf(NowPlayingTab.ART) }
     var showInlineEq by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -269,6 +279,8 @@ fun NowPlayingSheet(
     val dismissOffset = remember { Animatable(0f) }
     val dismissScope = rememberCoroutineScope()
     var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 800.dp.toPx() }) }
+    var rootTopInRoot by remember { mutableFloatStateOf(0f) }
+    var topBarBottomLocalY by remember { mutableFloatStateOf(with(density) { 120.dp.toPx() }) }
     var isCollapsing by remember { mutableStateOf(false) }
     val dragShape = remember { RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp) }
 
@@ -399,21 +411,60 @@ fun NowPlayingSheet(
     val swipeToDismissModifier = Modifier.pointerInput(dismissThresholdPx, animateCollapse, externalMorphMode) {
         val velocityTracker = VelocityTracker()
         val maxPullUpPx = with(density) { 28.dp.toPx() }
-        var rawDragY = 0f
 
-        detectVerticalDragGestures(
-            onDragStart = {
-                if (isCollapsing) return@detectVerticalDragGestures
-                velocityTracker.resetTracking()
-                rawDragY = if (externalMorphMode) 0f else dismissOffset.value
-            },
-            onDragEnd = {
-                if (isCollapsing) return@detectVerticalDragGestures
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val inSwipeZone = !isCollapsing && !showArtPeekMenu &&
+                ((innerTab == NowPlayingTab.ART && !showInlineEq) || down.position.y <= topBarBottomLocalY)
+            if (!inSwipeZone) return@awaitEachGesture
+
+            var rawDragY = if (externalMorphMode) 0f else dismissOffset.value
+            var dragStarted = false
+
+            val dragStartChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+                change.consume()
+                if (!dragStarted) {
+                    dragStarted = true
+                    velocityTracker.resetTracking()
+                    if (externalMorphMode) currentMorphDragStart?.invoke()
+                }
+                rawDragY += over
+                velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rawDragY))
+            } ?: return@awaitEachGesture
+
+            val emitDragProgress = {
+                if (externalMorphMode && currentMorphDragFraction != null) {
+                    val frac = (rawDragY / (sheetHeightPx.coerceAtLeast(1f) * 0.88f)).coerceIn(-1f, 1f)
+                    currentMorphDragFraction?.invoke(frac)
+                } else {
+                    val target = if (rawDragY >= 0f) {
+                        rawDragY
+                    } else {
+                        -((-rawDragY) * 0.14f).coerceAtMost(maxPullUpPx)
+                    }
+                    dismissScope.launch {
+                        dismissOffset.snapTo(target)
+                    }
+                }
+            }
+            emitDragProgress()
+
+            val completed = verticalDrag(dragStartChange.id) { change ->
+                if (isCollapsing) return@verticalDrag
+                val dy = change.positionChange().y
+                change.consume()
+                rawDragY += dy
+                // Feed cumulative offset so sheet translation never distorts fling velocity.
+                velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rawDragY))
+                emitDragProgress()
+            }
+
+            if (isCollapsing) return@awaitEachGesture
+            if (completed) {
                 val velocityY = velocityTracker.calculateVelocity().y
-                if (externalMorphMode && onMorphDragEnd != null) {
-                    val frac = (rawDragY / (sheetHeightPx.coerceAtLeast(1f) * 0.62f)).coerceIn(0f, 1f)
-                    onMorphDragEnd(frac, velocityY)
-                    rawDragY = 0f
+                if (externalMorphMode && currentMorphDragEnd != null) {
+                    val frac = (rawDragY / (sheetHeightPx.coerceAtLeast(1f) * 0.88f)).coerceIn(-1f, 1f)
+                    currentMorphDragEnd?.invoke(frac, velocityY)
                 } else if (dismissOffset.value > dismissThresholdPx || velocityY > 950f) {
                     animateCollapse(velocityY)
                 } else {
@@ -425,48 +476,28 @@ fun NowPlayingSheet(
                         )
                     }
                 }
-            },
-            onDragCancel = {
-                if (isCollapsing) return@detectVerticalDragGestures
-                if (externalMorphMode && onMorphDragEnd != null) {
-                    onMorphDragEnd(0f, 0f)
-                    rawDragY = 0f
+            } else {
+                if (externalMorphMode && currentMorphDragEnd != null) {
+                    currentMorphDragEnd?.invoke(0f, 0f)
                 } else {
                     dismissScope.launch {
                         dismissOffset.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
                     }
                 }
-            },
-            onVerticalDrag = { change, dragAmount ->
-                if (isCollapsing) return@detectVerticalDragGestures
-                change.consume()
-                rawDragY += dragAmount
-                // Feed cumulative offset so sheet translation never distorts fling velocity.
-                velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rawDragY))
-                if (externalMorphMode && onMorphDragFraction != null) {
-                    val frac = (rawDragY / (sheetHeightPx.coerceAtLeast(1f) * 0.62f)).coerceIn(0f, 1f)
-                    onMorphDragFraction(frac)
-                } else {
-                    val target = if (rawDragY >= 0f) {
-                        rawDragY
-                    } else {
-                        // Subtle elastic rubber-band resistance when pulling upward at the top.
-                        -((-rawDragY) * 0.14f).coerceAtMost(maxPullUpPx)
-                    }
-                    dismissScope.launch {
-                        dismissOffset.snapTo(target)
-                    }
-                }
-            },
-        )
+            }
+        }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootTopInRoot = coords.boundsInRoot().top
+            }
             .onSizeChanged { size ->
                 if (size.height > 0) sheetHeightPx = size.height.toFloat()
-            },
+            }
+            .then(swipeToDismissModifier),
     ) {
         // Live backdrop scrim that softens as the player is dragged away, revealing Home underneath
         if (!externalMorphMode) {
@@ -487,7 +518,9 @@ fun NowPlayingSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    if (!externalMorphMode) {
+                    if (externalMorphMode) {
+                        translationY = morphTranslationYProvider?.invoke() ?: 0f
+                    } else {
                         val raw = dismissOffset.value
                         val total = sheetHeightPx.coerceAtLeast(1f)
                         val progress = (raw.coerceAtLeast(0f) / total).coerceIn(0f, 1f)
@@ -538,7 +571,14 @@ fun NowPlayingSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(swipeToDismissModifier)
+                        .onGloballyPositioned { coords ->
+                            val shift = if (externalMorphMode) (morphTranslationYProvider?.invoke() ?: 0f) else dismissOffset.value
+                            val contentShift = if (externalMorphMode) {
+                                (1f - morphContentAlphaProvider().coerceIn(0f, 1f)) * with(density) { 26.dp.toPx() }
+                            } else 0f
+                            val localBottom = (coords.boundsInRoot().bottom - shift - contentShift) - rootTopInRoot
+                            if (localBottom > 20f) topBarBottomLocalY = localBottom
+                        }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     IconButton(
@@ -784,7 +824,6 @@ fun NowPlayingSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(if (!showInlineEq) swipeToDismissModifier else Modifier)
                                 .padding(horizontal = 16.dp),
                             horizontalAlignment = Alignment.Start,
                         ) {
@@ -1004,7 +1043,7 @@ fun NowPlayingSheet(
                                                         modifier = Modifier
                                                             .fillMaxSize()
                                                             .onGloballyPositioned { coords ->
-                                                                if (onArtworkBoundsChanged != null && !isSkippingArt && abs(artDragX.value) < 1f && dismissOffset.value == 0f && !hideArtworkDuringMorph) {
+                                                                if (onArtworkBoundsChanged != null && !isSkippingArt && abs(artDragX.value) < 1f && dismissOffset.value == 0f) {
                                                                     val r = coords.boundsInRoot()
                                                                     if (!r.isEmpty && r.width > 20f) onArtworkBoundsChanged(r)
                                                                 }

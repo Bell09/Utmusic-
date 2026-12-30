@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,7 +95,15 @@ fun MiniPlayer(
     glowColors: List<Color> = emptyList(),
     artworkAlpha: Float = 1f,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    onExpandDragStart: (() -> Unit)? = null,
+    onExpandDrag: ((pulledPx: Float) -> Unit)? = null,
+    onExpandDragEnd: ((velocityY: Float) -> Unit)? = null,
+    visualTranslationYProvider: (() -> Float)? = null,
+    visualAlphaProvider: (() -> Float)? = null,
 ) {
+    val currentExpandDragStart by rememberUpdatedState(onExpandDragStart)
+    val currentExpandDrag by rememberUpdatedState(onExpandDrag)
+    val currentExpandDragEnd by rememberUpdatedState(onExpandDragEnd)
     val tokens = LocalUsicTokens.current
     val isDarkSurface = !tokens.isLight
     val density = LocalDensity.current
@@ -189,25 +198,13 @@ fun MiniPlayer(
         modifier = modifier
             .fillMaxWidth()
             .height(68.dp)
-            .tapScale(pressedScale = 0.975f)
-            .graphicsLayer {
-                translationY = animDragY.coerceIn(-maxPullY, 0f)
-                val upFrac = (-animDragY / expandThresholdPx).coerceIn(0f, 1.3f)
-                val sideFrac = (abs(animDragX) / skipThresholdPx).coerceIn(0f, 1.2f)
-                val s = 1f + upFrac * 0.025f - sideFrac * 0.018f
-                scaleX = s
-                scaleY = s
-                rotationZ = (animDragX / skipThresholdPx).coerceIn(-1.4f, 1.4f) * 1.4f
-            }
-            .clip(pillShape)
-            .hazeEffect(state = hazeState, style = glassStyle)
-            .border(1.dp, glassBorder, pillShape)
             .pointerInput(track.id, skipThresholdPx, expandThresholdPx, axisLockSlopPx) {
                 val velocityTracker = VelocityTracker()
                 var rawX = 0f
                 var rawY = 0f
                 var lockAxis = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
                 var hapticFired = false
+                var expandStarted = false
 
                 detectDragGestures(
                     onDragStart = {
@@ -217,13 +214,17 @@ fun MiniPlayer(
                         rawY = 0f
                         lockAxis = 0
                         hapticFired = false
+                        expandStarted = false
                     },
                     onDragEnd = {
                         val velocity = velocityTracker.calculateVelocity()
                         isDragging = false
                         when (lockAxis) {
                             2 -> {
-                                if (dragY < -expandThresholdPx || velocity.y < -520f) {
+                                val end = currentExpandDragEnd
+                                if (end != null) {
+                                    end(velocity.y)
+                                } else if (dragY < -expandThresholdPx || velocity.y < -520f) {
                                     onExpand()
                                 }
                             }
@@ -240,12 +241,15 @@ fun MiniPlayer(
                         dragX = 0f
                         dragY = 0f
                         lockAxis = 0
+                        expandStarted = false
                     },
                     onDragCancel = {
+                        if (lockAxis == 2) currentExpandDragEnd?.invoke(0f)
                         isDragging = false
                         dragX = 0f
                         dragY = 0f
                         lockAxis = 0
+                        expandStarted = false
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
@@ -278,12 +282,23 @@ fun MiniPlayer(
                                 val upRaw = rawY.coerceAtMost(0f)
                                 val dampedUp = if (abs(upRaw) <= maxPullY) upRaw
                                 else -(maxPullY + (abs(upRaw) - maxPullY) * 0.20f)
-                                dragY = dampedUp
+                                val follow = currentExpandDrag
+                                if (follow != null) {
+                                    if (!expandStarted) {
+                                        expandStarted = true
+                                        currentExpandDragStart?.invoke()
+                                    }
+                                    // The player itself follows the finger cleanly with no rubber band.
+                                    follow(-upRaw)
+                                    dragY = 0f
+                                } else {
+                                    dragY = dampedUp
+                                }
                                 dragX = 0f
-                                if (!hapticFired && dragY <= -expandThresholdPx) {
+                                if (!hapticFired && upRaw <= -expandThresholdPx) {
                                     hapticFired = true
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                } else if (hapticFired && dragY > -expandThresholdPx * 0.82f) {
+                                } else if (hapticFired && upRaw > -expandThresholdPx * 0.82f) {
                                     hapticFired = false
                                 }
                             }
@@ -294,6 +309,25 @@ fun MiniPlayer(
             .clickable { onExpand() }
             .testTag("mini_player"),
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .tapScale(pressedScale = 0.975f)
+                .graphicsLayer {
+                    val morphTy = visualTranslationYProvider?.invoke() ?: 0f
+                    translationY = morphTy + animDragY.coerceIn(-maxPullY, 0f)
+                    val upFrac = (-animDragY / expandThresholdPx).coerceIn(0f, 1.3f)
+                    val sideFrac = (abs(animDragX) / skipThresholdPx).coerceIn(0f, 1.2f)
+                    val s = 1f + upFrac * 0.025f - sideFrac * 0.018f
+                    scaleX = s
+                    scaleY = s
+                    rotationZ = (animDragX / skipThresholdPx).coerceIn(-1.4f, 1.4f) * 1.4f
+                    alpha = visualAlphaProvider?.invoke() ?: 1f
+                }
+                .clip(pillShape)
+                .hazeEffect(state = hazeState, style = glassStyle)
+                .border(1.dp, glassBorder, pillShape),
+        ) {
         // Layer 1: Focused luminous underglow cast upward by the active progress bar
         Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
             val w = size.width
@@ -587,6 +621,7 @@ fun MiniPlayer(
                     size = Size(activeX, 1.dp.toPx()),
                 )
             }
+        }
         }
     }
 }

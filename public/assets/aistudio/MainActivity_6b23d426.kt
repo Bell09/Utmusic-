@@ -1,0 +1,1131 @@
+package com.usic.player
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.usic.player.model.MiniPlayerShape
+import com.usic.player.model.NavTab
+import com.usic.player.model.RailSection
+import com.usic.player.model.ThemeMode
+import com.usic.player.ui.components.AmbientBackdrop
+import com.usic.player.ui.components.AnimatedModalOverlay
+import com.usic.player.ui.components.MiniPlayer
+import com.usic.player.ui.components.NowPlayingSheet
+import com.usic.player.ui.components.OfflineIndicator
+import com.usic.player.ui.components.TrackArtwork
+import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.components.VerticalNavRail
+import com.usic.player.ui.components.utSpring
+import com.usic.player.data.ytm.YtmAuthStatus
+import com.usic.player.ui.modals.AudioEffectsModal
+import com.usic.player.ui.modals.EqualizerModal
+import com.usic.player.ui.modals.PlaylistModal
+import com.usic.player.ui.modals.YtmBrowseModal
+import com.usic.player.ui.modals.YtmSignInDialog
+import com.usic.player.ui.screens.ArtistScreen
+import com.usic.player.ui.screens.ExploreScreen
+import com.usic.player.ui.screens.HomeScreen
+import com.usic.player.ui.screens.LibraryScreen
+import com.usic.player.ui.screens.SearchScreen
+import com.usic.player.ui.screens.SettingsScreen
+import com.usic.player.ui.theme.GradientPalette
+import com.usic.player.ui.theme.UsicTheme
+import com.usic.player.ui.theme.UsicTokens
+import com.usic.player.ui.theme.computeDynamicTextPalette
+import com.usic.player.ui.theme.computeVibrantBg
+import com.usic.player.ui.theme.defaultGradientColors
+import com.usic.player.ui.theme.gradientColorsFromHexPair
+import com.usic.player.ui.theme.parseHexColor
+import com.usic.player.viewmodel.UsicViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+
+class MainActivity : ComponentActivity() {
+    private val pendingLink = MutableStateFlow<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        captureLinkIntent(intent)
+        setContent {
+            UsicApp(
+                pendingLink = pendingLink,
+                onConsumeLink = { pendingLink.value = null },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureLinkIntent(intent)
+    }
+
+    private fun captureLinkIntent(intent: Intent?) {
+        if (intent == null) return
+        val link = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> if (intent.type?.startsWith("text/") == true) {
+                intent.getStringExtra(Intent.EXTRA_TEXT)
+            } else null
+            else -> null
+        }?.trim()?.takeIf { it.isNotEmpty() }
+        if (link != null) pendingLink.value = link
+    }
+}
+
+@Composable
+private fun UsicApp(
+    vm: UsicViewModel = viewModel(),
+    pendingLink: StateFlow<String?>? = null,
+    onConsumeLink: () -> Unit = {},
+) {
+    val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val settings = uiState.store.settings
+    val linkFlow = pendingLink ?: remember { MutableStateFlow<String?>(null) }
+    val incomingLink by linkFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingLink) {
+        val link = incomingLink
+        if (!link.isNullOrBlank()) {
+            vm.handleIncomingLink(link)
+            onConsumeLink()
+        }
+    }
+
+    val isDarkTheme = settings.themeMode != ThemeMode.LIGHT
+    val fallbackPalette = remember(uiState.effectiveAccentHex, uiState.currentTrack?.accentSecondary, isDarkTheme) {
+        if (settings.ambientFollowsArtwork && uiState.currentTrack != null) {
+            gradientColorsFromHexPair(
+                uiState.currentTrack!!.accent,
+                uiState.currentTrack!!.accentSecondary,
+                isDarkTheme,
+            )
+        } else {
+            defaultGradientColors(isDarkTheme)
+        }
+    }
+    var extractedPalette by remember { mutableStateOf<GradientPalette?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(
+        settings.ambientFollowsArtwork,
+        settings.ambientBackground,
+        uiState.currentTrack?.artworkUrl,
+        fallbackPalette,
+        isDarkTheme,
+    ) {
+        if (!settings.ambientFollowsArtwork) {
+            extractedPalette = fallbackPalette
+            return@LaunchedEffect
+        }
+        if (!settings.ambientBackground) {
+            extractedPalette = fallbackPalette
+            val artUrl = uiState.currentTrack?.artworkUrl
+            if (!artUrl.isNullOrBlank()) {
+                extractedPalette = com.usic.player.data.PaletteExtractor.extractFromUrl(
+                    context = context,
+                    url = artUrl,
+                    isDark = isDarkTheme,
+                    fallback = fallbackPalette,
+                )
+            }
+        }
+    }
+
+    val activePalette = extractedPalette ?: fallbackPalette
+
+    val targetBgColor = remember(settings.themeMode, uiState.effectiveAccentHex) {
+        when (settings.themeMode) {
+            ThemeMode.DARK -> Color.Black
+            ThemeMode.LIGHT -> Color(0xFFF4F5FC)
+            ThemeMode.VIBRANT -> computeVibrantBg(uiState.effectiveAccentHex)
+        }
+    }
+    val targetAccentColor = remember(uiState.effectiveAccentHex) { parseHexColor(uiState.effectiveAccentHex) }
+    val textPalette = remember(activePalette, targetBgColor, uiState.effectiveAccentHex) {
+        computeDynamicTextPalette(activePalette, targetBgColor, uiState.effectiveAccentHex)
+    }
+
+    val bgColor by androidx.compose.animation.animateColorAsState(
+        targetValue = targetBgColor,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_bg",
+    )
+    val accentColor by androidx.compose.animation.animateColorAsState(
+        targetValue = targetAccentColor,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_accent",
+    )
+    val dynText by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.text,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_text",
+    )
+    val dynTextMuted by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.textMuted,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_text_muted",
+    )
+    val dynTextHeading by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.textHeading,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_text_heading",
+    )
+    val dynAccentSoft by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.accentSoft,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_accent_soft",
+    )
+
+    val tokens = remember(accentColor, bgColor, dynText, dynTextMuted, dynTextHeading, dynAccentSoft, textPalette.textOnAccent, isDarkTheme, settings.appStyle, settings.themeMode) {
+        UsicTokens(
+            accent = accentColor,
+            bg = bgColor,
+            surface = if (isDarkTheme) Color(0xFF0D0D12) else Color.White,
+            surfaceVariant = if (isDarkTheme) Color(0xFF1C1C22) else Color(0xFFECECF2),
+            outline = if (isDarkTheme) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f),
+            text = dynText,
+            textMuted = dynTextMuted,
+            textHeading = dynTextHeading,
+            accentSoft = dynAccentSoft,
+            textOnAccent = textPalette.textOnAccent,
+            isLight = !isDarkTheme,
+            appStyle = settings.appStyle,
+            themeMode = settings.themeMode,
+        )
+    }
+
+    // System file pickers (zero storage permissions required)
+    val importAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            vm.importLocalAudio(uris)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(vm.exportBackupJson().toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, "Backup exported.", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Could not export backup.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+            }.onSuccess { raw ->
+                val ok = vm.importBackupJson(raw)
+                Toast.makeText(
+                    context,
+                    if (ok) "Backup restored." else "Invalid backup file.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }.onFailure {
+                Toast.makeText(context, "Could not read backup file.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importPlaylistLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                var displayName: String? = null
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = cursor.getString(idx)
+                    }
+                }
+                val raw = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+                vm.importPlaylistText(raw, displayName?.substringBeforeLast('.'))
+            }.onFailure {
+                Toast.makeText(context, "Could not read playlist file.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Android 13+ notification permission request for MediaSessionService playback controls
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* Gracefully continue playback even if notifications are denied */ }
+    var askedNotifPerm by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(uiState.isPlaying) {
+        if (uiState.isPlaying && !askedNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askedNotifPerm = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    var fabHidden by remember { mutableStateOf(false) }
+    var lastSelectedPlaylist by remember { mutableStateOf<com.usic.player.model.Playlist?>(null) }
+    if (uiState.selectedPlaylist != null) {
+        lastSelectedPlaylist = uiState.selectedPlaylist
+    }
+    val hazeState = rememberHazeState()
+    val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
+
+    // Back handling for secondary tabs
+    BackHandler(
+        enabled = !uiState.ytmSignInOpen && !uiState.ytmBrowseOpen &&
+            !uiState.playerExpanded && !uiState.effectsOpen && !uiState.eqOpen &&
+            uiState.selectedPlaylist == null && uiState.activeTab != NavTab.HOME,
+    ) {
+        if (uiState.activeTab == NavTab.SETTINGS) {
+            vm.navigateBackFromSettings()
+        } else {
+            vm.selectSection(RailSection.QUICK_PICKS)
+        }
+    }
+
+    val density = LocalDensity.current
+    val morphScope = rememberCoroutineScope()
+    val playerMorph = remember { Animatable(if (uiState.playerExpanded) 1f else 0f) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var miniPlayerRect by remember { mutableStateOf(Rect.Zero) }
+    var miniArtRect by remember { mutableStateOf(Rect.Zero) }
+    var fullArtRect by remember { mutableStateOf(Rect.Zero) }
+    var isMorphArtTabActive by remember { mutableStateOf(true) }
+    var isDraggingMorph by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.playerExpanded, uiState.currentTrack != null) {
+        if (uiState.currentTrack == null) {
+            isDraggingMorph = false
+            playerMorph.snapTo(0f)
+        } else if (!isDraggingMorph) {
+            val target = if (uiState.playerExpanded) 1f else 0f
+            if (target == 1f) {
+                playerMorph.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 230f),
+                )
+            } else {
+                playerMorph.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 260f),
+                )
+            }
+        }
+    }
+
+    UsicTheme(tokens = tokens, appFont = settings.appFont, fontScale = settings.fontScale) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(bgColor)
+                        .onSizeChanged { if (it.width > 0 && it.height > 0) rootSize = it },
+                ) {
+                    // Background + main content captured as live blur source for floating MiniPlayer & Search FAB
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(bgColor)
+                            .hazeSource(state = hazeState),
+                    ) {
+                        // Full-bleed harmonic ambient backdrop
+                        AmbientBackdrop(
+                            enabled = settings.ambientBackground,
+                            artworkUrl = if (settings.ambientFollowsArtwork) uiState.currentTrack?.artworkUrl else null,
+                            primaryColorHex = uiState.effectiveAccentHex,
+                            secondaryColorHex = if (settings.ambientFollowsArtwork) uiState.currentTrack?.accentSecondary ?: "#6366f1" else "#6366f1",
+                            isDark = isDarkTheme,
+                            motion = settings.backgroundMotion,
+                            onPaletteChange = { extractedPalette = it },
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding(),
+                        ) {
+                        AnimatedVisibility(
+                            visible = !uiState.isOnline,
+                            enter = expandVertically(tween(240, easing = UtEasing)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(200, easing = UtEasing)) + fadeOut(tween(160)),
+                        ) {
+                            OfflineIndicator()
+                        }
+
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            // Collapse main rail when inside Settings (Settings has its own vertical rail)
+                            AnimatedVisibility(
+                                visible = uiState.activeTab != NavTab.SETTINGS,
+                                enter = slideInHorizontally(initialOffsetX = { -it }, animationSpec = utSpring(0.88f, 380f)) + fadeIn(tween(220, easing = UtEasing)),
+                                exit = slideOutHorizontally(targetOffsetX = { -it }, animationSpec = tween(220, easing = UtEasing)) + fadeOut(tween(160)),
+                            ) {
+                                VerticalNavRail(
+                                    activeSection = uiState.activeSection,
+                                    onSelectSection = { section ->
+                                        fabHidden = false
+                                        vm.selectSection(section)
+                                    },
+                                    accent = accentColor,
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clipToBounds(),
+                            ) {
+                                AnimatedContent(
+                                    targetState = uiState.activeSection,
+                                    transitionSpec = {
+                                        val movingDown = targetState.ordinal > initialState.ordinal
+                                        val enter = slideInVertically(
+                                            initialOffsetY = { h -> if (movingDown) h else -h },
+                                            animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                        ) + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                                        val exit = slideOutVertically(
+                                            targetOffsetY = { h -> if (movingDown) -h else h },
+                                            animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                        ) + fadeOut(tween(200, easing = FastOutSlowInEasing))
+                                        (enter togetherWith exit).using(SizeTransform(clip = true))
+                                    },
+                                    label = "main_tab_transition",
+                                    modifier = Modifier.graphicsLayer(),
+                                ) { activeSec ->
+                                val tab = when (activeSec) {
+                                    RailSection.QUICK_PICKS -> NavTab.HOME
+                                    RailSection.EXPLORE -> NavTab.EXPLORE
+                                    RailSection.SEARCH -> NavTab.SEARCH
+                                    RailSection.SETTINGS -> NavTab.SETTINGS
+                                    RailSection.PLAYLISTS,
+                                    RailSection.ARTISTS,
+                                    RailSection.LIBRARY,
+                                    -> NavTab.LIBRARY
+                                }
+                                when (tab) {
+                                    NavTab.HOME -> HomeScreen(
+                                        uiState = uiState,
+                                        accent = accentColor,
+                                        onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                        onToggleLike = vm::toggleLike,
+                                        onTogglePin = vm::togglePin,
+                                        onShuffleMix = vm::feelingLucky,
+                                        onOpenPlaylist = vm::openPlaylist,
+                                        onPlayPlaylist = vm::playPlaylist,
+                                        onViewAllPlaylists = { vm.selectSection(RailSection.PLAYLISTS) },
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
+                                        onRetryLoad = vm::loadMusicFeed,
+                                        onRetryYtmShelves = vm::loadYtmShelves,
+                                        onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
+                                    )
+
+                                    NavTab.EXPLORE -> ExploreScreen(
+                                        uiState = uiState,
+                                        accent = accentColor,
+                                        onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                        onToggleLike = vm::toggleLike,
+                                        onOpenPlaylist = vm::openPlaylist,
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
+                                        onSelectYtmMood = vm::selectYtmMood,
+                                        onClearYtmMood = vm::clearYtmMood,
+                                        onRetryYtmShelves = vm::loadYtmShelves,
+                                        onOpenArtist = { artist ->
+                                            vm.openArtist(artist.id, artist.name, artist.artworkUrl)
+                                        },
+                                        onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
+                                    )
+
+                                    NavTab.LIBRARY -> LibraryScreen(
+                                        uiState = uiState,
+                                        accent = accentColor,
+                                        onSelectTab = vm::setLibraryTab,
+                                        onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
+                                        onImportPlaylist = {
+                                            importPlaylistLauncher.launch(
+                                                arrayOf(
+                                                    "audio/x-mpegurl",
+                                                    "application/vnd.apple.mpegurl",
+                                                    "text/plain",
+                                                    "*/*",
+                                                ),
+                                            )
+                                        },
+                                        onCreatePlaylist = vm::createPlaylist,
+                                        onOpenPlaylist = vm::openPlaylist,
+                                        onPlayPlaylist = vm::playPlaylist,
+                                        onDeletePlaylist = vm::deletePlaylist,
+                                        onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                        onToggleLike = vm::toggleLike,
+                                        onTogglePin = vm::togglePin,
+                                        onAddTrackToPlaylist = vm::addTrackToPlaylist,
+                                        onDeleteLocalTrack = vm::deleteLocalTrack,
+                                        onSignInYtm = vm::openYtmSignIn,
+                                        onSyncYtmLibrary = vm::syncYtmLibrary,
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
+                                        onOpenArtist = vm::openArtist,
+                                        onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
+                                    )
+
+                                    NavTab.SEARCH -> SearchScreen(
+                                        uiState = uiState,
+                                        accent = accentColor,
+                                        onQueryChange = vm::updateSearchQuery,
+                                        onRunSearch = vm::runSearch,
+                                        onSelectYtmFilter = vm::setYtmSearchFilter,
+                                        onClearHistory = vm::clearSearchHistory,
+                                        onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                        onToggleLike = vm::toggleLike,
+                                        onOpenPlaylist = vm::openPlaylist,
+                                        onOpenYtmBrowse = vm::openYtmBrowse,
+                                    )
+
+                                    NavTab.SETTINGS -> SettingsScreen(
+                                        uiState = uiState,
+                                        accent = accentColor,
+                                        onBack = vm::navigateBackFromSettings,
+                                        onUpdateSettings = vm::updateSettings,
+                                        onApplyQuickTheme = vm::applyQuickTheme,
+                                        onOpenEffects = { vm.setEffectsOpen(true) },
+                                        onOpenEq = { vm.setEqOpen(true) },
+                                        onClearLyricsCache = vm::clearLyricsCache,
+                                        onClearStreamCache = vm::clearStreamCache,
+                                        onClearLocalAudio = vm::clearAllLocalAudio,
+                                        onResetSpeedDial = vm::resetSpeedDial,
+                                        onClearSearchHistory = vm::clearSearchHistory,
+                                        onExportBackup = { exportBackupLauncher.launch("utmusic_backup.json") },
+                                        onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                                        onSignInYtm = vm::openYtmSignIn,
+                                        onVerifyYtmSession = vm::verifyYtmSession,
+                                        onSyncYtmLibrary = vm::syncYtmLibrary,
+                                        onSignOutYtm = vm::signOutYtm,
+                                        onClearBlockedContent = vm::clearBlockedContent,
+                                        onCheckForUpdates = { vm.checkForUpdates() },
+                                        onOpenUrl = { url ->
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }
+                                        },
+                                    )
+                                }
+                                }
+                            }
+                        }
+                        }
+
+                        // Dedicated full-screen Artist screen overlay (keeps MiniPlayer visible at bottom)
+                        AnimatedVisibility(
+                            visible = uiState.ytmBrowseOpen && uiState.ytmBrowseIsArtist,
+                            enter = fadeIn(tween(240, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it / 10 }, animationSpec = utSpring(0.88f, 360f)),
+                            exit = fadeOut(tween(190, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it / 10 }, animationSpec = tween(190, easing = UtEasing)),
+                        ) {
+                            val artistDetail = uiState.ytmBrowseDetail
+                            val artistName = artistDetail?.title.orEmpty()
+                            val isBookmarked = remember(uiState.store.bookmarkedArtists, artistDetail) {
+                                artistDetail != null && uiState.store.bookmarkedArtists.any {
+                                    it.id == artistDetail.browseId || it.name.equals(artistName, ignoreCase = true)
+                                }
+                            }
+                            val artistLibTracks = remember(uiState.allTracks, artistName) {
+                                if (artistName.isBlank()) emptyList()
+                                else uiState.allTracks.filter { it.artist.contains(artistName, ignoreCase = true) }
+                            }
+                            ArtistScreen(
+                                detail = artistDetail,
+                                isLoading = uiState.ytmBrowseLoading,
+                                errorMessage = uiState.ytmBrowseError,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                radioLoading = uiState.radioLoading,
+                                isBookmarked = isBookmarked,
+                                libraryTracks = artistLibTracks,
+                                likedTrackIds = likedSet,
+                                accent = accentColor,
+                                isDark = isDarkTheme,
+                                ambientBackgroundEnabled = settings.ambientBackground,
+                                backgroundMotion = settings.backgroundMotion,
+                                hasMiniPlayer = uiState.currentTrack != null,
+                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                onShuffleTracks = vm::shuffleArtistTracks,
+                                onStartRadio = {
+                                    artistDetail?.let { vm.startArtistRadio(it, artistLibTracks) }
+                                },
+                                onOpenAlbum = vm::openYtmBrowse,
+                                onToggleLike = vm::toggleLike,
+                                onToggleBookmark = {
+                                    artistDetail?.let {
+                                        vm.toggleBookmarkArtist(it.browseId, it.title, it.artworkUrl)
+                                    }
+                                },
+                                onShare = {
+                                    val title = artistDetail?.title?.takeIf { it.isNotBlank() } ?: "Artist"
+                                    val shareBody = if (artistDetail?.browseId?.startsWith("UC") == true) {
+                                        "Listen to $title on YouTube Music\nhttps://music.youtube.com/channel/${artistDetail.browseId}"
+                                    } else {
+                                        "Listen to $title on Utmusic"
+                                    }
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, title)
+                                        putExtra(Intent.EXTRA_TEXT, shareBody)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share $title"))
+                                },
+                                onDismiss = { vm.closeYtmBrowse(forceCloseAll = true) },
+                            )
+                        }
+                    }
+
+                    // Bottom floating Search FAB + MiniPlayer stack
+                    val floatingGlassStyle = remember(isDarkTheme) {
+                        HazeStyle(
+                            backgroundColor = Color.Transparent,
+                            tint = HazeTint(if (!isDarkTheme) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)),
+                            blurRadius = 6.dp,
+                            noiseFactor = 0.02f,
+                            fallbackTint = HazeTint(if (!isDarkTheme) Color.White.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.42f)),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AnimatedVisibility(
+                            visible = !fabHidden && !uiState.ytmBrowseOpen && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
+                            enter = fadeIn(tween(220, easing = UtEasing)) +
+                                scaleIn(initialScale = 0.78f, animationSpec = utSpring(0.76f, 400f)) +
+                                slideInVertically(initialOffsetY = { it / 2 }, animationSpec = utSpring(0.84f, 380f)),
+                            exit = fadeOut(tween(170, easing = UtEasing)) +
+                                scaleOut(targetScale = 0.8f, animationSpec = tween(170, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(170, easing = UtEasing)),
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .hazeEffect(state = hazeState, style = floatingGlassStyle)
+                                    .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(18.dp))
+                                    .clickable { vm.selectSection(RailSection.SEARCH) }
+                                    .testTag("floating_search_fab"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = stringResource(R.string.cd_search),
+                                    tint = tokens.text,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+
+                        val morphVal = playerMorph.value.coerceIn(0f, 1f)
+                        val isMorphActive = morphVal > 0.004f && morphVal < 0.996f
+                        AnimatedVisibility(
+                            visible = uiState.currentTrack != null,
+                            enter = fadeIn(tween(240, easing = UtEasing)) +
+                                slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.85f, 360f)) +
+                                scaleIn(initialScale = 0.94f, animationSpec = utSpring(0.85f, 360f)),
+                            exit = fadeOut(tween(180, easing = UtEasing)) +
+                                slideOutVertically(targetOffsetY = { it }, animationSpec = tween(200, easing = UtEasing)) +
+                                scaleOut(targetScale = 0.94f, animationSpec = tween(200, easing = UtEasing)),
+                        ) {
+                            val track = uiState.currentTrack
+                            if (track != null) {
+                                val dur = uiState.durationMs.coerceAtLeast(1L)
+                                val miniGlowColors = remember(activePalette, accentColor, dynAccentSoft) {
+                                    listOf(
+                                        activePalette.primary,
+                                        activePalette.secondary,
+                                        activePalette.highlight,
+                                        activePalette.primary,
+                                    )
+                                }
+                                MiniPlayer(
+                                    track = track,
+                                    isPlaying = uiState.isPlaying,
+                                    progressFraction = (uiState.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f),
+                                    shape = settings.miniPlayerShape,
+                                    accent = accentColor,
+                                    glowColors = miniGlowColors,
+                                    hazeState = hazeState,
+                                    artworkAlpha = if (isMorphActive && isMorphArtTabActive) 0f else if (morphVal >= 0.996f) 0f else 1f,
+                                    onArtworkBoundsChanged = { if (playerMorph.value < 0.004f) miniArtRect = it },
+                                    onExpandDrag = { pulled ->
+                                        isDraggingMorph = true
+                                        val travel = miniPlayerRect.top.coerceAtLeast(1f)
+                                        morphScope.launch {
+                                            playerMorph.snapTo((pulled / travel).coerceIn(0f, 1f))
+                                        }
+                                    },
+                                    onExpandDragEnd = { velocityY ->
+                                        morphScope.launch {
+                                            val travel = miniPlayerRect.top.coerceAtLeast(1f)
+                                            val open = velocityY < -520f ||
+                                                (playerMorph.value > 0.16f && velocityY < 520f)
+                                            if (open) vm.setPlayerExpanded(true)
+                                            playerMorph.animateTo(
+                                                targetValue = if (open) 1f else 0f,
+                                                animationSpec = spring(dampingRatio = 1f, stiffness = 260f),
+                                                initialVelocity = (-velocityY / travel).coerceIn(-6f, 6f),
+                                            )
+                                            isDraggingMorph = false
+                                        }
+                                    },
+                                    onExpand = { vm.setPlayerExpanded(true) },
+                                    onTogglePlay = vm::togglePlayPause,
+                                    onNext = vm::handleNext,
+                                    onPrev = vm::handlePrev,
+                                    modifier = Modifier
+                                        .onGloballyPositioned { coords ->
+                                            val r = coords.boundsInRoot()
+                                            if (!r.isEmpty && r.width > 10f) miniPlayerRect = r
+                                        }
+                                        .graphicsLayer {
+                                            // Ride up with the card while fading out.
+                                            translationY = -miniPlayerRect.top * playerMorph.value.coerceIn(0f, 1f)
+                                            alpha = (1f - (morphVal / 0.24f)).coerceIn(0f, 1f)
+                                        },
+                                )
+                            }
+                        }
+                    }
+
+                    // Transient toast notice
+                    AnimatedVisibility(
+                        visible = !uiState.playerNotice.isNullOrBlank(),
+                        enter = fadeIn(tween(220, easing = UtEasing)) +
+                            slideInVertically(initialOffsetY = { -it }, animationSpec = utSpring(0.82f, 380f)) +
+                            scaleIn(initialScale = 0.92f, animationSpec = utSpring(0.82f, 380f)),
+                        exit = fadeOut(tween(180, easing = UtEasing)) +
+                            slideOutVertically(targetOffsetY = { -it }, animationSpec = tween(180, easing = UtEasing)) +
+                            scaleOut(targetScale = 0.94f, animationSpec = tween(180, easing = UtEasing)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 12.dp, start = 20.dp, end = 20.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xE618181F))
+                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = uiState.playerNotice.orEmpty(),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    // Shared-bounds morphing Full-screen Now Playing sheet (no design change at rest)
+                    val morphP = playerMorph.value.coerceIn(0f, 1f)
+                    val showFullPlayer = uiState.currentTrack != null && (uiState.playerExpanded || morphP > 0.004f)
+                    val isMorphFlying = morphP > 0.004f && morphP < 0.996f
+                    val rootW = rootSize.width.toFloat().coerceAtLeast(1f)
+                    val rootH = rootSize.height.toFloat().coerceAtLeast(1f)
+                    val safeMiniRect = if (!miniPlayerRect.isEmpty) {
+                        miniPlayerRect
+                    } else {
+                        val padX = with(density) { 12.dp.toPx() }
+                        val barH = with(density) { 64.dp.toPx() }
+                        val bottomPad = with(density) { 18.dp.toPx() }
+                        Rect(padX, (rootH - barH - bottomPad).coerceAtLeast(0f), (rootW - padX).coerceAtLeast(padX + 1f), (rootH - bottomPad).coerceAtLeast(1f))
+                    }
+                    val safeMiniArtRect = if (!miniArtRect.isEmpty) {
+                        miniArtRect
+                    } else {
+                        val artSz = with(density) { 44.dp.toPx() }
+                        val l = safeMiniRect.left + with(density) { 12.dp.toPx() }
+                        val t = safeMiniRect.top + (safeMiniRect.height - artSz) / 2f
+                        Rect(l, t, l + artSz, t + artSz)
+                    }
+                    val safeFullArtRect = if (!fullArtRect.isEmpty) {
+                        fullArtRect
+                    } else {
+                        val maxSz = with(density) { 310.dp.toPx() }
+                        val sz = minOf(rootW * 0.86f, maxSz)
+                        val l = (rootW - sz) / 2f
+                        val t = rootH * 0.16f
+                        Rect(l, t, l + sz, t + sz)
+                    }
+
+                    if (showFullPlayer) {
+                        val currentTrack = uiState.currentTrack
+                        val miniCornerPx = with(density) { 24.dp.toPx() }
+                        val midCornerPx = with(density) { 30.dp.toPx() }
+                        val currentContainerRect = Rect(
+                            left = lerpF(safeMiniRect.left, 0f, (morphP / 0.5f).coerceAtMost(1f)),
+                            top = lerpF(safeMiniRect.top, 0f, morphP),
+                            right = lerpF(safeMiniRect.right, rootW, (morphP / 0.5f).coerceAtMost(1f)),
+                            bottom = lerpF(safeMiniRect.bottom, rootH, (morphP / 0.3f).coerceAtMost(1f)),
+                        )
+                        val currentCornerPx = if (morphP < 0.7f) {
+                            lerpF(miniCornerPx, midCornerPx, morphP / 0.7f)
+                        } else {
+                            lerpF(midCornerPx, 0f, (morphP - 0.7f) / 0.3f)
+                        }
+                        val morphShape = MorphContainerShape(currentContainerRect, currentCornerPx)
+
+                        // Softening scrim behind the expanding card
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = (0.48f * morphP).coerceIn(0f, 0.48f) }
+                                .background(Color.Black),
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = (morphP / 0.14f).coerceIn(0f, 1f)
+                                    if (morphP < 0.998f) {
+                                        shape = morphShape
+                                        clip = true
+                                    }
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val p = playerMorph.value.coerceIn(0f, 1f)
+                                        translationY = lerpF(safeMiniRect.top, 0f, p)
+                                    },
+                            ) {
+                            NowPlayingSheet(
+                                uiState = uiState,
+                                accent = accentColor,
+                                activePalette = activePalette,
+                                onCollapse = { vm.setPlayerExpanded(false) },
+                                onTogglePlay = vm::togglePlayPause,
+                                onNext = vm::handleNext,
+                                onPrev = vm::handlePrev,
+                                onSeekFraction = vm::seekToFraction,
+                                onToggleLike = vm::toggleLike,
+                                onToggleShuffle = vm::toggleShuffle,
+                                onCycleRepeat = vm::cycleRepeat,
+                                onVolumeChange = vm::setVolume,
+                                onOpenEffects = { vm.setEffectsOpen(true) },
+                                onOpenEq = { vm.setEqOpen(true) },
+                                onAdjustLyricOffset = vm::adjustLyricOffset,
+                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                onReorderQueue = vm::reorderQueue,
+                                onRemoveFromQueue = vm::removeFromQueue,
+                                onClearQueue = vm::clearQueue,
+                                onAddTrackToPlaylist = vm::addTrackToPlaylist,
+                                onCreatePlaylist = vm::createPlaylist,
+                                onBlockTrack = vm::blockTrack,
+                                onBlockArtist = vm::blockArtist,
+                                onUpdateSettings = vm::updateSettings,
+                                spectrumProvider = vm::getSpectrumLevels,
+                                onUpdateEq = vm::updateEq,
+                                externalMorphMode = true,
+                                hideArtworkDuringMorph = isMorphFlying && isMorphArtTabActive,
+                                morphContentAlphaProvider = { ((playerMorph.value - 0.04f) / 0.30f).coerceIn(0f, 1f) },
+                                onArtworkBoundsChanged = {
+                                    val shift = lerpF(safeMiniRect.top, 0f, playerMorph.value.coerceIn(0f, 1f))
+                                    fullArtRect = it.translate(0f, -shift)
+                                },
+                                onArtTabActiveChanged = { isMorphArtTabActive = it },
+                                onMorphDragFraction = { frac ->
+                                    isDraggingMorph = true
+                                    morphScope.launch {
+                                        playerMorph.snapTo((1f - frac).coerceIn(0.02f, 1f))
+                                    }
+                                },
+                                onMorphDragEnd = { frac, velocityY ->
+                                    val shouldCollapse = frac > 0.16f || velocityY > 900f
+                                    morphScope.launch {
+                                        if (shouldCollapse) {
+                                            vm.setPlayerExpanded(false)
+                                            playerMorph.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+                                                initialVelocity = -(velocityY / rootH).coerceIn(0f, 6f),
+                                            )
+                                        } else {
+                                            playerMorph.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                                            )
+                                        }
+                                        isDraggingMorph = false
+                                    }
+                                },
+                            )
+                            }
+                        }
+
+                        // Floating shared artwork gliding between mini player pill and full player center
+                        if (isMorphFlying && isMorphArtTabActive && currentTrack != null) {
+                            val artLeft = lerpF(safeMiniArtRect.left, safeFullArtRect.left, morphP)
+                            val artTop = currentContainerRect.top +
+                                lerpF(safeMiniArtRect.top - safeMiniRect.top, safeFullArtRect.top, morphP)
+                            val artW = lerpF(safeMiniArtRect.width, safeFullArtRect.width, morphP).coerceAtLeast(1f)
+                            val artH = lerpF(safeMiniArtRect.height, safeFullArtRect.height, morphP).coerceAtLeast(1f)
+                            val miniArtCornerPx = with(density) {
+                                if (settings.miniPlayerShape == MiniPlayerShape.CIRCULAR) 22.dp.toPx() else 12.dp.toPx()
+                            }
+                            val fullArtCornerPx = with(density) { 24.dp.toPx() }
+                            val artCornerDp = with(density) { lerpF(miniArtCornerPx, fullArtCornerPx, morphP).toDp() }
+                            TrackArtwork(
+                                track = currentTrack,
+                                isPlaying = false,
+                                iconSize = with(density) { lerpF(18.dp.toPx(), 56.dp.toPx(), morphP).toDp() },
+                                modifier = Modifier
+                                    .layout { measurable, _ ->
+                                        val w = artW.roundToInt().coerceAtLeast(1)
+                                        val h = artH.roundToInt().coerceAtLeast(1)
+                                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                                        layout(w, h) {
+                                            placeable.placeRelative(artLeft.roundToInt(), artTop.roundToInt())
+                                        }
+                                    }
+                                    .clip(RoundedCornerShape(artCornerDp))
+                                    .graphicsLayer {
+                                        alpha = 1f
+                                    },
+                            )
+                        }
+                    }
+
+                    // Modals with smooth scrim fade + spring scale/slide enter & exit
+                    AnimatedModalOverlay(
+                        visible = uiState.effectsOpen,
+                        onDismiss = { vm.setEffectsOpen(false) },
+                    ) {
+                        val isLocked = uiState.currentTrack?.id?.let { uiState.store.trackFx.containsKey(it) } == true
+                        AudioEffectsModal(
+                            fx = uiState.activeFx,
+                            isLockedToSong = isLocked,
+                            chainAcrossQueue = settings.audioFxChain,
+                            accent = accentColor,
+                            onUpdateFx = vm::updateFx,
+                            onToggleLock = vm::toggleFxLock,
+                            onToggleChain = { vm.updateSettings { it.copy(audioFxChain = !it.audioFxChain) } },
+                            onOpenEqualizer = { vm.setEqOpen(true) },
+                            onDismiss = { vm.setEffectsOpen(false) },
+                        )
+                    }
+
+                    AnimatedModalOverlay(
+                        visible = uiState.eqOpen,
+                        onDismiss = { vm.setEqOpen(false) },
+                    ) {
+                        EqualizerModal(
+                            eq = uiState.store.eq,
+                            isPlaying = uiState.isPlaying,
+                            spectrumProvider = vm::getSpectrumLevels,
+                            accent = accentColor,
+                            onUpdateEq = vm::updateEq,
+                            onDismiss = { vm.setEqOpen(false) },
+                        )
+                    }
+
+                    AnimatedModalOverlay(
+                        visible = uiState.selectedPlaylist != null,
+                        onDismiss = vm::closePlaylist,
+                    ) {
+                        lastSelectedPlaylist?.let { pl ->
+                            PlaylistModal(
+                                playlist = pl,
+                                tracks = uiState.playlistModalTracks,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                likedTrackIds = likedSet,
+                                accent = accentColor,
+                                onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                                onPlayAll = { vm.playPlaylist(pl) },
+                                onToggleLike = vm::toggleLike,
+                                onDismiss = vm::closePlaylist,
+                            )
+                        }
+                    }
+
+                    AnimatedModalOverlay(
+                        visible = uiState.ytmBrowseOpen && !uiState.ytmBrowseIsArtist,
+                        onDismiss = { vm.closeYtmBrowse() },
+                    ) {
+                        YtmBrowseModal(
+                            detail = uiState.ytmBrowseDetail,
+                            isLoading = uiState.ytmBrowseLoading,
+                            errorMessage = uiState.ytmBrowseError,
+                            currentTrackId = uiState.currentTrack?.id,
+                            isPlaying = uiState.isPlaying,
+                            likedTrackIds = likedSet,
+                            accent = accentColor,
+                            onPlayTrack = { t, q -> vm.playTrack(t, q) },
+                            onOpenAlbum = vm::openYtmBrowse,
+                            onToggleLike = vm::toggleLike,
+                            onDismiss = { vm.closeYtmBrowse() },
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = uiState.ytmSignInOpen,
+                        enter = slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.88f, 320f)) + fadeIn(tween(220)),
+                        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220)) + fadeOut(tween(180)),
+                    ) {
+                        YtmSignInDialog(
+                            accent = accentColor,
+                            isVerifying = uiState.ytmAuthStatus is YtmAuthStatus.Checking,
+                            errorMessage = uiState.ytmSignInError,
+                            onCaptureSession = vm::completeYtmSignIn,
+                            onDismiss = vm::closeYtmSignIn,
+                        )
+                    }
+                }
+    }
+}
+
+private fun lerpF(start: Float, stop: Float, fraction: Float): Float =
+    start + (stop - start) * fraction
+
+private class MorphContainerShape(
+    private val rect: Rect,
+    private val cornerPx: Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline = Outline.Rounded(
+        RoundRect(
+            left = rect.left,
+            top = rect.top,
+            right = rect.right,
+            bottom = rect.bottom,
+            cornerRadius = CornerRadius(cornerPx, cornerPx),
+        ),
+    )
+}
+
