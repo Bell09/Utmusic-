@@ -26,7 +26,6 @@ class UsicStorage(private val context: Context) {
             val prefs = context.usicDataStore.data.first()
             val raw = prefs[stateKey] ?: return StoredState()
             val migrated = raw
-                .replace("\"appFont\":\"ALLO\"", "\"appFont\":\"SAIL\"")
                 .replace("\"appFont\":\"CLASSIC\"", "\"appFont\":\"SYSTEM\"")
                 .replace(
                     Regex("\"appFont\":\"(LIBRA_SANS|TAN_PEARL|DREAM_AVENUE|KUGILE|OLEAGIE|AFRA|ARSENICA|FRUNCHY_SAGE)\""),

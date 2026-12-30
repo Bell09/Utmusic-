@@ -95,6 +95,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.usic.player.model.AppFont
 import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.NavTab
 import com.usic.player.model.RailSection
@@ -115,6 +116,7 @@ import com.usic.player.ui.modals.PlaylistModal
 import com.usic.player.ui.modals.YtmBrowseModal
 import com.usic.player.ui.modals.YtmSignInDialog
 import com.usic.player.ui.screens.ArtistScreen
+import com.usic.player.ui.screens.CustomizeFontScreen
 import com.usic.player.ui.screens.ExploreScreen
 import com.usic.player.ui.screens.HomeScreen
 import com.usic.player.ui.screens.LibraryScreen
@@ -435,7 +437,16 @@ private fun UsicApp(
         }
     }
 
-    UsicTheme(tokens = tokens, appFont = settings.appFont, fontScale = settings.fontScale) {
+    var showCustomizeFont by remember { mutableStateOf(false) }
+
+    UsicTheme(
+        tokens = tokens,
+        appFont = settings.appFont,
+        fontScale = settings.fontScale,
+        fontWeightOffset = settings.fontWeightOffset,
+        fontRoundness = settings.fontRoundness,
+        fontOpticalSize = settings.fontOpticalSize,
+    ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -626,6 +637,7 @@ private fun UsicApp(
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                             }
                                         },
+                                        onOpenCustomizeFont = { showCustomizeFont = true },
                                     )
                                 }
                                 }
@@ -1094,6 +1106,32 @@ private fun UsicApp(
                             onOpenAlbum = vm::openYtmBrowse,
                             onToggleLike = vm::toggleLike,
                             onDismiss = { vm.closeYtmBrowse() },
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showCustomizeFont,
+                        enter = slideInVertically(initialOffsetY = { it }, animationSpec = utSpring(0.88f, 320f)) + fadeIn(tween(220)),
+                        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(220)) + fadeOut(tween(180)),
+                    ) {
+                        CustomizeFontScreen(
+                            uiState = uiState,
+                            initialWeightOffset = settings.fontWeightOffset,
+                            initialRoundness = settings.fontRoundness,
+                            initialOpticalSize = settings.fontOpticalSize,
+                            accent = accentColor,
+                            onSave = { weightOffset, roundness, opticalSize ->
+                                vm.updateSettings {
+                                    it.copy(
+                                        appFont = AppFont.ALLO,
+                                        fontWeightOffset = weightOffset,
+                                        fontRoundness = roundness,
+                                        fontOpticalSize = opticalSize,
+                                    )
+                                }
+                                showCustomizeFont = false
+                            },
+                            onBack = { showCustomizeFont = false },
                         )
                     }
 

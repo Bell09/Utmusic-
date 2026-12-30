@@ -27,6 +27,7 @@ enum class QuickThemeId { DEFAULT, APPLE, GOOGLE, CUSTOM }
 
 @Serializable
 enum class AppFont(val label: String) {
+    ALLO("Allo"),
     LUXURY_CORMORANT("Cormorant Garamond · Luxury"),
     LUXURY_CINZEL("Cinzel · Luxury"),
     LUXURY_PLAYFAIR("Playfair Display · Luxury"),
@@ -240,8 +241,11 @@ data class AppSettingsState(
     val progressBarStyle: ProgressBarStyle = ProgressBarStyle.GLOW,
     val miniPlayerShape: MiniPlayerShape = MiniPlayerShape.SQUARED,
     val dialTileStyle: DialTileStyle = DialTileStyle.EDGE,
-    val appFont: AppFont = AppFont.LUXURY_CORMORANT,
+    val appFont: AppFont = AppFont.ALLO,
     val fontScale: Float = 1.0f,
+    val fontWeightOffset: Int = 0,
+    val fontRoundness: Int = 50,
+    val fontOpticalSize: Int = 21,
     val accentColor: String = "#fa2d48",
     val ambientBackground: Boolean = true,
     val ambientFollowsArtwork: Boolean = true,

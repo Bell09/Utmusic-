@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,14 +70,14 @@ fun VerticalNavRail(
 
     Column(
         modifier = modifier
-            .width(34.dp)
+            .width(38.dp)
             .fillMaxHeight()
             .padding(top = 10.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
-                .width(34.dp)
+                .width(38.dp)
                 .height(48.dp)
                 .tapScale(pressedScale = 0.84f)
                 .drawBehind {
@@ -145,8 +147,8 @@ fun VerticalNavRail(
 
                 Box(
                     modifier = Modifier
-                        .width(34.dp)
-                        .height(56.dp)
+                        .width(38.dp)
+                        .heightIn(min = 64.dp)
                         .tapScale(pressedScale = 0.86f)
                         .drawBehind {
                             if (active) {
@@ -193,15 +195,17 @@ fun VerticalLabel(
     fontWeight: FontWeight,
     modifier: Modifier = Modifier,
     shadow: Shadow? = null,
+    fontFamily: FontFamily? = null,
 ) {
     Text(
         text = text,
         style = TextStyle(
             color = color,
-            fontSize = 12.5.sp,
+            fontSize = 14.5.sp,
             fontWeight = fontWeight,
-            letterSpacing = 0.2.sp,
+            letterSpacing = 0.25.sp,
             shadow = shadow,
+            fontFamily = fontFamily,
         ),
         maxLines = 1,
         modifier = modifier
@@ -210,7 +214,7 @@ fun VerticalLabel(
                     constraints.copy(
                         minWidth = 0,
                         minHeight = 0,
-                        maxWidth = constraints.maxHeight.coerceAtLeast(160),
+                        maxWidth = constraints.maxHeight.coerceAtLeast(240),
                         maxHeight = constraints.maxWidth.coerceAtLeast(48),
                     ),
                 )

@@ -14,9 +14,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -37,15 +39,29 @@ val SFProDisplayFontFamily by lazy {
     )
 }
 
-val AlloFontFamily by lazy {
-    FontFamily(
-        Font(R.font.allo_variable, FontWeight.Normal),
-        Font(R.font.allo_variable, FontWeight.Medium),
-        Font(R.font.allo_variable, FontWeight.SemiBold),
-        Font(R.font.allo_variable, FontWeight.Bold),
-        Font(R.font.metropolis_extrabold, FontWeight.ExtraBold),
+@OptIn(ExperimentalTextApi::class)
+fun createAlloFontFamily(
+    weightOffset: Int = 0,
+    roundness: Int = 50,
+    opticalSize: Int = 21,
+): FontFamily {
+    val rond = roundness.coerceIn(0, 100).toFloat()
+    val opsz = opticalSize.coerceIn(9, 32).toFloat()
+    fun variation(baseWeight: Int) = FontVariation.Settings(
+        FontVariation.weight((baseWeight + weightOffset).coerceIn(100, 900)),
+        FontVariation.Setting("ROND", rond),
+        FontVariation.Setting("opsz", opsz),
+    )
+    return FontFamily(
+        Font(R.font.allo_variable, FontWeight.Normal, variationSettings = variation(400)),
+        Font(R.font.allo_variable, FontWeight.Medium, variationSettings = variation(500)),
+        Font(R.font.allo_variable, FontWeight.SemiBold, variationSettings = variation(600)),
+        Font(R.font.allo_variable, FontWeight.Bold, variationSettings = variation(700)),
+        Font(R.font.allo_variable, FontWeight.ExtraBold, variationSettings = variation(800)),
     )
 }
+
+val AlloFontFamily by lazy { createAlloFontFamily() }
 
 val MetropolisExtraBold by lazy {
     FontFamily(
@@ -64,8 +80,10 @@ private fun singleFileFontFamily(resId: Int): FontFamily = FontFamily(
 val SailFontFamily by lazy { singleFileFontFamily(R.font.sail) }
 
 private val fontFamilyCache = ConcurrentHashMap<AppFont, FontFamily>()
+private val alloVariationCache = ConcurrentHashMap<Long, FontFamily>()
 
 private fun createFontFamily(appFont: AppFont): FontFamily = when (appFont) {
+    AppFont.ALLO -> AlloFontFamily
     AppFont.LUXURY_CORMORANT -> singleFileFontFamily(R.font.cormorant_garamond)
     AppFont.LUXURY_CINZEL -> singleFileFontFamily(R.font.cinzel)
     AppFont.LUXURY_PLAYFAIR -> singleFileFontFamily(R.font.playfair_display)
@@ -128,11 +146,31 @@ private fun createFontFamily(appFont: AppFont): FontFamily = when (appFont) {
     AppFont.UF_THEDOUGH -> singleFileFontFamily(R.font.uf_thedough)
 }
 
-fun fontFamilyFor(appFont: AppFont): FontFamily =
-    fontFamilyCache.getOrPut(appFont) { createFontFamily(appFont) }
+fun fontFamilyFor(
+    appFont: AppFont,
+    weightOffset: Int = 0,
+    roundness: Int = 50,
+    opticalSize: Int = 21,
+): FontFamily {
+    if (appFont == AppFont.ALLO) {
+        val w = weightOffset.coerceIn(-300, 300)
+        val r = roundness.coerceIn(0, 100)
+        val o = opticalSize.coerceIn(9, 32)
+        if (w == 0 && r == 50 && o == 21) return AlloFontFamily
+        val key = ((w.toLong() + 1000L) shl 20) or ((r.toLong() and 0xFFL) shl 8) or (o.toLong() and 0xFFL)
+        if (alloVariationCache.size > 96) alloVariationCache.clear()
+        return alloVariationCache.getOrPut(key) { createAlloFontFamily(w, r, o) }
+    }
+    return fontFamilyCache.getOrPut(appFont) { createFontFamily(appFont) }
+}
 
-fun buildUsicTypography(appFont: AppFont): Typography {
-    val family = fontFamilyFor(appFont)
+fun buildUsicTypography(
+    appFont: AppFont,
+    weightOffset: Int = 0,
+    roundness: Int = 50,
+    opticalSize: Int = 21,
+): Typography {
+    val family = fontFamilyFor(appFont, weightOffset, roundness, opticalSize)
     val displayTracking = if (appFont != AppFont.SYSTEM) 0.sp else (-0.4).sp
     return Typography(
         displayLarge = TextStyle(fontFamily = family, fontWeight = FontWeight.ExtraBold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = displayTracking),
@@ -199,8 +237,11 @@ val LocalUsicTokens = staticCompositionLocalOf { UsicTokens() }
 @Composable
 fun UsicTheme(
     tokens: UsicTokens,
-    appFont: AppFont = AppFont.LUXURY_CORMORANT,
+    appFont: AppFont = AppFont.ALLO,
     fontScale: Float = 1.0f,
+    fontWeightOffset: Int = 0,
+    fontRoundness: Int = 50,
+    fontOpticalSize: Int = 21,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (tokens.isLight) {
@@ -248,7 +289,12 @@ fun UsicTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildUsicTypography(appFont),
+            typography = buildUsicTypography(
+                appFont = appFont,
+                weightOffset = fontWeightOffset,
+                roundness = fontRoundness,
+                opticalSize = fontOpticalSize,
+            ),
             shapes = UsicShapes,
             content = content,
         )

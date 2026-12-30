@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -166,6 +168,7 @@ fun SettingsScreen(
     onClearBlockedContent: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onOpenUrl: (String) -> Unit = {},
+    onOpenCustomizeFont: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
@@ -186,14 +189,14 @@ fun SettingsScreen(
         // Dedicated vertical left settings rail
         Column(
             modifier = Modifier
-                .width(34.dp)
+                .width(38.dp)
                 .fillMaxHeight()
                 .padding(top = 6.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
                 modifier = Modifier
-                    .width(34.dp)
+                    .width(38.dp)
                     .height(48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onBack() }
@@ -223,8 +226,8 @@ fun SettingsScreen(
                     )
                     Box(
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(68.dp)
+                            .width(38.dp)
+                            .heightIn(min = 74.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { section = sec }
                             .testTag("settings_sec_${sec.name.lowercase()}"),
@@ -625,7 +628,12 @@ fun SettingsScreen(
                                         color = accent,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        fontFamily = fontFamilyFor(font),
+                                        fontFamily = fontFamilyFor(
+                                            font,
+                                            settings.fontWeightOffset,
+                                            settings.fontRoundness,
+                                            settings.fontOpticalSize,
+                                        ),
                                     )
                                 }
                             },
@@ -697,7 +705,12 @@ fun SettingsScreen(
                                 animationSpec = UtColorTween,
                                 label = "font_opt_${font.name}",
                             )
-                            val sampleFamily = fontFamilyFor(font)
+                            val sampleFamily = fontFamilyFor(
+                                font,
+                                settings.fontWeightOffset,
+                                settings.fontRoundness,
+                                settings.fontOpticalSize,
+                            )
                             Row(
                                 modifier = Modifier
                                     .animateItem()
@@ -738,6 +751,27 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+
+                    item {
+                        SettingsActionRow(
+                            title = "Customize font",
+                            subtitle = if (settings.appFont == AppFont.ALLO) {
+                                "Weight ${settings.fontWeightOffset} · Roundness ${settings.fontRoundness} · Optical ${settings.fontOpticalSize}"
+                            } else {
+                                "Tune Allo weight, roundness & optical size"
+                            },
+                            trailing = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Customize font",
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            onClick = onOpenCustomizeFont,
+                            testTag = "settings_customize_font_button",
+                        )
                     }
 
                     item {
