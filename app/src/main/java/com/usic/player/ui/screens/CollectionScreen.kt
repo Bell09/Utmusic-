@@ -89,6 +89,11 @@ import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.components.utSpring
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 private enum class CollectionSection(val label: String) {
     OVERVIEW("Overview"),
@@ -140,14 +145,27 @@ fun CollectionScreen(
     val displayTitle = title.takeIf { it.isNotBlank() } ?: kindLabel
     val bottomClearance = if (hasMiniPlayer) 104.dp else 28.dp
     val fabBottomPadding = if (hasMiniPlayer) 90.dp else 20.dp
-    val pillColor = remember(tokens.glassPillBg, accent, isDark) {
-        if (isDark) lerp(Color(0xFF1E2936), accent, 0.16f)
-        else lerp(tokens.glassPillBg, accent, 0.12f)
+    val hazeState = rememberHazeState()
+    val floatingGlassStyle = remember(isDark) {
+        HazeStyle(
+            backgroundColor = Color.Transparent,
+            tint = HazeTint(if (!isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)),
+            blurRadius = 6.dp,
+            noiseFactor = 0.02f,
+            fallbackTint = HazeTint(if (!isDark) Color.White.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.42f)),
+        )
+    }
+    val pillColor = remember(isDark) {
+        if (isDark) Color.Black.copy(alpha = 0.20f)
+        else Color.White.copy(alpha = 0.28f)
     }
     val playPillColor = remember(accent, isDark) {
-        if (isDark) lerp(accent, Color(0xFF111827), 0.18f)
-        else accent
+        accent.copy(alpha = if (isDark) 0.28f else 0.22f)
     }
+    val playPillBorder = remember(accent, isDark) {
+        lerp(accent, Color.White, if (isDark) 0.26f else 0.10f).copy(alpha = 0.65f)
+    }
+    val playPillContent = if (isDark) Color.White else tokens.textHeading
     val allDownloaded = remember(tracks, downloadedTrackIds) {
         tracks.isNotEmpty() && tracks.all { it.id in downloadedTrackIds }
     }
@@ -159,20 +177,25 @@ fun CollectionScreen(
             .background(tokens.bg)
             .testTag("collection_screen"),
     ) {
-        AmbientBackdrop(
-            enabled = ambientBackgroundEnabled,
-            artworkUrl = artworkUrl,
-            primaryColorHex = accentHex,
-            secondaryColorHex = accentSecondaryHex,
-            isDark = isDark,
-            motion = backgroundMotion,
-        )
-
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .hazeSource(state = hazeState),
         ) {
+            AmbientBackdrop(
+                enabled = ambientBackgroundEnabled,
+                artworkUrl = artworkUrl,
+                primaryColorHex = accentHex,
+                secondaryColorHex = accentSecondaryHex,
+                isDark = isDark,
+                motion = backgroundMotion,
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
             // Top bar: back chevron on left, large glowing right-aligned title
             Row(
                 modifier = Modifier
@@ -231,6 +254,7 @@ fun CollectionScreen(
                             .tapScale(pressedScale = 0.94f)
                             .clip(RoundedCornerShape(50))
                             .background(playPillColor)
+                            .border(1.dp, playPillBorder, RoundedCornerShape(50))
                             .clickable(enabled = tracks.isNotEmpty()) { onPlayAll(tracks) }
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                             .testTag("collection_play_button"),
@@ -243,12 +267,12 @@ fun CollectionScreen(
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = tokens.textOnAccent,
+                                tint = playPillContent,
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = "Play",
-                                color = tokens.textOnAccent,
+                                color = playPillContent,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -261,7 +285,7 @@ fun CollectionScreen(
                             .tapScale(pressedScale = 0.94f)
                             .clip(RoundedCornerShape(50))
                             .background(pillColor)
-                            .border(1.dp, tokens.glassPillBorder.copy(alpha = 0.55f), RoundedCornerShape(50))
+                            .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(50))
                             .clickable(enabled = tracks.isNotEmpty()) { onShuffleTracks(tracks) }
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                             .testTag("collection_shuffle_button"),
@@ -425,6 +449,7 @@ fun CollectionScreen(
                 }
             }
         }
+        }
 
         // Bottom-right rounded-square Radio FAB (above MiniPlayer)
         if (tracks.isNotEmpty()) {
@@ -434,11 +459,10 @@ fun CollectionScreen(
                     .navigationBarsPadding()
                     .padding(end = 16.dp, bottom = fabBottomPadding)
                     .size(56.dp)
-                    .shadow(10.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.45f))
                     .tapScale(pressedScale = 0.90f)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(pillColor)
-                    .border(1.dp, tokens.glassPillBorder.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .hazeEffect(state = hazeState, style = floatingGlassStyle)
+                    .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(18.dp))
                     .clickable(enabled = !radioLoading) { onStartRadio() }
                     .testTag("collection_radio_fab"),
                 contentAlignment = Alignment.Center,
@@ -927,6 +951,8 @@ private fun CollectionInfoContent(
     onOpenRelease: (String) -> Unit,
 ) {
     val tokens = LocalUsicTokens.current
+    val glassCardBg = if (tokens.isLight) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.20f)
+    val glassCardBorder = tokens.glassPillBorder.copy(alpha = 0.55f)
     val durationLabel = remember(totalDurationMs) { formatCollectionDuration(totalDurationMs) }
     val artistHint = remember(subtitle, tracks) { extractPrimaryArtistHint(subtitle, tracks) }
 
@@ -950,8 +976,8 @@ private fun CollectionInfoContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(tokens.cardBg)
-                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                        .background(glassCardBg)
+                        .border(1.dp, glassCardBorder, RoundedCornerShape(14.dp))
                         .then(
                             if (onOpenArtist != null && artistHint.isNotBlank()) {
                                 Modifier.clickable { onOpenArtist(artistHint) }
@@ -999,8 +1025,8 @@ private fun CollectionInfoContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(tokens.cardBg)
-                        .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+                        .background(glassCardBg)
+                        .border(1.dp, glassCardBorder, RoundedCornerShape(14.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1079,11 +1105,13 @@ private fun CollectionStatPill(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
+    val glassCardBg = if (tokens.isLight) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.20f)
+    val glassCardBorder = tokens.glassPillBorder.copy(alpha = 0.55f)
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(tokens.cardBg)
-            .border(1.dp, tokens.cardBorder, RoundedCornerShape(14.dp))
+            .background(glassCardBg)
+            .border(1.dp, glassCardBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

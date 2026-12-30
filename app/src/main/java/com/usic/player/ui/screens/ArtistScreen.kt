@@ -85,6 +85,11 @@ import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.components.utSpring
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 private enum class ArtistSection(val label: String) {
     OVERVIEW("Overview"),
@@ -131,9 +136,19 @@ fun ArtistScreen(
     }
     val bottomClearance = if (hasMiniPlayer) 104.dp else 28.dp
     val fabBottomPadding = if (hasMiniPlayer) 90.dp else 20.dp
-    val pillColor = remember(tokens.glassPillBg, accent, isDark) {
-        if (isDark) lerp(Color(0xFF1E2936), accent, 0.16f)
-        else lerp(tokens.glassPillBg, accent, 0.12f)
+    val hazeState = rememberHazeState()
+    val floatingGlassStyle = remember(isDark) {
+        HazeStyle(
+            backgroundColor = Color.Transparent,
+            tint = HazeTint(if (!isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)),
+            blurRadius = 6.dp,
+            noiseFactor = 0.02f,
+            fallbackTint = HazeTint(if (!isDark) Color.White.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.42f)),
+        )
+    }
+    val pillColor = remember(isDark) {
+        if (isDark) Color.Black.copy(alpha = 0.20f)
+        else Color.White.copy(alpha = 0.28f)
     }
 
     Box(
@@ -142,20 +157,25 @@ fun ArtistScreen(
             .background(tokens.bg)
             .testTag("artist_screen"),
     ) {
-        AmbientBackdrop(
-            enabled = ambientBackgroundEnabled,
-            artworkUrl = detail?.artworkUrl,
-            primaryColorHex = "#6366f1",
-            secondaryColorHex = "#1e3a5f",
-            isDark = isDark,
-            motion = backgroundMotion,
-        )
-
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .hazeSource(state = hazeState),
         ) {
+            AmbientBackdrop(
+                enabled = ambientBackgroundEnabled,
+                artworkUrl = detail?.artworkUrl,
+                primaryColorHex = "#6366f1",
+                secondaryColorHex = "#1e3a5f",
+                isDark = isDark,
+                motion = backgroundMotion,
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
             // Top bar: back chevron on left, large right-aligned artist name
             Row(
                 modifier = Modifier
@@ -210,7 +230,7 @@ fun ArtistScreen(
                         .tapScale(pressedScale = 0.94f)
                         .clip(RoundedCornerShape(50))
                         .background(pillColor)
-                        .border(1.dp, tokens.glassPillBorder.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(50))
                         .clickable(enabled = allArtistTracks.isNotEmpty()) {
                             onShuffleTracks(allArtistTracks)
                         }
@@ -370,6 +390,7 @@ fun ArtistScreen(
                 }
             }
         }
+        }
 
         // Bottom-right rounded-square Radio FAB (above MiniPlayer)
         Box(
@@ -378,11 +399,10 @@ fun ArtistScreen(
                 .navigationBarsPadding()
                 .padding(end = 16.dp, bottom = fabBottomPadding)
                 .size(56.dp)
-                .shadow(10.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.45f))
                 .tapScale(pressedScale = 0.90f)
                 .clip(RoundedCornerShape(18.dp))
-                .background(pillColor)
-                .border(1.dp, tokens.glassPillBorder.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                .hazeEffect(state = hazeState, style = floatingGlassStyle)
+                .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(18.dp))
                 .clickable(enabled = !radioLoading) { onStartRadio() }
                 .testTag("artist_radio_fab"),
             contentAlignment = Alignment.Center,

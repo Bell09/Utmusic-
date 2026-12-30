@@ -31,6 +31,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -106,6 +107,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -675,14 +677,25 @@ fun NowPlayingSheet(
                                     modifier = Modifier.size(24.dp),
                                 )
                             }
+                            val glassMenuItemColors = MenuDefaults.itemColors(
+                                textColor = Color.White,
+                                leadingIconColor = Color.White.copy(alpha = 0.86f),
+                                trailingIconColor = Color.White.copy(alpha = 0.86f),
+                            )
                             DropdownMenu(
                                 expanded = showMoreMenu,
                                 onDismissRequest = { showMoreMenu = false },
+                                shape = RoundedCornerShape(18.dp),
+                                containerColor = Color.Black.copy(alpha = 0.44f),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
                                 modifier = Modifier.width(220.dp),
                             ) {
                                 DropdownMenuItem(
                                     text = { Text(if (innerTab == NowPlayingTab.LYRICS) "Show artwork" else "Synced lyrics") },
                                     leadingIcon = { Icon(Icons.Rounded.Lyrics, null) },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         showMoreMenu = false
                                         innerTab = if (innerTab == NowPlayingTab.LYRICS) NowPlayingTab.ART else NowPlayingTab.LYRICS
@@ -690,7 +703,14 @@ fun NowPlayingSheet(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(if (uiState.shuffle) "Shuffle: On" else "Shuffle: Off") },
-                                    leadingIcon = { Icon(Icons.Rounded.Shuffle, null, tint = if (uiState.shuffle) accent else Color.Unspecified) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.Shuffle,
+                                            null,
+                                            tint = if (uiState.shuffle) accent else Color.White.copy(alpha = 0.86f),
+                                        )
+                                    },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         onToggleShuffle()
                                         showMoreMenu = false
@@ -709,9 +729,10 @@ fun NowPlayingSheet(
                                         Icon(
                                             imageVector = if (uiState.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                             contentDescription = null,
-                                            tint = if (uiState.repeat != RepeatMode.OFF) accent else Color.Unspecified,
+                                            tint = if (uiState.repeat != RepeatMode.OFF) accent else Color.White.copy(alpha = 0.86f),
                                         )
                                     },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         onCycleRepeat()
                                         showMoreMenu = false
@@ -720,6 +741,7 @@ fun NowPlayingSheet(
                                 DropdownMenuItem(
                                     text = { Text("Audio effects") },
                                     leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null) },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         showMoreMenu = false
                                         onOpenEffects()
@@ -728,6 +750,7 @@ fun NowPlayingSheet(
                                 DropdownMenuItem(
                                     text = { Text("Equalizer") },
                                     leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         showMoreMenu = false
                                         innerTab = NowPlayingTab.ART
@@ -743,9 +766,10 @@ fun NowPlayingSheet(
                                         Icon(
                                             Icons.Rounded.GraphicEq,
                                             null,
-                                            tint = if (uiState.store.settings.crossfadeMs > 0) accent else Color.Unspecified,
+                                            tint = if (uiState.store.settings.crossfadeMs > 0) accent else Color.White.copy(alpha = 0.86f),
                                         )
                                     },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         val curMs = uiState.store.settings.crossfadeMs
                                         val idx = CROSSFADE_PRESETS_MS.indexOfFirst { it >= curMs }
@@ -762,6 +786,7 @@ fun NowPlayingSheet(
                                 DropdownMenuItem(
                                     text = { Text("Block this track") },
                                     leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         showMoreMenu = false
                                         onBlockTrack(track.id)
@@ -771,6 +796,7 @@ fun NowPlayingSheet(
                                 DropdownMenuItem(
                                     text = { Text("Block artist") },
                                     leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                    colors = glassMenuItemColors,
                                     onClick = {
                                         showMoreMenu = false
                                         onBlockArtist(track.artist)
@@ -789,13 +815,18 @@ fun NowPlayingSheet(
                                         Icon(
                                             imageVector = if (uiState.volume <= 0.01f) Icons.AutoMirrored.Rounded.VolumeMute else Icons.AutoMirrored.Rounded.VolumeUp,
                                             contentDescription = "Toggle mute",
+                                            tint = Color.White.copy(alpha = 0.86f),
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }
                                     Slider(
                                         value = uiState.volume,
                                         onValueChange = onVolumeChange,
-                                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = accent,
+                                            activeTrackColor = accent,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+                                        ),
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -1289,14 +1320,24 @@ fun NowPlayingSheet(
                                         )
                                     }
 
+                                    val glassPlaylistMenuItemColors = MenuDefaults.itemColors(
+                                        textColor = Color.White,
+                                        leadingIconColor = Color.White.copy(alpha = 0.86f),
+                                    )
                                     DropdownMenu(
                                         expanded = showAddPlaylistMenu,
                                         onDismissRequest = { showAddPlaylistMenu = false },
+                                        shape = RoundedCornerShape(18.dp),
+                                        containerColor = Color.Black.copy(alpha = 0.44f),
+                                        tonalElevation = 0.dp,
+                                        shadowElevation = 0.dp,
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
                                         modifier = Modifier.width(210.dp),
                                     ) {
                                         DropdownMenuItem(
                                             text = { Text("New playlist", fontWeight = FontWeight.SemiBold, color = accent) },
                                             leadingIcon = { Icon(Icons.Rounded.Add, null, tint = accent) },
+                                            colors = glassPlaylistMenuItemColors,
                                             onClick = {
                                                 showAddPlaylistMenu = false
                                                 newPlaylistName = ""
@@ -1310,6 +1351,7 @@ fun NowPlayingSheet(
                                                 leadingIcon = {
                                                     if (alreadyIn) Icon(Icons.Rounded.Check, null, tint = accent)
                                                 },
+                                                colors = glassPlaylistMenuItemColors,
                                                 onClick = {
                                                     showAddPlaylistMenu = false
                                                     if (!alreadyIn) onAddTrackToPlaylist(pl.id, track.id)

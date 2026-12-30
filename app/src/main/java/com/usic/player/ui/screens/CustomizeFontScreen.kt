@@ -105,6 +105,11 @@ import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.fontFamilyFor
 import com.usic.player.viewmodel.UsicUiState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -147,12 +152,18 @@ fun CustomizeFontScreen(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val pagerScope = rememberCoroutineScope()
 
-    val topPillBg = if (tokens.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.10f)
-    val controlsCardBg = if (tokens.isLight) {
-        tokens.surface.copy(alpha = 0.90f)
-    } else {
-        lerp(tokens.surface, tokens.surfaceVariant, 0.35f).copy(alpha = 0.86f)
+    val hazeState = rememberHazeState()
+    val panelGlassStyle = remember(tokens.isLight) {
+        HazeStyle(
+            backgroundColor = Color.Transparent,
+            tint = HazeTint(if (tokens.isLight) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.22f)),
+            blurRadius = 8.dp,
+            noiseFactor = 0.02f,
+            fallbackTint = HazeTint(if (tokens.isLight) Color.White.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.42f)),
+        )
     }
+    val topPillBg = if (tokens.isLight) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.22f)
+    val actionGlassBg = if (tokens.isLight) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.20f)
 
     Box(
         modifier = modifier
@@ -242,20 +253,22 @@ fun CustomizeFontScreen(
             ) {
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState),
                 ) { page ->
                     when (page) {
                         0 -> HomePreviewPage(
                             uiState = uiState,
                             accent = accent,
                             fontFamily = previewFamily,
-                            bottomSpacer = if (showPanel) 320.dp else 24.dp,
+                            bottomSpacer = if (showPanel) 225.dp else 24.dp,
                         )
                         1 -> HomePlaylistsPreviewPage(
                             uiState = uiState,
                             accent = accent,
                             fontFamily = previewFamily,
-                            bottomSpacer = if (showPanel) 320.dp else 24.dp,
+                            bottomSpacer = if (showPanel) 225.dp else 24.dp,
                         )
                         else -> SpecimenPreviewPage(
                             fontFamily = previewFamily,
@@ -277,7 +290,7 @@ fun CustomizeFontScreen(
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 12.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
                     ) {
                         repeat(3) { index ->
                             val active = pagerState.currentPage == index
@@ -309,11 +322,11 @@ fun CustomizeFontScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp)
-                                .clip(RoundedCornerShape(28.dp))
-                                .background(controlsCardBg)
-                                .border(1.dp, tokens.cardBorder, RoundedCornerShape(28.dp))
-                                .padding(horizontal = 18.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                .clip(RoundedCornerShape(22.dp))
+                                .hazeEffect(state = hazeState, style = panelGlassStyle)
+                                .border(1.dp, tokens.glassPillBorder.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FontAxisSliderRow(
                                 label = "Weight",
@@ -324,12 +337,12 @@ fun CustomizeFontScreen(
                                 fontFamily = previewFamily,
                                 textColor = tokens.text,
                                 activeColor = tokens.text,
-                                inactiveColor = tokens.text.copy(alpha = 0.16f),
+                                inactiveColor = tokens.text.copy(alpha = 0.18f),
                                 leadingIcon = {
                                     Text(
                                         text = "B",
                                         color = tokens.text,
-                                        fontSize = 18.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Black,
                                         fontFamily = previewFamily,
                                     )
@@ -349,7 +362,7 @@ fun CustomizeFontScreen(
                                 fontFamily = previewFamily,
                                 textColor = tokens.text,
                                 activeColor = tokens.text,
-                                inactiveColor = tokens.text.copy(alpha = 0.16f),
+                                inactiveColor = tokens.text.copy(alpha = 0.18f),
                                 leadingIcon = { RoundnessIcon(tint = tokens.text) },
                                 onValueChange = { next ->
                                     draftRoundness = next.roundToInt().coerceIn(0, 100)
@@ -366,7 +379,7 @@ fun CustomizeFontScreen(
                                 fontFamily = previewFamily,
                                 textColor = tokens.text,
                                 activeColor = tokens.text,
-                                inactiveColor = tokens.text.copy(alpha = 0.16f),
+                                inactiveColor = tokens.text.copy(alpha = 0.18f),
                                 leadingIcon = { OpticalSizeIcon(tint = tokens.text) },
                                 onValueChange = { next ->
                                     draftOpticalSize = next.roundToInt().coerceIn(9, 32)
@@ -383,7 +396,7 @@ fun CustomizeFontScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -392,7 +405,8 @@ fun CustomizeFontScreen(
                         .weight(1f)
                         .height(48.dp)
                         .clip(CircleShape)
-                        .border(1.dp, tokens.text.copy(alpha = 0.24f), CircleShape)
+                        .background(actionGlassBg)
+                        .border(1.dp, tokens.glassPillBorder.copy(alpha = 0.65f), CircleShape)
                         .clickable {
                             draftWeight = DEFAULT_WEIGHT_OFFSET
                             draftRoundness = DEFAULT_ROUNDNESS
@@ -404,7 +418,7 @@ fun CustomizeFontScreen(
                     Text(
                         text = "Defaults",
                         color = tokens.text,
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = previewFamily,
                     )
@@ -415,7 +429,8 @@ fun CustomizeFontScreen(
                         .weight(1f)
                         .height(48.dp)
                         .clip(CircleShape)
-                        .border(1.dp, tokens.text.copy(alpha = 0.24f), CircleShape)
+                        .background(actionGlassBg)
+                        .border(1.dp, tokens.glassPillBorder.copy(alpha = 0.65f), CircleShape)
                         .clickable {
                             draftWeight = initialWeightOffset.coerceIn(-300, 300)
                             draftRoundness = initialRoundness.coerceIn(0, 100)
@@ -427,7 +442,7 @@ fun CustomizeFontScreen(
                     Text(
                         text = "Revert",
                         color = tokens.text,
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = previewFamily,
                     )
@@ -1279,31 +1294,31 @@ private fun FontAxisSliderRow(
     onValueChange: (Float) -> Unit,
     testTag: String,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier.size(20.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 leadingIcon()
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = label,
                 color = textColor,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Normal,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
                 fontFamily = fontFamily,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = valueText,
-                color = textColor.copy(alpha = 0.86f),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                color = textColor.copy(alpha = 0.78f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 fontFamily = fontFamily,
             )
         }
@@ -1335,7 +1350,7 @@ private fun ExpressiveAxisSlider(
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    val handleHalfW = remember(density) { with(density) { 2.25.dp.toPx() } }
+    val handleHalfW = remember(density) { with(density) { 1.5.dp.toPx() } }
 
     fun fractionToSnappedValue(rawFraction: Float): Float {
         val clamped = rawFraction.coerceIn(0f, 1f)
@@ -1350,7 +1365,7 @@ private fun ExpressiveAxisSlider(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(30.dp)
             .pointerInput(valueRange, stepSize) {
                 detectTapGestures { offset ->
                     val usableW = (size.width - handleHalfW * 2f).coerceAtLeast(1f)
@@ -1386,11 +1401,11 @@ private fun ExpressiveAxisSlider(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val midY = size.height / 2f
-            val trackH = 16.dp.toPx()
+            val trackH = 6.dp.toPx()
             val trackR = trackH / 2f
-            val handleW = 4.5.dp.toPx()
-            val handleH = 38.dp.toPx()
-            val gapPx = 5.dp.toPx()
+            val handleW = 3.dp.toPx()
+            val handleH = 18.dp.toPx()
+            val gapPx = 4.dp.toPx()
 
             val minX = handleW / 2f
             val maxX = (size.width - handleW / 2f).coerceAtLeast(minX + 1f)
@@ -1428,9 +1443,9 @@ private fun ExpressiveAxisSlider(
 
 @Composable
 private fun RoundnessIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(18.dp)) {
-        val stroke = 2.dp.toPx()
-        val r = 5.dp.toPx()
+    Canvas(modifier = Modifier.size(15.dp)) {
+        val stroke = 1.6.dp.toPx()
+        val r = 4.dp.toPx()
         val dottedPath = Path().apply {
             moveTo(size.width * 0.52f, stroke / 2f)
             lineTo(stroke / 2f, stroke / 2f)
@@ -1444,7 +1459,7 @@ private fun RoundnessIcon(tint: Color) {
             style = Stroke(
                 width = stroke,
                 cap = StrokeCap.Round,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.2.dp.toPx(), 2.8.dp.toPx()), 0f),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.8.dp.toPx(), 2.4.dp.toPx()), 0f),
             ),
         )
         val arcPath = Path().apply {
@@ -1473,35 +1488,35 @@ private fun RoundnessIcon(tint: Color) {
 
 @Composable
 private fun OpticalSizeIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(18.dp)) {
-        val stroke = 2.dp.toPx()
+    Canvas(modifier = Modifier.size(15.dp)) {
+        val stroke = 1.6.dp.toPx()
         val smallTop = size.height * 0.44f
         drawLine(
             color = tint,
             start = Offset(1.dp.toPx(), smallTop),
-            end = Offset(7.dp.toPx(), smallTop),
+            end = Offset(6.dp.toPx(), smallTop),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )
         drawLine(
             color = tint,
-            start = Offset(4.dp.toPx(), smallTop),
-            end = Offset(4.dp.toPx(), size.height - 2.dp.toPx()),
+            start = Offset(3.5.dp.toPx(), smallTop),
+            end = Offset(3.5.dp.toPx(), size.height - 1.5.dp.toPx()),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )
-        val bigTop = 2.5.dp.toPx()
+        val bigTop = 2.dp.toPx()
         drawLine(
             color = tint,
-            start = Offset(8.dp.toPx(), bigTop),
+            start = Offset(7.dp.toPx(), bigTop),
             end = Offset(size.width - 1.dp.toPx(), bigTop),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )
         drawLine(
             color = tint,
-            start = Offset(12.5.dp.toPx(), bigTop),
-            end = Offset(12.5.dp.toPx(), size.height - 2.dp.toPx()),
+            start = Offset(10.5.dp.toPx(), bigTop),
+            end = Offset(10.5.dp.toPx(), size.height - 1.5.dp.toPx()),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )

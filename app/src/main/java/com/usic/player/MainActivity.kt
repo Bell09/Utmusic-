@@ -22,11 +22,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -49,12 +51,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +120,7 @@ import com.usic.player.ui.components.OfflineIndicator
 import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.VerticalNavRail
+import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.components.utSpring
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.data.ytm.YtmBrowseDetail
@@ -464,6 +473,9 @@ private fun UsicApp(
     }
 
     var showCustomizeFont by remember { mutableStateOf(false) }
+    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    var newPlaylistDesc by remember { mutableStateOf("") }
 
     UsicTheme(
         tokens = tokens,
@@ -893,32 +905,105 @@ private fun UsicApp(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AnimatedVisibility(
-                            visible = !fabHidden && !uiState.ytmBrowseOpen && uiState.selectedPlaylist == null && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
-                            enter = fadeIn(tween(220, easing = UtEasing)) +
-                                scaleIn(initialScale = 0.78f, animationSpec = utSpring(0.76f, 400f)) +
-                                slideInVertically(initialOffsetY = { it / 2 }, animationSpec = utSpring(0.84f, 380f)),
-                            exit = fadeOut(tween(170, easing = UtEasing)) +
-                                scaleOut(targetScale = 0.8f, animationSpec = tween(170, easing = UtEasing)) +
-                                slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(170, easing = UtEasing)),
+                        Column(
                             modifier = Modifier.align(Alignment.End),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .hazeEffect(state = hazeState, style = floatingGlassStyle)
-                                    .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(18.dp))
-                                    .clickable { vm.selectSection(RailSection.SEARCH) }
-                                    .testTag("floating_search_fab"),
-                                contentAlignment = Alignment.Center,
+                            AnimatedVisibility(
+                                visible = uiState.activeSection == RailSection.PLAYLISTS &&
+                                    !uiState.ytmBrowseOpen &&
+                                    uiState.selectedPlaylist == null &&
+                                    !uiState.playerExpanded,
+                                enter = fadeIn(tween(220, easing = UtEasing)) +
+                                    scaleIn(initialScale = 0.82f, animationSpec = utSpring(0.78f, 400f)) +
+                                    slideInVertically(initialOffsetY = { it / 2 }, animationSpec = utSpring(0.84f, 380f)),
+                                exit = fadeOut(tween(170, easing = UtEasing)) +
+                                    scaleOut(targetScale = 0.82f, animationSpec = tween(170, easing = UtEasing)) +
+                                    slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(170, easing = UtEasing)),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = stringResource(R.string.cd_search),
-                                    tint = tokens.text,
-                                    modifier = Modifier.size(24.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .height(56.dp)
+                                        .widthIn(min = 56.dp)
+                                        .tapScale(pressedScale = 0.94f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .hazeEffect(state = hazeState, style = floatingGlassStyle)
+                                        .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(18.dp))
+                                        .clickable {
+                                            newPlaylistName = ""
+                                            newPlaylistDesc = ""
+                                            showNewPlaylistDialog = true
+                                        }
+                                        .testTag("floating_new_playlist_fab"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "New playlist",
+                                            tint = tokens.text,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                        AnimatedVisibility(
+                                            visible = !fabHidden,
+                                            enter = fadeIn(tween(200, easing = UtEasing)) +
+                                                expandHorizontally(
+                                                    expandFrom = Alignment.Start,
+                                                    animationSpec = utSpring(0.86f, 380f),
+                                                ),
+                                            exit = fadeOut(tween(140, easing = UtEasing)) +
+                                                shrinkHorizontally(
+                                                    shrinkTowards = Alignment.Start,
+                                                    animationSpec = tween(220, easing = UtEasing),
+                                                ),
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "New playlist",
+                                                    color = tokens.text,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                                Spacer(Modifier.width(2.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = !fabHidden && !uiState.ytmBrowseOpen && uiState.selectedPlaylist == null && uiState.activeTab != NavTab.SEARCH && uiState.activeTab != NavTab.SETTINGS && !uiState.playerExpanded,
+                                enter = fadeIn(tween(220, easing = UtEasing)) +
+                                    scaleIn(initialScale = 0.78f, animationSpec = utSpring(0.76f, 400f)) +
+                                    slideInVertically(initialOffsetY = { it / 2 }, animationSpec = utSpring(0.84f, 380f)),
+                                exit = fadeOut(tween(170, easing = UtEasing)) +
+                                    scaleOut(targetScale = 0.8f, animationSpec = tween(170, easing = UtEasing)) +
+                                    slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(170, easing = UtEasing)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .hazeEffect(state = hazeState, style = floatingGlassStyle)
+                                        .border(1.dp, tokens.glassPillBorder, RoundedCornerShape(18.dp))
+                                        .clickable { vm.selectSection(RailSection.SEARCH) }
+                                        .testTag("floating_search_fab"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = stringResource(R.string.cd_search),
+                                        tint = tokens.text,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
                             }
                         }
 
@@ -1273,6 +1358,51 @@ private fun UsicApp(
                             errorMessage = uiState.ytmSignInError,
                             onCaptureSession = vm::completeYtmSignIn,
                             onDismiss = vm::closeYtmSignIn,
+                        )
+                    }
+                    if (showNewPlaylistDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showNewPlaylistDialog = false },
+                            title = { Text("New playlist") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = newPlaylistName,
+                                        onValueChange = { newPlaylistName = it },
+                                        label = { Text("Playlist name") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("floating_new_playlist_name_input"),
+                                    )
+                                    OutlinedTextField(
+                                        value = newPlaylistDesc,
+                                        onValueChange = { newPlaylistDesc = it },
+                                        label = { Text("Description (optional)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        val cleanName = newPlaylistName.trim()
+                                        if (cleanName.isNotEmpty()) {
+                                            vm.createPlaylist(cleanName, newPlaylistDesc.trim())
+                                            showNewPlaylistDialog = false
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("floating_new_playlist_confirm"),
+                                ) {
+                                    Text("Create", color = accentColor, fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showNewPlaylistDialog = false }) {
+                                    Text("Cancel")
+                                }
+                            },
                         )
                     }
                 }

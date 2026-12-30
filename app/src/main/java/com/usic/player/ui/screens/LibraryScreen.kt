@@ -246,44 +246,40 @@ fun LibraryScreen(
             }
         }
 
-        // Action row: Import + New playlist (hide Import on Playlists & Artists pages)
-        if (uiState.libraryTab != LibTab.ARTISTS) {
+        // Action row: Import + New playlist (hidden on dedicated Playlists & Artists pages)
+        if (uiState.libraryTab != LibTab.ARTISTS && uiState.libraryTab != LibTab.PLAYLISTS) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (uiState.libraryTab != LibTab.PLAYLISTS) {
-                        OutlinedButton(
-                            onClick = onImportAudio,
-                            shape = RoundedCornerShape(22.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("import_audio_button"),
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Import", color = tokens.text, fontWeight = FontWeight.SemiBold)
-                        }
+                    OutlinedButton(
+                        onClick = onImportAudio,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("import_audio_button"),
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import", color = tokens.text, fontWeight = FontWeight.SemiBold)
                     }
-                    if (isAuthenticated || uiState.libraryTab != LibTab.PLAYLISTS) {
-                        Button(
-                            onClick = { showCreateForm = !showCreateForm },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accent,
-                                contentColor = tokens.textOnAccent,
-                            ),
-                            shape = RoundedCornerShape(22.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("new_playlist_button"),
-                        ) {
-                            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("New playlist", fontWeight = FontWeight.SemiBold)
-                        }
+                    Button(
+                        onClick = { showCreateForm = !showCreateForm },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = tokens.textOnAccent,
+                        ),
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("new_playlist_button"),
+                    ) {
+                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("New playlist", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
