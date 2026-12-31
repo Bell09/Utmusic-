@@ -32,11 +32,15 @@ import com.usic.player.data.UpdateChecker
 import com.usic.player.data.UpdateInfo
 import com.usic.player.data.VideoVotes
 import com.usic.player.data.PlaybackSnapshot
+import com.usic.player.data.DiscoveryMixBuilder
 import com.usic.player.data.PlaybackSnapshotStore
 import com.usic.player.data.UsicStorage
 import com.usic.player.data.download.DownloadUiState
 import com.usic.player.data.scrobble.ScrobbleTargets
+import com.usic.player.data.ytm.SimilarToSeed
+import com.usic.player.data.ytm.SimilarToShelfState
 import com.usic.player.data.ytm.StreamResolutionResult
+import com.usic.player.data.ytm.TimeOfDayMix
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.data.ytm.YtmBrowseDetail
 import com.usic.player.data.ytm.YtmExploreData
@@ -46,6 +50,7 @@ import com.usic.player.data.ytm.YtmMoodCategory
 import com.usic.player.data.ytm.YtmSearchFilter
 import com.usic.player.data.ytm.YtmSearchResults
 import com.usic.player.data.ytm.YtmShelf
+import com.usic.player.data.ytm.findExploreCountry
 import com.usic.player.audio.UtmusicPlaybackService
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.ArtistSummary
@@ -184,6 +189,10 @@ data class UsicUiState(
     val homeMoodLoading: Boolean = false,
     val homeMoodError: String? = null,
 
+    val timeOfDayMix: TimeOfDayMix? = null,
+    val similarToState: SimilarToShelfState = SimilarToShelfState(),
+    val isExploreRefreshing: Boolean = false,
+
     val lyricsCacheCount: Int = 0,
     val streamCacheCount: Int = 0,
     val storageBytes: Long = 0L,
@@ -198,6 +207,7 @@ data class UsicUiState(
     val activeSection: RailSection
         get() = when (activeTab) {
             NavTab.HOME -> RailSection.QUICK_PICKS
+            NavTab.EXPLORE -> RailSection.EXPLORE
             NavTab.SEARCH -> RailSection.SEARCH
             NavTab.SETTINGS -> RailSection.SETTINGS
             NavTab.LIBRARY -> when (libraryTab) {
@@ -279,6 +289,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var ytmMoodJob: Job? = null
     private var homeMoodJob: Job? = null
     private val homeMoodCache = mutableMapOf<String, List<YtmShelf>>()
+    private var similarToJob: Job? = null
+    private val similarToCache = mutableMapOf<String, List<YtmShelf>>()
+    private var exploreCountryJob: Job? = null
     private var suggestionJob: Job? = null
     private var preloadJob: Job? = null
     private var similarFetchJob: Job? = null
@@ -779,6 +792,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 playCounts = st.playCounts + (track.id to ((st.playCounts[track.id] ?: 0) + 1)),
             )
         }
+        refreshTimeOfDayMix()
     }
 
     private fun scrobbleTargets(): ScrobbleTargets {
@@ -1287,6 +1301,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshHome() {
         homeMoodCache.clear()
+        similarToCache.clear()
         val activeMood = _uiState.value.homeSelectedMoodLabel
         _uiState.update { it.copy(isHomeRefreshing = true) }
         loadYtmShelves()
@@ -1297,6 +1312,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadYtmShelves() {
         ytmFeedJob?.cancel()
+        val countryCode = _uiState.value.store.settings.exploreCountryCode
         ytmFeedJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -1307,7 +1323,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             val homeDef = async { ytmClient.fetchHome() }
-            val exploreDef = async { ytmClient.fetchExplore() }
+            val exploreDef = async { ytmClient.fetchExplore(countryCode) }
             val home = homeDef.await()
             val explore = exploreDef.await()
             rawHome = home
@@ -1347,6 +1363,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     ytmExplore = rawExplore.copy(
                         tracks = ContentFilter.apply(rawExplore.tracks, state.store),
                         shelves = filterShelves(rawExplore.shelves, state.store),
+                        chartShelves = filterShelves(rawExplore.chartShelves, state.store),
                     ),
                     ytmExploreLoading = false,
                     queue = nextQueue,
@@ -1354,12 +1371,193 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     durationMs = nextTrack?.durationMs ?: state.durationMs,
                     isLoadingMusic = false,
                     isHomeRefreshing = false,
+                    isExploreRefreshing = false,
                     loadError = if (filteredTracks.isEmpty()) {
                         "Could not load live music charts. Check your connection and retry."
                     } else null,
                 )
             }
+            refreshTimeOfDayMix()
+            refreshSimilarToShelves(forceRefresh = _uiState.value.similarToState.shelves.isEmpty())
         }
+    }
+
+    fun selectExploreCountry(countryCode: String, isPullRefresh: Boolean = false) {
+        val normalized = countryCode.trim().uppercase().ifBlank { "ZZ" }
+        val prev = _uiState.value.store.settings.exploreCountryCode
+        if (!prev.equals(normalized, ignoreCase = true)) {
+            persistStore { st ->
+                st.copy(settings = st.settings.copy(exploreCountryCode = normalized))
+            }
+        }
+        if (OfflineMode.enabled) {
+            _uiState.update { it.copy(isExploreRefreshing = false, ytmExploreLoading = false) }
+            showNotice("Offline mode enabled — showing saved music.")
+            return
+        }
+        exploreCountryJob?.cancel()
+        _uiState.update {
+            it.copy(
+                ytmExploreLoading = !isPullRefresh,
+                isExploreRefreshing = isPullRefresh,
+                ytmExplore = it.ytmExplore.copy(countryCode = normalized, error = null),
+            )
+        }
+        exploreCountryJob = viewModelScope.launch {
+            val explored = ytmClient.fetchExplore(normalized)
+            rawExplore = explored
+            val store = _uiState.value.store
+            _uiState.update { st ->
+                st.copy(
+                    ytmExplore = explored.copy(
+                        tracks = ContentFilter.apply(explored.tracks, store),
+                        shelves = filterShelves(explored.shelves, store),
+                        chartShelves = filterShelves(explored.chartShelves, store),
+                    ),
+                    ytmExploreLoading = false,
+                    isExploreRefreshing = false,
+                )
+            }
+            if (!isPullRefresh && !prev.equals(normalized, ignoreCase = true)) {
+                showNotice("Explore charts: ${findExploreCountry(normalized).name}")
+            }
+        }
+    }
+
+    fun refreshExplore() {
+        selectExploreCountry(_uiState.value.store.settings.exploreCountryCode, isPullRefresh = true)
+    }
+
+    fun refreshTimeOfDayMix() {
+        val st = _uiState.value
+        val candidatePool = (st.allTracks + st.ytmHome.shelves.flatMap { it.tracks } + st.ytmExplore.tracks)
+            .distinctBy { it.youtubeVideoId ?: it.id }
+        val mix = DiscoveryMixBuilder.buildTimeOfDayMix(
+            store = st.store,
+            candidatePool = candidatePool,
+        )
+        _uiState.update { cur -> cur.copy(timeOfDayMix = mix.takeIf { it.tracks.isNotEmpty() }) }
+    }
+
+    fun playTimeOfDayMix(shuffleFirst: Boolean = false) {
+        val mixTracks = _uiState.value.timeOfDayMix?.tracks.orEmpty()
+        if (mixTracks.isEmpty()) return
+        val ordered = if (shuffleFirst) mixTracks.shuffled() else mixTracks
+        playTrack(ordered.first(), ordered)
+    }
+
+    fun refreshSimilarToShelves(
+        forceRefresh: Boolean = false,
+        explicitSeed: SimilarToSeed? = null,
+    ) {
+        val st = _uiState.value
+        val fallbackPool = (st.allTracks + st.ytmHome.shelves.flatMap { it.tracks })
+            .distinctBy { it.youtubeVideoId ?: it.id }
+        val candidates = DiscoveryMixBuilder.buildSimilarToSeeds(
+            currentTrack = st.currentTrack,
+            store = st.store,
+            fallbackTracks = fallbackPool,
+        )
+        if (candidates.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    similarToState = SimilarToShelfState(candidates = emptyList(), shelves = emptyList(), loading = false),
+                )
+            }
+            return
+        }
+        val chosenSeed = explicitSeed
+            ?: st.similarToState.seed?.let { cur -> candidates.firstOrNull { it.videoId == cur.videoId } }
+            ?: candidates.first()
+
+        if (!forceRefresh) {
+            val cached = similarToCache[chosenSeed.videoId]
+            if (!cached.isNullOrEmpty()) {
+                _uiState.update { cur ->
+                    cur.copy(
+                        similarToState = SimilarToShelfState(
+                            seed = chosenSeed,
+                            candidates = candidates,
+                            shelves = filterShelves(cached, cur.store),
+                            loading = false,
+                            error = null,
+                        ),
+                    )
+                }
+                return
+            }
+        }
+        if (OfflineMode.enabled) {
+            _uiState.update { cur ->
+                cur.copy(
+                    similarToState = cur.similarToState.copy(
+                        seed = chosenSeed,
+                        candidates = candidates,
+                        loading = false,
+                    ),
+                )
+            }
+            return
+        }
+
+        similarToJob?.cancel()
+        _uiState.update { cur ->
+            cur.copy(
+                similarToState = cur.similarToState.copy(
+                    seed = chosenSeed,
+                    candidates = candidates,
+                    loading = true,
+                    error = null,
+                ),
+            )
+        }
+        similarToJob = viewModelScope.launch {
+            val result = ytmClient.fetchRelatedShelves(
+                videoId = chosenSeed.videoId,
+                seedTitle = chosenSeed.subtitle.removePrefix("Based on ").trim(),
+                seedArtist = chosenSeed.artistName,
+            )
+            result.fold(
+                onSuccess = { fetched ->
+                    similarToCache[chosenSeed.videoId] = fetched
+                    _uiState.update { cur ->
+                        cur.copy(
+                            similarToState = SimilarToShelfState(
+                                seed = chosenSeed,
+                                candidates = candidates,
+                                shelves = filterShelves(fetched, cur.store),
+                                loading = false,
+                                error = null,
+                            ),
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { cur ->
+                        cur.copy(
+                            similarToState = cur.similarToState.copy(
+                                seed = chosenSeed,
+                                candidates = candidates,
+                                loading = false,
+                                error = err.message ?: "Could not load similar recommendations.",
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun cycleSimilarToSeed() {
+        val st = _uiState.value.similarToState
+        val candidates = st.candidates
+        if (candidates.size <= 1) {
+            refreshSimilarToShelves(forceRefresh = true)
+            return
+        }
+        val currentIdx = candidates.indexOfFirst { it.videoId == st.seed?.videoId }
+        val nextSeed = candidates[(currentIdx + 1) % candidates.size]
+        refreshSimilarToShelves(forceRefresh = false, explicitSeed = nextSeed)
     }
 
     fun selectYtmMood(category: YtmMoodCategory) {
@@ -1632,6 +1830,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         val filteredExplore = rawExplore.copy(
             tracks = ContentFilter.apply(rawExplore.tracks, store),
             shelves = filterShelves(rawExplore.shelves, store),
+            chartShelves = filterShelves(rawExplore.chartShelves, store),
         )
         val filteredOfflinePool = ContentFilter.apply(offlinePool, store)
         val filteredSearchSongs = ContentFilter.apply(rawSearchSongs, store)
@@ -1741,9 +1940,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSection(section: RailSection) {
+        val enteringExplore = section == RailSection.EXPLORE &&
+            _uiState.value.ytmExplore.chartShelves.isEmpty() &&
+            _uiState.value.ytmExplore.shelves.isEmpty() &&
+            !_uiState.value.ytmExploreLoading
         _uiState.update { state ->
             when (section) {
                 RailSection.QUICK_PICKS -> state.copy(activeTab = NavTab.HOME)
+                RailSection.EXPLORE -> state.copy(activeTab = NavTab.EXPLORE)
                 RailSection.SEARCH -> state.copy(activeTab = NavTab.SEARCH)
                 RailSection.SETTINGS -> state.copy(
                     lastTabBeforeSettings = if (state.activeTab != NavTab.SETTINGS) state.activeTab else state.lastTabBeforeSettings,
@@ -1753,6 +1957,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 RailSection.ARTISTS -> state.copy(libraryTab = LibTab.ARTISTS, activeTab = NavTab.LIBRARY)
                 RailSection.LIBRARY -> state.copy(libraryTab = LibTab.SONGS, activeTab = NavTab.LIBRARY)
             }
+        }
+        if (enteringExplore) {
+            refreshExplore()
         }
     }
 
@@ -3409,6 +3616,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         ytmFeedJob?.cancel()
         ytmMoodJob?.cancel()
         homeMoodJob?.cancel()
+        similarToJob?.cancel()
+        exploreCountryJob?.cancel()
         suggestionJob?.cancel()
         preloadJob?.cancel()
         similarFetchJob?.cancel()

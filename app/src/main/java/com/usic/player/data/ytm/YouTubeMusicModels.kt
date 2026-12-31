@@ -82,8 +82,66 @@ data class YtmHomeData(
     val error: String? = null,
 )
 
-data class YtmExploreData(
+data class ExploreChartCountry(
+    val code: String,
+    val name: String,
+    val badge: String,
+)
+
+val EXPLORE_CHART_COUNTRIES: List<ExploreChartCountry> = listOf(
+    ExploreChartCountry("ZZ", "Global", "GL"),
+    ExploreChartCountry("US", "United States", "US"),
+    ExploreChartCountry("PH", "Philippines", "PH"),
+    ExploreChartCountry("JP", "Japan", "JP"),
+    ExploreChartCountry("KR", "South Korea", "KR"),
+    ExploreChartCountry("GB", "United Kingdom", "UK"),
+    ExploreChartCountry("CA", "Canada", "CA"),
+    ExploreChartCountry("AU", "Australia", "AU"),
+    ExploreChartCountry("BR", "Brazil", "BR"),
+    ExploreChartCountry("DE", "Germany", "DE"),
+    ExploreChartCountry("FR", "France", "FR"),
+    ExploreChartCountry("IN", "India", "IN"),
+    ExploreChartCountry("ID", "Indonesia", "ID"),
+    ExploreChartCountry("MX", "Mexico", "MX"),
+    ExploreChartCountry("ES", "Spain", "ES"),
+    ExploreChartCountry("IT", "Italy", "IT"),
+    ExploreChartCountry("TW", "Taiwan", "TW"),
+    ExploreChartCountry("TH", "Thailand", "TH"),
+)
+
+fun findExploreCountry(code: String): ExploreChartCountry =
+    EXPLORE_CHART_COUNTRIES.firstOrNull { it.code.equals(code, ignoreCase = true) }
+        ?: EXPLORE_CHART_COUNTRIES.first()
+
+data class TimeOfDayMix(
+    val slotKey: String,
+    val title: String,
+    val subtitle: String,
+    val moodLabel: String,
+    val tracks: List<Track> = emptyList(),
+)
+
+data class SimilarToSeed(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val videoId: String,
+    val artistName: String = "",
+    val artworkUrl: String? = null,
+)
+
+data class SimilarToShelfState(
+    val seed: SimilarToSeed? = null,
+    val candidates: List<SimilarToSeed> = emptyList(),
     val shelves: List<YtmShelf> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class YtmExploreData(
+    val countryCode: String = "ZZ",
+    val shelves: List<YtmShelf> = emptyList(),
+    val chartShelves: List<YtmShelf> = emptyList(),
     val moodCategories: List<YtmMoodCategory> = emptyList(),
     val tracks: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),

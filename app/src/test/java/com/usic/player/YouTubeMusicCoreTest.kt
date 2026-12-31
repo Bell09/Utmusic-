@@ -342,4 +342,113 @@ class YouTubeMusicCoreTest {
         assertEquals("Trending", explore.shelves[0].title)
         assertEquals(1, explore.shelves[0].playlists.size)
     }
+
+    @Test
+    fun normalizeCountryGlMapsGlobalAndCountryCodes() {
+        assertEquals("US", InnerTubeParser.normalizeCountryGl("ZZ"))
+        assertEquals("US", InnerTubeParser.normalizeCountryGl(""))
+        assertEquals("PH", InnerTubeParser.normalizeCountryGl("ph"))
+        assertEquals("JP", InnerTubeParser.normalizeCountryGl("JP"))
+        assertEquals("US", InnerTubeParser.normalizeCountryGl("123"))
+    }
+
+    @Test
+    fun extractRelatedBrowseIdFindsMptrtTabAndHandlesMissing() {
+        val watchNextJson = """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [
+                        {"tabRenderer": {"title": "Up next"}},
+                        {
+                          "tabRenderer": {
+                            "title": "Related",
+                            "endpoint": {
+                              "browseEndpoint": {
+                                "browseId": "MPTRt_related_abc123"
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        assertEquals("MPTRt_related_abc123", InnerTubeParser.extractRelatedBrowseId(watchNextJson))
+        assertNull(InnerTubeParser.extractRelatedBrowseId("""{"contents":{}}"""))
+    }
+
+    @Test
+    fun parseChartsShelvesExtractsSongsAndRdclakChartPlaylists() {
+        val chartsJson = """
+            {
+              "contents": {
+                "sections": [
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {
+                        "musicCarouselShelfBasicHeaderRenderer": {
+                          "title": {"runs": [{"text": "Top songs"}]}
+                        }
+                      },
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "playlistItemData": {"videoId": "chart_song_1"},
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "APT."}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "ROSÉ & Bruno Mars • 2:50"}]}}}
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {
+                        "musicCarouselShelfBasicHeaderRenderer": {
+                          "title": {"runs": [{"text": "Top charts"}]}
+                        }
+                      },
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "navigationEndpoint": {
+                              "browseEndpoint": {
+                                "browseId": "RDCLAK5uy_topSongsGlobal",
+                                "browseEndpointContextSupportedConfigs": {
+                                  "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Top 100 Songs Global"}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Chart • YouTube Music"}]}}}
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val shelves = InnerTubeParser.parseChartsShelves(chartsJson)
+        assertEquals(2, shelves.size)
+        assertEquals("Top songs", shelves[0].title)
+        assertEquals(1, shelves[0].tracks.size)
+        assertEquals("chart_song_1", shelves[0].tracks[0].youtubeVideoId)
+        assertEquals("Top charts", shelves[1].title)
+        assertEquals(1, shelves[1].playlists.size)
+        assertEquals("Top 100 Songs Global", shelves[1].playlists[0].name)
+        assertTrue(shelves[1].playlists[0].source.contains("RDCLAK5uy_topSongsGlobal"))
+    }
 }

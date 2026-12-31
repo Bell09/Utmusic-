@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -89,13 +91,17 @@ class YouTubeMusicClient(
         val errorMessage: String? = null,
     )
 
-    private fun buildContextJson(profile: InnerTubeProfile, visitorData: String?): JsonObject =
+    private fun buildContextJson(
+        profile: InnerTubeProfile,
+        visitorData: String?,
+        regionCode: String = "US",
+    ): JsonObject =
         buildJsonObject {
             putJsonObject("client") {
                 put("clientName", profile.clientName)
                 put("clientVersion", profile.clientVersion)
                 put("hl", "en")
-                put("gl", "US")
+                put("gl", InnerTubeParser.normalizeCountryGl(regionCode))
                 if (!visitorData.isNullOrBlank()) {
                     put("visitorData", visitorData)
                 }
@@ -116,6 +122,7 @@ class YouTubeMusicClient(
         requireAuth: Boolean = false,
         overrideCredentials: YtmSessionCredentials? = null,
         maxRetries: Int = 2,
+        regionCode: String = "US",
     ): HttpResult = withContext(Dispatchers.IO) {
         val creds = overrideCredentials ?: credentialsProvider()
         if (requireAuth && (creds == null || !creds.hasRequiredCookies())) {
@@ -123,12 +130,13 @@ class YouTubeMusicClient(
         }
 
         val jsonBody = buildJsonObject {
-            put("context", buildContextJson(profile, creds?.visitorData))
+            put("context", buildContextJson(profile, creds?.visitorData, regionCode))
             bodyPayload.forEach { (k, v) ->
                 when (v) {
                     is String -> put(k, v)
                     is Int -> put(k, v)
                     is Boolean -> put(k, v)
+                    is JsonElement -> put(k, v)
                 }
             }
         }.toString()
@@ -447,20 +455,143 @@ class YouTubeMusicClient(
         } else parsed
     }
 
-    suspend fun fetchExplore(): YtmExploreData {
+    suspend fun fetchExplore(countryCode: String = "ZZ"): YtmExploreData = coroutineScope {
+        val normalizedCountry = countryCode.trim().uppercase().ifBlank { "ZZ" }
+        val exploreDef = async {
+            postInnerTube(
+                endpoint = "browse",
+                bodyPayload = mapOf("browseId" to "FEmusic_explore"),
+                profile = webRemixProfile,
+                requireAuth = false,
+                regionCode = normalizedCountry,
+            )
+        }
+        val chartsDef = async { fetchChartsShelves(normalizedCountry) }
+
+        val res = exploreDef.await()
+        val chartShelves = chartsDef.await()
+        val body = res.body
+        if (body == null) {
+            return@coroutineScope if (chartShelves.isNotEmpty()) {
+                YtmExploreData(
+                    countryCode = normalizedCountry,
+                    chartShelves = chartShelves,
+                    tracks = chartShelves.flatMap { it.tracks }.distinctBy { it.youtubeVideoId ?: it.id },
+                    playlists = chartShelves.flatMap { it.playlists }.distinctBy { it.id },
+                    albums = chartShelves.flatMap { it.albums }.distinctBy { it.browseId },
+                    artists = chartShelves.flatMap { it.artists }.distinctBy { it.browseId },
+                )
+            } else {
+                YtmExploreData(
+                    countryCode = normalizedCountry,
+                    error = res.errorMessage ?: "Could not load YouTube Music explore shelves.",
+                )
+            }
+        }
+        val parsed = InnerTubeParser.parseExploreFeed(body, normalizedCountry).copy(
+            chartShelves = chartShelves,
+        )
+        if (parsed.shelves.isEmpty() && parsed.chartShelves.isEmpty() && parsed.moodCategories.isEmpty()) {
+            parsed.copy(error = "YouTube Music returned no explore shelves right now.")
+        } else {
+            parsed
+        }
+    }
+
+    /** Fetches live regional Trending / Charts shelves from `FEmusic_charts`. */
+    suspend fun fetchChartsShelves(countryCode: String = "ZZ"): List<YtmShelf> {
+        val code = countryCode.trim().uppercase().ifBlank { "ZZ" }
+        val formData = buildJsonObject {
+            putJsonArray("selectedValues") {
+                add(kotlinx.serialization.json.JsonPrimitive(code))
+            }
+        }
         val res = postInnerTube(
             endpoint = "browse",
-            bodyPayload = mapOf("browseId" to "FEmusic_explore"),
+            bodyPayload = mapOf(
+                "browseId" to "FEmusic_charts",
+                "formData" to formData,
+            ),
+            profile = webRemixProfile,
+            requireAuth = false,
+            regionCode = code,
+        )
+        val body = res.body
+        val shelves = body?.let { InnerTubeParser.parseChartsShelves(it) }.orEmpty()
+        if (shelves.isNotEmpty()) return shelves
+
+        // Fallback without formData in case the client region prefers gl-only routing.
+        val fallback = postInnerTube(
+            endpoint = "browse",
+            bodyPayload = mapOf("browseId" to "FEmusic_charts"),
+            profile = webRemixProfile,
+            requireAuth = false,
+            regionCode = code,
+        ).body ?: return emptyList()
+        return InnerTubeParser.parseChartsShelves(fallback)
+    }
+
+    /**
+     * Fetches "Similar to" shelves for a seed track via InnerTube `/next` -> `Related` (`MPTRt…`),
+     * falling back cleanly to live radio tracks (`RDAMVM<videoId>`) if `Related` omits shelves.
+     */
+    suspend fun fetchRelatedShelves(
+        videoId: String,
+        seedTitle: String = "",
+        seedArtist: String = "",
+    ): Result<List<YtmShelf>> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Empty videoId"))
+        val nextRes = postInnerTube(
+            endpoint = "next",
+            bodyPayload = mapOf(
+                "videoId" to cleanId,
+                "playlistId" to "RDAMVM$cleanId",
+            ),
             profile = webRemixProfile,
             requireAuth = false,
         )
-        val body = res.body ?: return YtmExploreData(
-            error = res.errorMessage ?: "Could not load YouTube Music explore shelves.",
-        )
-        val parsed = InnerTubeParser.parseExploreFeed(body)
-        return if (parsed.shelves.isEmpty() && parsed.moodCategories.isEmpty()) {
-            parsed.copy(error = "YouTube Music returned no explore shelves right now.")
-        } else parsed
+        val nextBody = nextRes.body
+            ?: return Result.failure(IOException(nextRes.errorMessage ?: "Could not load related recommendations."))
+
+        val relatedId = InnerTubeParser.extractRelatedBrowseId(nextBody)
+        if (!relatedId.isNullOrBlank()) {
+            val browseRes = postInnerTube(
+                endpoint = "browse",
+                bodyPayload = mapOf("browseId" to relatedId),
+                profile = webRemixProfile,
+                requireAuth = false,
+            )
+            val browseBody = browseRes.body
+            if (!browseBody.isNullOrBlank()) {
+                val parsed = runCatching {
+                    val root = InnerTubeParser.json.parseToJsonElement(browseBody).jsonObject
+                    InnerTubeParser.parseShelves(root, prefix = "similar")
+                }.getOrDefault(emptyList())
+                if (parsed.isNotEmpty()) return Result.success(parsed)
+            }
+        }
+
+        val radioTracks = InnerTubeParser.parseRadioTracks(nextBody)
+            .filter { (it.youtubeVideoId ?: it.id) != cleanId }
+        if (radioTracks.isNotEmpty()) {
+            val heading = when {
+                seedArtist.isNotBlank() -> "Similar to $seedArtist"
+                seedTitle.isNotBlank() -> "More like $seedTitle"
+                else -> "Recommended for you"
+            }
+            return Result.success(
+                listOf(
+                    YtmShelf(
+                        id = "similar_radio_$cleanId",
+                        title = heading,
+                        subtitle = seedTitle.takeIf { it.isNotBlank() }?.let { "Based on $it" },
+                        tracks = radioTracks.take(16),
+                    ),
+                ),
+            )
+        }
+        return Result.failure(IOException("No similar tracks available right now."))
     }
 
     suspend fun fetchMoodShelves(browseId: String, params: String): Result<List<YtmShelf>> {

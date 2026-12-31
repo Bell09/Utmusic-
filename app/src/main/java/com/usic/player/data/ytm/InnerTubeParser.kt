@@ -467,13 +467,24 @@ object InnerTubeParser {
         }.getOrDefault(YtmHomeData())
     }
 
+    /** Normalizes a chart country code (`ZZ` Global -> `US` for InnerTube `gl`). */
+    fun normalizeCountryGl(countryCode: String): String {
+        val upper = countryCode.trim().uppercase()
+        return when {
+            upper.isBlank() || upper == "ZZ" -> "US"
+            upper.length == 2 && upper.all { it.isLetter() } -> upper
+            else -> "US"
+        }
+    }
+
     /** Parses InnerTube `/browse` response for Explore shelves and mood/genre buttons. */
-    fun parseExploreFeed(rawJson: String): YtmExploreData {
+    fun parseExploreFeed(rawJson: String, countryCode: String = "ZZ"): YtmExploreData {
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
             val shelves = parseShelves(root, prefix = "explore")
             val moods = parseMoodCategories(root)
             YtmExploreData(
+                countryCode = countryCode.trim().uppercase().ifBlank { "ZZ" },
                 shelves = shelves,
                 moodCategories = moods,
                 tracks = shelves.flatMap { it.tracks }.distinctBy { it.youtubeVideoId ?: it.id },
@@ -481,7 +492,15 @@ object InnerTubeParser {
                 albums = shelves.flatMap { it.albums }.distinctBy { it.browseId },
                 artists = shelves.flatMap { it.artists }.distinctBy { it.browseId },
             )
-        }.getOrDefault(YtmExploreData())
+        }.getOrDefault(YtmExploreData(countryCode = countryCode))
+    }
+
+    /** Parses InnerTube `/browse` response for `FEmusic_charts` regional Trending/Charts shelves. */
+    fun parseChartsShelves(rawJson: String): List<YtmShelf> {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            parseShelves(root, prefix = "charts")
+        }.getOrDefault(emptyList())
     }
 
     /** Parses titled carousel and list shelves from an InnerTube browse response. */
@@ -596,7 +615,10 @@ object InnerTubeParser {
                                 ),
                             )
                         }
-                        browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("OLAK5uy_") -> {
+                        browseId.startsWith("VL") ||
+                            browseId.startsWith("PL") ||
+                            browseId.startsWith("RDCLAK") ||
+                            browseId.startsWith("OLAK5uy_") -> {
                             val (c1, c2) = pickPalette(browseId)
                             playlists.add(
                                 Playlist(
@@ -1353,6 +1375,31 @@ object InnerTubeParser {
             collectObjectsByKey(root, "browseEndpoint", endpoints)
             endpoints.firstNotNullOfOrNull { ep ->
                 ep["browseId"].str()?.takeIf { it.startsWith("MPLYt") }
+            }
+        }.getOrNull()
+    }
+
+    /** Finds the `MPTRt…` browse id for the "Related" tab inside a `/next` watch response. */
+    fun extractRelatedBrowseId(rawJson: String): String? {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val tabs = root["contents"].obj()
+                ?.get("singleColumnMusicWatchNextResultsRenderer").obj()
+                ?.get("tabbedRenderer").obj()
+                ?.get("watchNextTabbedResultsRenderer").obj()
+                ?.get("tabs").arr().orEmpty()
+            for (tab in tabs) {
+                val tabRenderer = tab.obj()?.get("tabRenderer").obj() ?: continue
+                val browseId = tabRenderer["endpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
+                if (!browseId.isNullOrBlank() && browseId.startsWith("MPTRt")) return browseId
+                if (tabRenderer["title"].str().equals("Related", ignoreCase = true)) {
+                    browseId?.let { return it }
+                }
+            }
+            val endpoints = mutableListOf<JsonObject>()
+            collectObjectsByKey(root, "browseEndpoint", endpoints)
+            endpoints.firstNotNullOfOrNull { ep ->
+                ep["browseId"].str()?.takeIf { it.startsWith("MPTRt") }
             }
         }.getOrNull()
     }

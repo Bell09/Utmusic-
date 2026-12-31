@@ -33,9 +33,9 @@ enum class AppFont(val label: String) {
 @Serializable
 enum class BackgroundMotion { AMBIENT, FLOWING, VIBRANT }
 
-enum class NavTab { HOME, LIBRARY, SEARCH, SETTINGS }
+enum class NavTab { HOME, EXPLORE, LIBRARY, SEARCH, SETTINGS }
 
-enum class RailSection { QUICK_PICKS, PLAYLISTS, ARTISTS, LIBRARY, SEARCH, SETTINGS }
+enum class RailSection { QUICK_PICKS, EXPLORE, PLAYLISTS, ARTISTS, LIBRARY, SEARCH, SETTINGS }
 
 enum class LibTab { SONGS, PLAYLISTS, ARTISTS, ALBUMS, LIKED, LOCAL, HISTORY, DOWNLOADS }
 
@@ -227,6 +227,7 @@ data class AppSettingsState(
     val lyricsKeepScreenOn: Boolean = false,
     val lyricsRomanize: Boolean = false,
     val lyricsTranslationLanguage: String = "",
+    val exploreCountryCode: String = "ZZ",
 )
 
 @Serializable

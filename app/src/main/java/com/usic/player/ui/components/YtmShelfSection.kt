@@ -2,7 +2,6 @@ package com.usic.player.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,23 +24,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,7 +69,17 @@ fun YtmShelfSection(
     onOpenYtmBrowse: (String) -> Unit,
     modifier: Modifier = Modifier,
     pinnedSet: Set<String> = emptySet(),
+    downloadedSet: Set<String> = emptySet(),
+    userPlaylists: List<Playlist> = emptyList(),
     onTogglePin: ((String) -> Unit)? = null,
+    onPlayNext: ((Track) -> Unit)? = null,
+    onAddToQueue: ((Track) -> Unit)? = null,
+    onAddToPlaylist: ((String, String) -> Unit)? = null,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
+    onGoToArtist: ((Track) -> Unit)? = null,
+    onStartRadio: ((Track) -> Unit)? = null,
+    onDownload: ((Track) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
     horizontalPadding: Dp = 0.dp,
 ) {
     val tokens = LocalUsicTokens.current
@@ -186,10 +185,20 @@ fun YtmShelfSection(
                                         isPlaying = isPlaying,
                                         isLiked = track.id in likedSet,
                                         isPinned = track.id in pinnedSet,
+                                        isDownloaded = track.id in downloadedSet,
                                         accent = accent,
+                                        userPlaylists = userPlaylists,
                                         onPlay = { onPlayTrack(track, shelf.tracks) },
+                                        onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                                        onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
                                         onToggleLike = { onToggleLike(track.id) },
                                         onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                                        onAddToPlaylist = onAddToPlaylist,
+                                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                        onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
+                                        onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                                        onDownload = onDownload?.let { cb -> { cb(track) } },
+                                        onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
                                     )
                                 }
                             }
@@ -208,10 +217,20 @@ fun YtmShelfSection(
                             isPlaying = isPlaying,
                             isLiked = track.id in likedSet,
                             isPinned = track.id in pinnedSet,
+                            isDownloaded = track.id in downloadedSet,
                             accent = accent,
+                            userPlaylists = userPlaylists,
                             onPlay = { onPlayTrack(track, shelf.tracks) },
+                            onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                            onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
                             onToggleLike = { onToggleLike(track.id) },
                             onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                            onAddToPlaylist = onAddToPlaylist,
+                            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                            onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
+                            onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                            onDownload = onDownload?.let { cb -> { cb(track) } },
+                            onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
                         )
                     }
                 }
@@ -391,13 +410,22 @@ private fun YtmShelfSongRow(
     isPlaying: Boolean,
     isLiked: Boolean,
     isPinned: Boolean,
+    isDownloaded: Boolean,
     accent: Color,
+    userPlaylists: List<Playlist>,
     onPlay: () -> Unit,
+    onPlayNext: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
     onToggleLike: () -> Unit,
     onTogglePin: (() -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onGoToArtist: (() -> Unit)?,
+    onStartRadio: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+    onRemoveDownload: (() -> Unit)?,
 ) {
     val tokens = LocalUsicTokens.current
-    var menuOpen by remember(track.id) { mutableStateOf(false) }
 
     val rowBg by animateColorAsState(
         targetValue = if (isActive) accent.copy(alpha = 0.14f) else Color.Transparent,
@@ -445,103 +473,36 @@ private fun YtmShelfSongRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (track.isExplicit) {
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(tokens.textMuted.copy(alpha = 0.30f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "E",
-                            color = tokens.text,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 9.sp,
-                        )
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    color = tokens.textMuted,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            TrackMetaLine(
+                artist = subtitle,
+                year = track.year,
+                isExplicit = track.isExplicit,
+                isDownloaded = isDownloaded,
+                accent = accent,
+                fontSize = 12.5.sp,
+            )
         }
 
-        Box {
-            IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.testTag("ytm_shelf_menu_${track.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "More options for ${track.title}",
-                    tint = tokens.textMuted.copy(alpha = 0.90f),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { menuOpen = false },
-                shape = RoundedCornerShape(18.dp),
-                containerColor = if (tokens.isLight) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.44f),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-                border = BorderStroke(
-                    1.dp,
-                    if (tokens.isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.20f),
-                ),
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Play now", color = tokens.text) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = tokens.text)
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onPlay()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (isLiked) "Remove like" else "Like song", color = tokens.text) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = null,
-                            tint = if (isLiked) accent else tokens.text,
-                        )
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onToggleLike()
-                    },
-                )
-                if (onTogglePin != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (isPinned) "Unpin from Speed dial" else "Pin to Speed dial", color = tokens.text) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                                contentDescription = null,
-                                tint = if (isPinned) accent else tokens.text,
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onTogglePin()
-                        },
-                    )
-                }
-            }
-        }
+        TrackOverflowMenuButton(
+            track = track,
+            isLiked = isLiked,
+            isPinned = isPinned,
+            isDownloaded = isDownloaded,
+            accent = accent,
+            userPlaylists = userPlaylists,
+            onPlayNow = onPlay,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onToggleLike = onToggleLike,
+            onTogglePin = onTogglePin,
+            onAddToPlaylist = onAddToPlaylist,
+            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+            onGoToArtist = onGoToArtist,
+            onStartRadio = onStartRadio,
+            onDownload = onDownload,
+            onRemoveDownload = onRemoveDownload,
+            testTag = "ytm_shelf_menu_${track.id}",
+        )
     }
 }
 
