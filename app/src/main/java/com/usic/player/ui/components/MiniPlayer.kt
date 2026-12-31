@@ -234,7 +234,8 @@ fun MiniPlayer(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(68.dp)
+            .padding(horizontal = 8.dp)
+            .height(60.dp)
             .pointerInput(track.id, skipThresholdPx, expandThresholdPx, axisLockSlopPx) {
                 val velocityTracker = VelocityTracker()
                 var rawX = 0f
@@ -467,13 +468,13 @@ fun MiniPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 10.dp, end = 10.dp)
+                    .padding(start = 9.dp, end = 6.dp)
                     .graphicsLayer {
                         translationX = animDragX * 0.52f
                         alpha = (1f - abs(animDragX) / (skipThresholdPx * 2.4f)).coerceIn(0.42f, 1f)
                     },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 AnimatedContent(
                     targetState = track,
@@ -488,15 +489,15 @@ fun MiniPlayer(
                 ) { current ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         TrackArtwork(
                             track = current,
                             isPlaying = false,
                             showEqBadge = false,
-                            iconSize = 20.dp,
+                            iconSize = 18.dp,
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(42.dp)
                                 .onGloballyPositioned { coords ->
                                     if (onArtworkBoundsChanged != null) {
                                         val r = coords.boundsInRoot()
@@ -514,8 +515,8 @@ fun MiniPlayer(
                             Text(
                                 text = current.title,
                                 color = tokens.text,
-                                fontSize = 18.sp,
-                                lineHeight = 21.sp,
+                                fontSize = 15.5.sp,
+                                lineHeight = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.2).sp,
                                 maxLines = 1,
@@ -524,8 +525,8 @@ fun MiniPlayer(
                             Text(
                                 text = current.artist,
                                 color = tokens.textMuted.copy(alpha = if (tokens.isLight) 0.78f else 0.80f),
-                                fontSize = 14.5.sp,
-                                lineHeight = 17.sp,
+                                fontSize = 12.5.sp,
+                                lineHeight = 15.sp,
                                 fontWeight = FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -553,10 +554,10 @@ fun MiniPlayer(
                             // Bold rounded capsule double-bar pause icon matching the reference
                             Canvas(
                                 modifier = Modifier
-                                    .size(width = 16.dp, height = 20.dp)
+                                    .size(width = 14.dp, height = 18.dp)
                                     .semantics { contentDescription = cdText },
                             ) {
-                                val barW = 5.4.dp.toPx()
+                                val barW = 4.6.dp.toPx()
                                 val barH = size.height
                                 val r = CornerRadius(barW / 2f, barW / 2f)
                                 drawRoundRect(
@@ -577,7 +578,7 @@ fun MiniPlayer(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = cdText,
                                 tint = tokens.text,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(28.dp),
                             )
                         }
                     }
