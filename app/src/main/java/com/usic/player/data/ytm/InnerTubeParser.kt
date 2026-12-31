@@ -628,16 +628,53 @@ object InnerTubeParser {
                 ?: findFirstObjectByKey(root, "musicVisualHeaderRenderer")
 
             val title = runsText(header?.get("title")).ifBlank { "YouTube Music" }
-            val subtitle = runsText(header?.get("subtitle"))
+            val rawSubtitle = runsText(header?.get("subtitle"))
+            val straplineArtist = runsText(header?.get("straplineTextOne")).trim()
             val description = runsText(header?.get("description"))
             val art = bestThumbnail(header?.get("thumbnail"))
                 ?: bestThumbnail(header?.get("foregroundThumbnail"))
+
+            val kind = when {
+                browseId.startsWith("UC") || browseId.startsWith("MPLAUC") -> "artist"
+                browseId.startsWith("MPREb_") -> "album"
+                else -> "playlist"
+            }
+
+            val rawSubParts = rawSubtitle.split("•", "·").map { it.trim() }.filter { it.isNotEmpty() }
+            val releaseTypeWords = setOf("album", "single", "ep", "playlist", "compilation", "mixtape", "soundtrack", "podcast")
+            val subtitleArtistCandidate = rawSubParts.firstOrNull { part ->
+                val lower = part.lowercase()
+                lower !in releaseTypeWords &&
+                    !part.matches(Regex("\\d{4}")) &&
+                    !lower.contains("song") &&
+                    !lower.contains("view") &&
+                    !lower.contains("play") &&
+                    lower != "youtube music"
+            }.orEmpty()
+            val headerArtist = when {
+                kind == "artist" -> title.takeIf { it != "YouTube Music" }.orEmpty()
+                straplineArtist.isNotBlank() && !straplineArtist.equals("YouTube Music", ignoreCase = true) -> straplineArtist
+                subtitleArtistCandidate.isNotBlank() -> subtitleArtistCandidate
+                else -> ""
+            }
+            val headerYear = rawSubParts.firstOrNull { it.matches(Regex("\\d{4}")) }.orEmpty()
+            val subtitle = when {
+                kind == "album" && headerArtist.isNotBlank() -> {
+                    if (headerYear.isNotBlank()) "$headerArtist • $headerYear" else headerArtist
+                }
+                else -> rawSubtitle
+            }
 
             val tracks = mutableListOf<Track>()
             val listItems = mutableListOf<JsonObject>()
             collectObjectsByKey(root, "musicResponsiveListItemRenderer", listItems)
             for (item in listItems) {
-                parseListItemAsTrack(item, fallbackArt = art, fallbackAlbum = title)?.let { tracks.add(it) }
+                parseListItemAsTrack(
+                    item = item,
+                    fallbackArt = art,
+                    fallbackAlbum = title,
+                    fallbackArtist = headerArtist,
+                )?.let { tracks.add(it) }
             }
 
             val albums = mutableListOf<YtmAlbumItem>()
@@ -691,11 +728,6 @@ object InnerTubeParser {
                 }
             }
 
-            val kind = when {
-                browseId.startsWith("UC") || browseId.startsWith("MPLAUC") -> "artist"
-                browseId.startsWith("MPREb_") -> "album"
-                else -> "playlist"
-            }
             YtmBrowseDetail(
                 browseId = browseId,
                 title = title,
@@ -831,6 +863,7 @@ object InnerTubeParser {
         item: JsonObject,
         fallbackArt: String? = null,
         fallbackAlbum: String = "YouTube Music",
+        fallbackArtist: String = "",
     ): Track? {
         val videoId = item["playlistItemData"].obj()?.get("videoId").str()
             ?: item["overlay"].obj()
@@ -844,12 +877,16 @@ object InnerTubeParser {
 
         val title = flexColumnText(item, 0).ifBlank { return null }
         val metaRaw = flexColumnText(item, 1)
-        val metaParts = metaRaw.split("•").map { it.trim() }.filter { it.isNotEmpty() }
+        val metaParts = metaRaw.split("•", "·").map { it.trim() }.filter { it.isNotEmpty() }
         val filteredParts = metaParts.filterNot {
             it.equals("Song", true) || it.equals("Video", true) || it.equals("Episode", true) ||
+                it.equals("Album", true) || it.equals("Single", true) || it.equals("EP", true) ||
+                it.equals("Playlist", true) || it.matches(Regex("\\d{4}")) ||
                 it.matches(Regex("\\d+:\\d{2}(:\\d{2})?")) || it.contains("plays", true) || it.contains("views", true)
         }
-        val artist = filteredParts.getOrNull(0).orEmpty().ifBlank { "YouTube Music" }
+        val artist = filteredParts.getOrNull(0).orEmpty()
+            .ifBlank { fallbackArtist }
+            .ifBlank { "YouTube Music" }
         val album = filteredParts.getOrNull(1).orEmpty().ifBlank { fallbackAlbum }
         val durStr = metaParts.firstOrNull { it.matches(Regex("\\d+:\\d{2}(:\\d{2})?")) }
             ?: item["fixedColumns"].arr()?.firstOrNull()?.obj()

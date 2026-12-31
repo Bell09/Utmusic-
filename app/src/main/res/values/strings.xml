@@ -26,4 +26,5 @@
     <string name="cd_shuffle">Shuffle</string>
     <string name="cd_repeat">Toggle repeat</string>
     <string name="offline_banner">Offline — local songs still play</string>
+    <string name="playback_notification_channel_name">Playback controls</string>
 </resources>

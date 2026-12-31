@@ -394,7 +394,11 @@ private fun UsicApp(
     // Android 13+ notification permission request for MediaSessionService playback controls
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) { /* Gracefully continue playback even if notifications are denied */ }
+    ) { granted ->
+        if (granted) {
+            vm.refreshPlaybackNotification()
+        }
+    }
     var askedNotifPerm by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(uiState.isPlaying) {
         if (uiState.isPlaying && !askedNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

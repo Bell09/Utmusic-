@@ -170,11 +170,6 @@ fun YtmShelfSection(
                                         animationSpec = UtColorTween,
                                         label = "ytm_row_bg",
                                     )
-                                    val rowBorder by animateColorAsState(
-                                        targetValue = if (active) accent.copy(alpha = 0.28f) else Color.Transparent,
-                                        animationSpec = UtColorTween,
-                                        label = "ytm_row_border",
-                                    )
                                     val titleColor by animateColorAsState(
                                         targetValue = if (active) accent else tokens.text,
                                         animationSpec = UtColorTween,
@@ -186,7 +181,6 @@ fun YtmShelfSection(
                                             .tapScale(pressedScale = 0.97f)
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(rowBg)
-                                            .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
                                             .clickable { onPlayTrack(track, shelf.tracks) }
                                             .padding(start = 6.dp, end = 2.dp, top = 5.dp, bottom = 5.dp)
                                             .testTag("ytm_shelf_track_${track.id}"),

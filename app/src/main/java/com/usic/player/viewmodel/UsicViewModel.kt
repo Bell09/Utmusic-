@@ -320,13 +320,19 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
         audioEngine.onNextCommand = { handleNext() }
         audioEngine.onPrevCommand = { handlePrev() }
+        audioEngine.onToggleLikeCommand = { trackId -> toggleLike(trackId) }
+        audioEngine.onCycleRepeatCommand = { cycleRepeat() }
+        audioEngine.isTrackLiked = { trackId -> trackId in _uiState.value.store.likedTrackIds }
+        audioEngine.getRepeatMode = { _uiState.value.repeat }
         audioEngine.onPlayStateChange = { playing ->
             _uiState.update { it.copy(isPlaying = playing) }
             if (playing) {
                 stallSinceMs = 0L
                 consecutiveAutoSkips = 0
                 userExplicitlyPaused = false
+                ensurePlaybackService()
             }
+            audioEngine.onSessionStateChanged?.invoke()
             savePlaybackSnapshot(playingOverride = playing)
         }
         audioEngine.onBufferingChange = { buffering ->
@@ -514,11 +520,25 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun ensurePlaybackService() {
-        if (playbackServiceStarted) return
-        playbackServiceStarted = true
-        runCatching {
-            val intent = Intent(appContext, UtmusicPlaybackService::class.java)
-            appContext.startService(intent)
+        val intent = Intent(appContext, UtmusicPlaybackService::class.java)
+        if (!playbackServiceStarted) {
+            val started = runCatching {
+                androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
+                true
+            }.recoverCatching {
+                appContext.startService(intent)
+                true
+            }.getOrDefault(false)
+            playbackServiceStarted = started
+        } else {
+            audioEngine.onSessionStateChanged?.invoke()
+        }
+    }
+
+    fun refreshPlaybackNotification() {
+        if (_uiState.value.currentTrack != null) {
+            ensurePlaybackService()
+            audioEngine.onSessionStateChanged?.invoke()
         }
     }
 
@@ -1989,6 +2009,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             }
             it.copy(repeat = next)
         }
+        audioEngine.onSessionStateChanged?.invoke()
     }
 
     fun cyclePlaybackMode() {
@@ -2055,6 +2076,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(likedTrackIds = next)
         }
+        audioEngine.onSessionStateChanged?.invoke()
     }
 
     fun togglePin(trackId: String) {

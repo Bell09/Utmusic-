@@ -41,6 +41,7 @@ import com.usic.player.model.CrossfadeCurve
 import com.usic.player.model.EQ_FREQUENCIES
 import com.usic.player.model.EqSettings
 import com.usic.player.model.EqualizerMode
+import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
 import kotlinx.coroutines.CoroutineScope
@@ -143,8 +144,15 @@ class UsicAudioEngine(context: Context) {
     var onAttestationRefreshNeeded: ((track: Track, resumePositionMs: Long) -> Unit)? = null
     var onNextCommand: (() -> Unit)? = null
     var onPrevCommand: (() -> Unit)? = null
+    var onToggleLikeCommand: ((String) -> Unit)? = null
+    var onCycleRepeatCommand: (() -> Unit)? = null
+    var isTrackLiked: ((String) -> Boolean)? = null
+    var getRepeatMode: (() -> RepeatMode)? = null
+    var onSessionStateChanged: (() -> Unit)? = null
     var onActivePlayerChanged: ((ExoPlayer) -> Unit)? = null
     var onCrossfadeStateChange: ((Boolean) -> Unit)? = null
+
+    fun currentTrackId(): String? = activeDeck?.track?.id
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {

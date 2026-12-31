@@ -322,16 +322,8 @@ private fun CleanSpeedDialTile(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(cornerDp)
-    val borderWidth = when {
-        isCurrent -> 2.dp
-        isGlass -> 0.75.dp
-        else -> 0.dp
-    }
-    val borderColor = when {
-        isCurrent -> accent
-        isGlass -> Color.White.copy(alpha = 0.16f)
-        else -> Color.Transparent
-    }
+    val borderWidth = if (isGlass) 0.75.dp else 0.dp
+    val borderColor = if (isGlass) Color.White.copy(alpha = 0.16f) else Color.Transparent
 
     Box(
         modifier = modifier
@@ -809,8 +801,8 @@ internal fun HomeDailyDiscoverSection(
                         .tapScale(pressedScale = 0.96f)
                         .clip(RoundedCornerShape(18.dp))
                         .border(
-                            width = if (isCurrent) 2.dp else 0.75.dp,
-                            color = if (isCurrent) accent else Color.White.copy(alpha = 0.14f),
+                            width = 0.75.dp,
+                            color = Color.White.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(18.dp),
                         )
                         .clickable { onPlayTrack(track, tracks) }
@@ -965,8 +957,8 @@ internal fun HomeVideoCarouselSection(
                             .aspectRatio(16f / 9f)
                             .clip(RoundedCornerShape(14.dp))
                             .border(
-                                width = if (isCurrent) 2.dp else 0.75.dp,
-                                color = if (isCurrent) accent else Color.White.copy(alpha = 0.12f),
+                                width = 0.75.dp,
+                                color = Color.White.copy(alpha = 0.12f),
                                 shape = RoundedCornerShape(14.dp),
                             ),
                     ) {

@@ -1174,9 +1174,18 @@ private fun CollectionReleaseCard(
 }
 
 private fun extractPrimaryArtistHint(subtitle: String, tracks: List<Track>): String {
-    val fromTrack = tracks.firstOrNull()?.artist?.trim().orEmpty()
-    if (fromTrack.isNotBlank() && fromTrack != "Various Artists") return fromTrack
-    return subtitle.split("·", "•", ",").firstOrNull()?.trim().orEmpty()
+    val ignored = setOf("various artists", "youtube music", "album", "single", "ep", "playlist")
+    val fromTrack = tracks.firstOrNull {
+        val a = it.artist.trim().lowercase()
+        a.isNotBlank() && a !in ignored
+    }?.artist?.trim().orEmpty()
+    if (fromTrack.isNotBlank()) return fromTrack
+    return subtitle.split("·", "•", ",")
+        .map { it.trim() }
+        .firstOrNull {
+            val lower = it.lowercase()
+            lower.isNotBlank() && lower !in ignored && !it.matches(Regex("\\d{4}"))
+        }.orEmpty()
 }
 
 private fun formatTrackDuration(ms: Long): String {
