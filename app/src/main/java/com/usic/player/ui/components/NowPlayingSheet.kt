@@ -32,9 +32,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
@@ -83,6 +85,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
@@ -1658,6 +1661,7 @@ fun NowPlayingSheet(
 
                     NowPlayingTab.LYRICS -> {
                         LyricsPane(
+                            track = track,
                             lyrics = uiState.lyrics,
                             loading = uiState.loadingLyrics,
                             activeIndex = activeLyricIndex,
@@ -1975,8 +1979,10 @@ fun NowPlayingSheet(
 }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LyricsPane(
+    track: Track,
     lyrics: List<LyricLine>,
     loading: Boolean,
     activeIndex: Int,
@@ -1999,6 +2005,7 @@ private fun LyricsPane(
     val scope = rememberCoroutineScope()
     var autoScroll by remember(autoScrollDefault) { mutableStateOf(autoScrollDefault) }
     var showDisplayControls by remember { mutableStateOf(false) }
+    var quoteStartIndex by remember(track.id) { mutableStateOf<Int?>(null) }
 
     val targetActiveFont = when (textSize) {
         LyricsTextSize.SMALL -> 18f
@@ -2094,6 +2101,29 @@ private fun LyricsPane(
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                         )
+                    }
+                    if (lyrics.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .tapScale(pressedScale = 0.90f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    quoteStartIndex = activeIndex.coerceIn(0, lyrics.lastIndex)
+                                }
+                                .padding(horizontal = 9.dp)
+                                .testTag("lyrics_share_quote_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FormatQuote,
+                                contentDescription = "Share lyric quote card",
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                     if (translating) {
                         CircularProgressIndicator(
@@ -2333,10 +2363,15 @@ private fun LyricsPane(
                                         transformOrigin = TransformOrigin(originX, 0.5f)
                                     }
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onSeekFraction((line.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f))
-                                        autoScroll = true
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            onSeekFraction((line.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f))
+                                            autoScroll = true
+                                        },
+                                        onLongClick = {
+                                            quoteStartIndex = idx
+                                        },
+                                    )
                                     .padding(vertical = 4.dp),
                                 contentAlignment = boxAlign,
                             ) {
@@ -2422,6 +2457,15 @@ private fun LyricsPane(
             ) {
                 Text("Re-sync", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
+        }
+        if (quoteStartIndex != null && lyrics.isNotEmpty()) {
+            LyricQuoteShareDialog(
+                track = track,
+                lyrics = lyrics,
+                initialIndex = quoteStartIndex ?: 0,
+                accent = accent,
+                onDismiss = { quoteStartIndex = null },
+            )
         }
     }
 }

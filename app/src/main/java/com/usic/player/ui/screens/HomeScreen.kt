@@ -50,19 +50,19 @@ import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
 
-private enum class HomeMoodPill(val label: String, val keywords: List<String>) {
-    ALL("All", emptyList()),
-    RELAX("Relax", listOf("relax", "chill", "calm", "soft", "ambient", "acoustic", "mellow", "lofi", "lo-fi", "unplug")),
-    SLEEP("Sleep", listOf("sleep", "night", "lullaby", "dream", "peace", "ambient", "piano", "soft", "calm", "rain")),
-    SAD("Sad", listOf("sad", "heartbreak", "lonely", "cry", "tears", "hurt", "broken", "melancholy", "blues", "sorry")),
-    FEEL_GOOD("Feel good", listOf("feel good", "happy", "smile", "good vibes", "sun", "summer", "bright", "joy", "pop", "upbeat")),
-    ENERGIZE("Energize", listOf("energy", "energize", "upbeat", "hype", "power", "boost", "fast", "dance", "vibe", "anthem")),
-    PARTY("Party", listOf("party", "club", "mix", "remix", "bass", "edm", "night", "hip hop", "hits", "dance")),
-    COMMUTE("Commute", listOf("commute", "drive", "road", "car", "cruise", "morning", "highway", "travel", "radio", "trip")),
-    ROMANCE("Romance", listOf("love", "romance", "romantic", "heart", "kiss", "baby", "r&b", "soul", "date", "forever")),
-    FOCUS("Focus", listOf("focus", "study", "instrumental", "piano", "deep", "minimal", "coding", "work", "concentration", "lofi")),
-    WORKOUT("Workout", listOf("workout", "gym", "pump", "hype", "run", "power", "trap", "beast", "phonk", "fitness")),
-}
+private val HomeMoodLabels = listOf(
+    "All",
+    "Relax",
+    "Sleep",
+    "Sad",
+    "Feel good",
+    "Energize",
+    "Party",
+    "Commute",
+    "Romance",
+    "Focus",
+    "Workout",
+)
 
 private data class ResolvedHomeSections(
     val speedDial: List<Track>,
@@ -100,11 +100,15 @@ fun HomeScreen(
     onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
     onGoToArtist: ((Track) -> Unit)? = null,
     onStartRadio: ((Track) -> Unit)? = null,
+    onSelectMood: (String) -> Unit = {},
+    onDownload: ((Track) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
 ) {
     val tokens = LocalUsicTokens.current
     val listState = rememberLazyListState()
     val pullState = rememberPullToRefreshState()
-    var selectedMood by rememberSaveable { mutableStateOf(HomeMoodPill.ALL) }
+    val selectedMood = uiState.homeSelectedMoodLabel.ifBlank { "All" }
+    val isMoodFiltered = !selectedMood.equals("All", ignoreCase = true)
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
@@ -125,7 +129,7 @@ fun HomeScreen(
     }
     val isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS
 
-    val baseSections = remember(
+    val sections = remember(
         uiState.allTracks,
         uiState.quickPickTracks,
         uiState.trendingTracks,
@@ -137,31 +141,6 @@ fun HomeScreen(
         uiState.allPlaylists,
     ) {
         resolveHomeSections(uiState)
-    }
-
-    val sections = remember(baseSections, selectedMood) {
-        if (selectedMood == HomeMoodPill.ALL) {
-            baseSections
-        } else {
-            val kw = selectedMood.keywords
-            fun matchesText(text: String): Boolean = kw.any { text.contains(it, ignoreCase = true) }
-            fun matchesTrack(t: Track): Boolean =
-                matchesText(t.title) || matchesText(t.artist) || matchesText(t.album) || matchesText(t.genre)
-            fun prioritizeTracks(list: List<Track>): List<Track> {
-                val (matched, rest) = list.partition(::matchesTrack)
-                return if (matched.isNotEmpty()) matched + rest else list
-            }
-            val (matchedShelves, otherShelves) = baseSections.remainingShelves.partition { shelf ->
-                matchesText(shelf.title) || shelf.tracks.any(::matchesTrack)
-            }
-            baseSections.copy(
-                quickPicks = prioritizeTracks(baseSections.quickPicks),
-                trending = prioritizeTracks(baseSections.trending),
-                dailyDiscover = prioritizeTracks(baseSections.dailyDiscover),
-                musicVideos = prioritizeTracks(baseSections.musicVideos),
-                remainingShelves = matchedShelves + otherShelves,
-            )
-        }
     }
 
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
@@ -219,17 +198,17 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         items(
-                            items = HomeMoodPill.entries,
-                            key = { "mood_${it.name}" },
-                        ) { mood ->
-                            val selected = selectedMood == mood
+                            items = HomeMoodLabels,
+                            key = { "mood_${it.lowercase()}" },
+                        ) { moodLabel ->
+                            val selected = selectedMood.equals(moodLabel, ignoreCase = true)
                             val textColor by animateColorAsState(
                                 targetValue = if (selected) tokens.textHeading else tokens.textMuted.copy(alpha = 0.78f),
                                 animationSpec = UtColorTween,
-                                label = "mood_text_${mood.name}",
+                                label = "mood_text_$moodLabel",
                             )
                             Text(
-                                text = mood.label,
+                                text = moodLabel,
                                 style = TextStyle(
                                     color = textColor,
                                     fontFamily = LocalAlloFontFamily.current,
@@ -247,9 +226,9 @@ fun HomeScreen(
                                 ),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable { selectedMood = mood }
+                                    .clickable { onSelectMood(moodLabel) }
                                     .padding(vertical = 8.dp, horizontal = 2.dp)
-                                    .testTag("home_mood_${mood.name.lowercase()}"),
+                                    .testTag("home_mood_${moodLabel.lowercase().replace(" ", "_")}"),
                             )
                         }
                     }
@@ -266,6 +245,86 @@ fun HomeScreen(
                 }
             }
 
+            if (isMoodFiltered) {
+                if (uiState.homeMoodLoading && uiState.homeMoodShelves.isEmpty()) {
+                    item(key = "home_mood_loading") {
+                        HomeLoadingSkeleton(accent = accent)
+                    }
+                } else if (!uiState.homeMoodError.isNullOrBlank() && uiState.homeMoodShelves.isEmpty()) {
+                    item(key = "home_mood_error") {
+                        ApiWarningBanner(
+                            message = uiState.homeMoodError,
+                            onRetry = { onSelectMood(selectedMood) },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                } else {
+                    items(
+                        items = uiState.homeMoodShelves,
+                        key = { "hmood_${selectedMood.lowercase()}_${it.id}" },
+                    ) { shelf ->
+                        val isVideoShelf = shelf.title.contains("video", ignoreCase = true) &&
+                            shelf.tracks.isNotEmpty() &&
+                            shelf.albums.isEmpty() &&
+                            shelf.playlists.isEmpty()
+                        val isSongsOnly = shelf.tracks.isNotEmpty() &&
+                            shelf.albums.isEmpty() &&
+                            shelf.playlists.isEmpty() &&
+                            shelf.artists.isEmpty()
+                        when {
+                            isVideoShelf -> HomeVideoCarouselSection(
+                                title = shelf.title,
+                                tracks = shelf.tracks,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                accent = accent,
+                                sectionTag = "hmood_video_${shelf.id}",
+                                onPlayTrack = onPlayTrack,
+                                modifier = Modifier.animateItem(),
+                            )
+                            isSongsOnly -> HomeCompactSongsPagerSection(
+                                title = shelf.title,
+                                tracks = shelf.tracks,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                likedSet = likedSet,
+                                pinnedSet = pinnedSet,
+                                downloadedSet = downloadedTrackIds,
+                                userPlaylists = uiState.allPlaylists,
+                                accent = accent,
+                                sectionTag = "hmood_songs_${shelf.id}",
+                                onPlayTrack = onPlayTrack,
+                                onPlayNext = onPlayNext,
+                                onAddToQueue = onAddToQueue,
+                                onToggleLike = onToggleLike,
+                                onTogglePin = onTogglePin,
+                                onAddToPlaylist = onAddToPlaylist,
+                                onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                onGoToArtist = onGoToArtist,
+                                onStartRadio = onStartRadio,
+                                onDownload = onDownload,
+                                onRemoveDownload = onRemoveDownload,
+                                modifier = Modifier.animateItem(),
+                            )
+                            else -> YtmShelfSection(
+                                shelf = shelf,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                likedSet = likedSet,
+                                accent = accent,
+                                onPlayTrack = onPlayTrack,
+                                onToggleLike = onToggleLike,
+                                onOpenPlaylist = onOpenPlaylist,
+                                onOpenYtmBrowse = onOpenYtmBrowse,
+                                pinnedSet = pinnedSet,
+                                onTogglePin = onTogglePin,
+                                horizontalPadding = 12.dp,
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
+                }
+            } else {
             // 1 & 2. Speed dial + Quick picks grouped tightly so dots sit cleanly right above Quick picks
             if (sections.speedDial.isNotEmpty() || sections.quickPicks.isNotEmpty()) {
                 item(key = "home_speed_dial_and_quick_picks") {
@@ -308,6 +367,8 @@ fun HomeScreen(
                                 onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                                 onGoToArtist = onGoToArtist,
                                 onStartRadio = onStartRadio,
+                                onDownload = onDownload,
+                                onRemoveDownload = onRemoveDownload,
                             )
                         }
                     }
@@ -364,6 +425,8 @@ fun HomeScreen(
                         onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                         onGoToArtist = onGoToArtist,
                         onStartRadio = onStartRadio,
+                        onDownload = onDownload,
+                        onRemoveDownload = onRemoveDownload,
                     )
                 }
             }
@@ -433,6 +496,8 @@ fun HomeScreen(
                         onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                         onGoToArtist = onGoToArtist,
                         onStartRadio = onStartRadio,
+                        onDownload = onDownload,
+                        onRemoveDownload = onRemoveDownload,
                         modifier = Modifier.animateItem(),
                     )
                 } else {
@@ -469,6 +534,7 @@ fun HomeScreen(
                 )
             }
         }
+            } // end else (!isMoodFiltered)
     }
     }
 }

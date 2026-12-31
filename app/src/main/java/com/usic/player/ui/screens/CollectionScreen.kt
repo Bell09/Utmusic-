@@ -76,12 +76,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import com.usic.player.data.ytm.YtmAlbumItem
 import com.usic.player.model.BackgroundMotion
+import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.AmbientBackdrop
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackArtwork
+import com.usic.player.ui.components.TrackMetaLine
+import com.usic.player.ui.components.TrackOverflowMenuButton
 import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.VerticalLabel
 import com.usic.player.ui.components.headingGlowShadow
@@ -136,6 +151,20 @@ fun CollectionScreen(
     onShare: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    pinnedTrackIds: Set<String> = emptySet(),
+    userPlaylists: List<Playlist> = emptyList(),
+    isEditablePlaylist: Boolean = false,
+    onTogglePin: ((String) -> Unit)? = null,
+    onPlayNext: ((Track) -> Unit)? = null,
+    onAddToQueue: ((Track) -> Unit)? = null,
+    onAddToPlaylist: ((String, String) -> Unit)? = null,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
+    onGoToArtistTrack: ((Track) -> Unit)? = null,
+    onStartTrackRadio: ((Track) -> Unit)? = null,
+    onDownload: ((Track) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
+    onReorderTrack: ((Int, Int) -> Unit)? = null,
+    onRemoveTrack: ((Track) -> Unit)? = null,
 ) {
     val tokens = LocalUsicTokens.current
     var selectedSection by rememberSaveable(collectionKey) { mutableStateOf(CollectionSection.OVERVIEW) }
@@ -410,11 +439,26 @@ fun CollectionScreen(
                                     currentTrackId = currentTrackId,
                                     isPlaying = isPlaying,
                                     likedTrackIds = likedTrackIds,
+                                    downloadedTrackIds = downloadedTrackIds,
+                                    pinnedTrackIds = pinnedTrackIds,
+                                    userPlaylists = userPlaylists,
+                                    isEditablePlaylist = isEditablePlaylist && onReorderTrack != null && onRemoveTrack != null,
                                     accent = accent,
                                     bottomPadding = bottomClearance,
                                     onOpenArtist = onOpenArtist,
                                     onPlayTrack = { t -> onPlayTrack(t, tracks) },
                                     onToggleLike = onToggleLike,
+                                    onTogglePin = onTogglePin,
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                    onGoToArtistTrack = onGoToArtistTrack,
+                                    onStartTrackRadio = onStartTrackRadio,
+                                    onDownload = onDownload,
+                                    onRemoveDownload = onRemoveDownload,
+                                    onReorderTrack = onReorderTrack,
+                                    onRemoveTrack = onRemoveTrack,
                                     onViewAllSongs = { selectedSection = CollectionSection.SONGS },
                                     onOpenRelease = onOpenRelease,
                                 )
@@ -424,10 +468,25 @@ fun CollectionScreen(
                                     currentTrackId = currentTrackId,
                                     isPlaying = isPlaying,
                                     likedTrackIds = likedTrackIds,
+                                    downloadedTrackIds = downloadedTrackIds,
+                                    pinnedTrackIds = pinnedTrackIds,
+                                    userPlaylists = userPlaylists,
+                                    isEditablePlaylist = isEditablePlaylist && onReorderTrack != null && onRemoveTrack != null,
                                     accent = accent,
                                     bottomPadding = bottomClearance,
                                     onPlayTrack = { t -> onPlayTrack(t, tracks) },
                                     onToggleLike = onToggleLike,
+                                    onTogglePin = onTogglePin,
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                    onGoToArtistTrack = onGoToArtistTrack,
+                                    onStartTrackRadio = onStartTrackRadio,
+                                    onDownload = onDownload,
+                                    onRemoveDownload = onRemoveDownload,
+                                    onReorderTrack = onReorderTrack,
+                                    onRemoveTrack = onRemoveTrack,
                                 )
 
                                 CollectionSection.INFO -> CollectionInfoContent(
@@ -562,6 +621,7 @@ private fun CollectionVerticalRail(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CollectionOverviewContent(
     title: String,
@@ -578,17 +638,36 @@ private fun CollectionOverviewContent(
     currentTrackId: String?,
     isPlaying: Boolean,
     likedTrackIds: Set<String>,
+    downloadedTrackIds: Set<String>,
+    pinnedTrackIds: Set<String>,
+    userPlaylists: List<Playlist>,
+    isEditablePlaylist: Boolean,
     accent: Color,
     bottomPadding: Dp,
     onOpenArtist: ((String) -> Unit)?,
     onPlayTrack: (Track) -> Unit,
     onToggleLike: (String) -> Unit,
+    onTogglePin: ((String) -> Unit)?,
+    onPlayNext: ((Track) -> Unit)?,
+    onAddToQueue: ((Track) -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onGoToArtistTrack: ((Track) -> Unit)?,
+    onStartTrackRadio: ((Track) -> Unit)?,
+    onDownload: ((Track) -> Unit)?,
+    onRemoveDownload: ((String) -> Unit)?,
+    onReorderTrack: ((Int, Int) -> Unit)?,
+    onRemoveTrack: ((Track) -> Unit)?,
     onViewAllSongs: () -> Unit,
     onOpenRelease: (String) -> Unit,
 ) {
     val tokens = LocalUsicTokens.current
     val coverShape = RoundedCornerShape(22.dp)
     val durationLabel = remember(totalDurationMs) { formatCollectionDuration(totalDurationMs) }
+    val density = LocalDensity.current
+    val rowHeightPx = remember(density) { with(density) { 64.dp.toPx() } }
+    var draggedIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -738,6 +817,16 @@ private fun CollectionOverviewContent(
             }
         }
 
+        if (isEditablePlaylist && tracks.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Drag handle to reorder · Swipe left to remove",
+                    color = tokens.textMuted.copy(alpha = 0.72f),
+                    fontSize = 11.5.sp,
+                )
+            }
+        }
+
         if (tracks.isEmpty() && isLoading) {
             item {
                 Box(
@@ -761,18 +850,97 @@ private fun CollectionOverviewContent(
         } else {
             itemsIndexed(
                 items = tracks,
-                key = { idx, t -> "col_ov_${idx}_${t.id}" },
+                key = { idx, t -> if (isEditablePlaylist) "col_ov_${t.id}" else "col_ov_${idx}_${t.id}" },
             ) { idx, track ->
-                CollectionCompactTrackRow(
-                    index = idx + 1,
-                    track = track,
-                    isActive = currentTrackId == track.id,
-                    isPlaying = isPlaying,
-                    isLiked = track.id in likedTrackIds,
-                    accent = accent,
-                    onClick = { onPlayTrack(track) },
-                    onToggleLike = { onToggleLike(track.id) },
-                )
+                val isDragging = draggedIndex == idx
+                val rowContent: @Composable () -> Unit = {
+                    CollectionCompactTrackRow(
+                        index = idx + 1,
+                        track = track,
+                        isActive = currentTrackId == track.id,
+                        isPlaying = isPlaying,
+                        isLiked = track.id in likedTrackIds,
+                        isPinned = track.id in pinnedTrackIds,
+                        isDownloaded = track.id in downloadedTrackIds,
+                        userPlaylists = userPlaylists,
+                        accent = accent,
+                        showDragHandle = isEditablePlaylist,
+                        isDragging = isDragging,
+                        onDragStart = {
+                            draggedIndex = idx
+                            dragOffsetY = 0f
+                        },
+                        onDragDelta = { delta ->
+                            val cur = draggedIndex ?: return@CollectionCompactTrackRow
+                            dragOffsetY += delta
+                            if (dragOffsetY > rowHeightPx * 0.65f && cur < tracks.lastIndex) {
+                                onReorderTrack?.invoke(cur, cur + 1)
+                                draggedIndex = cur + 1
+                                dragOffsetY -= rowHeightPx
+                            } else if (dragOffsetY < -rowHeightPx * 0.65f && cur > 0) {
+                                onReorderTrack?.invoke(cur, cur - 1)
+                                draggedIndex = cur - 1
+                                dragOffsetY += rowHeightPx
+                            }
+                        },
+                        onDragEnd = {
+                            draggedIndex = null
+                            dragOffsetY = 0f
+                        },
+                        onClick = { onPlayTrack(track) },
+                        onToggleLike = { onToggleLike(track.id) },
+                        onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                        onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                        onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                        onAddToPlaylist = onAddToPlaylist,
+                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                        onGoToArtist = onGoToArtistTrack?.let { cb -> { cb(track) } },
+                        onStartRadio = onStartTrackRadio?.let { cb -> { cb(track) } },
+                        onDownload = onDownload?.let { cb -> { cb(track) } },
+                        onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
+                        modifier = Modifier
+                            .zIndex(if (isDragging) 2f else 0f)
+                            .graphicsLayer {
+                                translationY = if (isDragging) dragOffsetY else 0f
+                                shadowElevation = if (isDragging) 10f else 0f
+                            },
+                    )
+                }
+                if (isEditablePlaylist && onRemoveTrack != null) {
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value == SwipeToDismissBoxValue.EndToStart && draggedIndex == null) {
+                                onRemoveTrack(track)
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = false,
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFE11D48).copy(alpha = 0.28f))
+                                    .padding(horizontal = 18.dp),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Remove from playlist",
+                                    tint = Color(0xFFFCA5A5),
+                                )
+                            }
+                        },
+                        content = { rowContent() },
+                    )
+                } else {
+                    rowContent()
+                }
             }
         }
 
@@ -808,18 +976,40 @@ private fun CollectionCompactTrackRow(
     isActive: Boolean,
     isPlaying: Boolean,
     isLiked: Boolean,
+    isPinned: Boolean,
+    isDownloaded: Boolean,
+    userPlaylists: List<Playlist>,
     accent: Color,
+    showDragHandle: Boolean = false,
+    isDragging: Boolean = false,
+    onDragStart: () -> Unit = {},
+    onDragDelta: (Float) -> Unit = {},
+    onDragEnd: () -> Unit = {},
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
+    onTogglePin: (() -> Unit)?,
+    onPlayNext: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onGoToArtist: (() -> Unit)?,
+    onStartRadio: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+    onRemoveDownload: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
     val rowBg by animateColorAsState(
-        targetValue = if (isActive) accent.copy(alpha = 0.12f) else Color.Transparent,
+        targetValue = when {
+            isDragging -> accent.copy(alpha = 0.22f)
+            isActive -> accent.copy(alpha = 0.12f)
+            else -> Color.Transparent
+        },
         animationSpec = tween(180),
         label = "col_row_bg",
     )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(rowBg)
@@ -827,16 +1017,42 @@ private fun CollectionCompactTrackRow(
             .padding(vertical = 5.dp, horizontal = 4.dp)
             .testTag("collection_song_${track.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = index.toString(),
-            color = if (isActive) accent else tokens.textMuted.copy(alpha = 0.72f),
-            fontSize = 12.5.sp,
-            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.width(22.dp),
-        )
+        if (showDragHandle) {
+            Box(
+                modifier = Modifier
+                    .size(width = 28.dp, height = 44.dp)
+                    .pointerInput(track.id) {
+                        detectVerticalDragGestures(
+                            onDragStart = { onDragStart() },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                onDragDelta(dragAmount)
+                            },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "Drag to reorder ${track.title}",
+                    tint = if (isDragging) accent else tokens.textMuted.copy(alpha = 0.72f),
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        } else {
+            Text(
+                text = index.toString(),
+                color = if (isActive) accent else tokens.textMuted.copy(alpha = 0.72f),
+                fontSize = 12.5.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(22.dp),
+            )
+        }
         TrackArtwork(
             track = track,
             isPlaying = isActive && isPlaying,
@@ -858,58 +1074,93 @@ private fun CollectionCompactTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val meta = buildString {
-                append(track.artist)
-                val dur = formatTrackDuration(track.durationMs)
-                if (dur.isNotBlank()) {
-                    append(" · ")
-                    append(dur)
-                }
-            }
-            Text(
-                text = meta,
-                color = tokens.textMuted,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            TrackMetaLine(
+                artist = track.artist,
+                year = track.year,
+                extra = formatTrackDuration(track.durationMs).takeIf { it.isNotBlank() },
+                isExplicit = track.isExplicit,
+                isDownloaded = isDownloaded,
+                accent = accent,
+                fontSize = 12.sp,
             )
         }
-        IconButton(onClick = onToggleLike) {
-            Icon(
-                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                contentDescription = if (isLiked) "Unlike" else "Like",
-                tint = if (isLiked) accent else tokens.textMuted.copy(alpha = 0.55f),
-                modifier = Modifier.size(18.dp),
-            )
-        }
+        TrackOverflowMenuButton(
+            track = track,
+            isLiked = isLiked,
+            isPinned = isPinned,
+            isDownloaded = isDownloaded,
+            accent = accent,
+            userPlaylists = userPlaylists,
+            onPlayNow = onClick,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onToggleLike = onToggleLike,
+            onTogglePin = onTogglePin,
+            onAddToPlaylist = onAddToPlaylist,
+            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+            onGoToArtist = onGoToArtist,
+            onStartRadio = onStartRadio,
+            onDownload = onDownload,
+            onRemoveDownload = onRemoveDownload,
+            testTag = "collection_song_menu_${track.id}",
+        )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CollectionSongsContent(
     tracks: List<Track>,
     currentTrackId: String?,
     isPlaying: Boolean,
     likedTrackIds: Set<String>,
+    downloadedTrackIds: Set<String>,
+    pinnedTrackIds: Set<String>,
+    userPlaylists: List<Playlist>,
+    isEditablePlaylist: Boolean,
     accent: Color,
     bottomPadding: Dp,
     onPlayTrack: (Track) -> Unit,
     onToggleLike: (String) -> Unit,
+    onTogglePin: ((String) -> Unit)?,
+    onPlayNext: ((Track) -> Unit)?,
+    onAddToQueue: ((Track) -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onGoToArtistTrack: ((Track) -> Unit)?,
+    onStartTrackRadio: ((Track) -> Unit)?,
+    onDownload: ((Track) -> Unit)?,
+    onRemoveDownload: ((String) -> Unit)?,
+    onReorderTrack: ((Int, Int) -> Unit)?,
+    onRemoveTrack: ((Track) -> Unit)?,
 ) {
     val tokens = LocalUsicTokens.current
+    val density = LocalDensity.current
+    val rowHeightPx = remember(density) { with(density) { 64.dp.toPx() } }
+    var draggedIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 10.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         item {
-            Text(
-                text = "Songs (${tracks.size})",
-                color = tokens.textHeading,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Songs (${tracks.size})",
+                    color = tokens.textHeading,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                if (isEditablePlaylist && tracks.isNotEmpty()) {
+                    Text(
+                        text = "Drag handle to reorder · Swipe left to remove",
+                        color = tokens.textMuted.copy(alpha = 0.72f),
+                        fontSize = 11.5.sp,
+                    )
+                }
+            }
         }
         if (tracks.isEmpty()) {
             item {
@@ -921,16 +1172,120 @@ private fun CollectionSongsContent(
                 )
             }
         } else {
-            itemsIndexed(tracks, key = { idx, t -> "col_song_${idx}_${t.id}" }) { _, track ->
-                TrackRowItem(
-                    track = track,
-                    isActive = currentTrackId == track.id,
-                    isPlaying = isPlaying,
-                    isLiked = track.id in likedTrackIds,
-                    accent = accent,
-                    onClick = { onPlayTrack(track) },
-                    onToggleLike = { onToggleLike(track.id) },
-                )
+            itemsIndexed(
+                items = tracks,
+                key = { idx, t -> if (isEditablePlaylist) "col_song_${t.id}" else "col_song_${idx}_${t.id}" },
+            ) { idx, track ->
+                if (isEditablePlaylist && onRemoveTrack != null) {
+                    val isDragging = draggedIndex == idx
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value == SwipeToDismissBoxValue.EndToStart && draggedIndex == null) {
+                                onRemoveTrack(track)
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = false,
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFE11D48).copy(alpha = 0.28f))
+                                    .padding(horizontal = 18.dp),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Remove from playlist",
+                                    tint = Color(0xFFFCA5A5),
+                                )
+                            }
+                        },
+                        content = {
+                            CollectionCompactTrackRow(
+                                index = idx + 1,
+                                track = track,
+                                isActive = currentTrackId == track.id,
+                                isPlaying = isPlaying,
+                                isLiked = track.id in likedTrackIds,
+                                isPinned = track.id in pinnedTrackIds,
+                                isDownloaded = track.id in downloadedTrackIds,
+                                userPlaylists = userPlaylists,
+                                accent = accent,
+                                showDragHandle = true,
+                                isDragging = isDragging,
+                                onDragStart = {
+                                    draggedIndex = idx
+                                    dragOffsetY = 0f
+                                },
+                                onDragDelta = { delta ->
+                                    val cur = draggedIndex ?: return@CollectionCompactTrackRow
+                                    dragOffsetY += delta
+                                    if (dragOffsetY > rowHeightPx * 0.65f && cur < tracks.lastIndex) {
+                                        onReorderTrack?.invoke(cur, cur + 1)
+                                        draggedIndex = cur + 1
+                                        dragOffsetY -= rowHeightPx
+                                    } else if (dragOffsetY < -rowHeightPx * 0.65f && cur > 0) {
+                                        onReorderTrack?.invoke(cur, cur - 1)
+                                        draggedIndex = cur - 1
+                                        dragOffsetY += rowHeightPx
+                                    }
+                                },
+                                onDragEnd = {
+                                    draggedIndex = null
+                                    dragOffsetY = 0f
+                                },
+                                onClick = { onPlayTrack(track) },
+                                onToggleLike = { onToggleLike(track.id) },
+                                onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                                onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                                onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                                onAddToPlaylist = onAddToPlaylist,
+                                onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                onGoToArtist = onGoToArtistTrack?.let { cb -> { cb(track) } },
+                                onStartRadio = onStartTrackRadio?.let { cb -> { cb(track) } },
+                                onDownload = onDownload?.let { cb -> { cb(track) } },
+                                onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
+                                modifier = Modifier
+                                    .zIndex(if (isDragging) 2f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDragging) dragOffsetY else 0f
+                                        shadowElevation = if (isDragging) 10f else 0f
+                                    },
+                            )
+                        },
+                    )
+                } else {
+                    TrackRowItem(
+                        track = track,
+                        isActive = currentTrackId == track.id,
+                        isPlaying = isPlaying,
+                        isLiked = track.id in likedTrackIds,
+                        isPinned = track.id in pinnedTrackIds,
+                        isDownloaded = track.id in downloadedTrackIds,
+                        userPlaylists = userPlaylists,
+                        accent = accent,
+                        subtitleExtra = formatTrackDuration(track.durationMs).takeIf { it.isNotBlank() },
+                        onClick = { onPlayTrack(track) },
+                        onToggleLike = { onToggleLike(track.id) },
+                        onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                        onAddToPlaylistTrack = onAddToPlaylist,
+                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                        onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                        onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                        onGoToArtist = onGoToArtistTrack?.let { cb -> { cb(track) } },
+                        onStartRadio = onStartTrackRadio?.let { cb -> { cb(track) } },
+                        onDownload = onDownload?.let { cb -> { cb(track) } },
+                        onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
+                        useOverflowMenu = true,
+                    )
+                }
             }
         }
     }

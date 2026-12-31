@@ -124,6 +124,8 @@ fun SearchScreen(
     onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
     onGoToArtist: ((Track) -> Unit)? = null,
     onStartRadio: ((Track) -> Unit)? = null,
+    onDownload: ((Track) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
 ) {
     val tokens = LocalUsicTokens.current
     val focusManager = LocalFocusManager.current
@@ -615,6 +617,8 @@ fun SearchScreen(
                     onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                     onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
                     onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                    onDownload = onDownload?.let { cb -> { cb(track) } },
+                    onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
                     modifier = Modifier.animateItem(),
                 )
             }
@@ -654,6 +658,8 @@ fun SearchScreen(
                         onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                         onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
                         onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                        onDownload = onDownload?.let { cb -> { cb(track) } },
+                        onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem(),
@@ -691,6 +697,8 @@ fun SearchScreen(
                                 onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                                 onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
                                 onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                                onDownload = onDownload?.let { cb -> { cb(track) } },
+                                onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
                                 compact = true,
                                 modifier = Modifier
                                     .width(264.dp)
@@ -966,6 +974,8 @@ private fun SearchSongRow(
     onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
     onGoToArtist: (() -> Unit)?,
     onStartRadio: (() -> Unit)?,
+    onDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
@@ -1012,26 +1022,21 @@ private fun SearchSongRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (isDownloaded) {
-                    DownloadedBadge(accent = accent)
-                }
-                Text(
-                    text = if (isDownloaded) "${track.artist} · Offline" else "${track.artist} · YouTube Music",
-                    color = tokens.textMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            com.usic.player.ui.components.TrackMetaLine(
+                artist = track.artist,
+                year = track.year,
+                extra = if (isDownloaded) "Offline" else "YouTube Music",
+                isExplicit = track.isExplicit,
+                isDownloaded = isDownloaded,
+                accent = accent,
+                fontSize = 12.sp,
+            )
         }
         TrackOverflowMenuButton(
             track = track,
             isLiked = isLiked,
             isPinned = isPinned,
+            isDownloaded = isDownloaded,
             accent = accent,
             userPlaylists = userPlaylists,
             onPlayNow = onPlay,
@@ -1043,6 +1048,8 @@ private fun SearchSongRow(
             onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
             onGoToArtist = onGoToArtist,
             onStartRadio = onStartRadio,
+            onDownload = onDownload,
+            onRemoveDownload = onRemoveDownload,
             testTag = "search_song_menu_${track.id}",
         )
     }
@@ -1067,6 +1074,8 @@ private fun SearchVideoCard(
     onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
     onGoToArtist: (() -> Unit)?,
     onStartRadio: (() -> Unit)?,
+    onDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
@@ -1173,26 +1182,20 @@ private fun SearchVideoCard(
                     maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    if (isDownloaded) {
-                        DownloadedBadge(accent = accent)
-                    }
-                    Text(
-                        text = track.artist,
-                        color = tokens.textMuted,
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                com.usic.player.ui.components.TrackMetaLine(
+                    artist = track.artist,
+                    year = track.year,
+                    isExplicit = track.isExplicit,
+                    isDownloaded = isDownloaded,
+                    accent = accent,
+                    fontSize = 12.5.sp,
+                )
             }
             TrackOverflowMenuButton(
                 track = track,
                 isLiked = isLiked,
                 isPinned = isPinned,
+                isDownloaded = isDownloaded,
                 accent = accent,
                 userPlaylists = userPlaylists,
                 onPlayNow = onClick,
@@ -1204,6 +1207,8 @@ private fun SearchVideoCard(
                 onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                 onGoToArtist = onGoToArtist,
                 onStartRadio = onStartRadio,
+                onDownload = onDownload,
+                onRemoveDownload = onRemoveDownload,
                 testTag = "video_menu_${track.id}",
             )
         }

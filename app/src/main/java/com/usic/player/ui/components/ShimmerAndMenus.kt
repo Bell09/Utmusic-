@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
@@ -360,10 +362,76 @@ fun DownloadedBadge(
 }
 
 @Composable
+fun ExplicitBadge(
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalUsicTokens.current
+    Box(
+        modifier = modifier
+            .size(14.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(tokens.textMuted.copy(alpha = 0.28f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "E",
+            color = tokens.text,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            lineHeight = 9.sp,
+        )
+    }
+}
+
+@Composable
+fun TrackMetaLine(
+    artist: String,
+    year: Int? = null,
+    extra: String? = null,
+    isExplicit: Boolean = false,
+    isDownloaded: Boolean = false,
+    accent: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit = 12.sp,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalUsicTokens.current
+    val text = remember(artist, year, extra) {
+        buildList {
+            if (artist.isNotBlank()) add(artist)
+            val cleanYear = year?.takeIf { it > 0 }?.toString().orEmpty()
+            if (cleanYear.isNotEmpty() && (extra.isNullOrBlank() || !extra.contains(cleanYear))) {
+                add(cleanYear)
+            }
+            if (!extra.isNullOrBlank()) add(extra)
+        }.joinToString(" · ")
+    }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (isDownloaded) {
+            DownloadedBadge(accent = accent)
+        }
+        if (isExplicit) {
+            ExplicitBadge()
+        }
+        Text(
+            text = text,
+            color = tokens.textMuted,
+            fontSize = fontSize,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 fun TrackOverflowMenuButton(
     track: Track,
     isLiked: Boolean,
     isPinned: Boolean = false,
+    isDownloaded: Boolean = false,
     accent: Color,
     userPlaylists: List<Playlist> = emptyList(),
     onPlayNow: () -> Unit,
@@ -375,6 +443,8 @@ fun TrackOverflowMenuButton(
     onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
     onGoToArtist: (() -> Unit)? = null,
     onStartRadio: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null,
     iconTint: Color? = null,
     testTag: String = "track_menu_${track.id}",
     modifier: Modifier = Modifier,
@@ -499,6 +569,44 @@ fun TrackOverflowMenuButton(
                         onStartRadio()
                     },
                 )
+            }
+            if ((onDownload != null && !isDownloaded) || (onRemoveDownload != null && isDownloaded)) {
+                HorizontalDivider(
+                    color = tokens.text.copy(alpha = 0.10f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                )
+                if (isDownloaded && onRemoveDownload != null) {
+                    DropdownMenuItem(
+                        text = { Text("Remove download", color = tokens.text) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = tokens.textMuted,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onRemoveDownload()
+                        },
+                    )
+                } else if (!isDownloaded && onDownload != null && !track.youtubeVideoId.isNullOrBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Download offline", color = tokens.text) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = accent,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onDownload()
+                        },
+                    )
+                }
             }
         }
     }

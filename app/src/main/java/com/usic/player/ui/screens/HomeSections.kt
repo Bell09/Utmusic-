@@ -58,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.usic.player.ui.components.ExplicitBadge
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -148,28 +149,6 @@ internal fun HomeSectionTitle(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
-}
-
-@Composable
-private fun ExplicitBadge(
-    modifier: Modifier = Modifier,
-) {
-    val tokens = LocalUsicTokens.current
-    Box(
-        modifier = modifier
-            .size(14.dp)
-            .clip(RoundedCornerShape(3.dp))
-            .background(tokens.textMuted.copy(alpha = 0.30f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "E",
-            color = tokens.text,
-            fontSize = 8.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            lineHeight = 9.sp,
-        )
-    }
 }
 
 /**
@@ -490,6 +469,8 @@ internal fun HomeCompactSongsPagerSection(
     onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
     onGoToArtist: ((Track) -> Unit)? = null,
     onStartRadio: ((Track) -> Unit)? = null,
+    onDownload: ((Track) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
 ) {
     if (tracks.isEmpty()) return
 
@@ -579,6 +560,8 @@ internal fun HomeCompactSongsPagerSection(
                                 onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                                 onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
                                 onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                                onDownload = onDownload?.let { cb -> { cb(track) } },
+                                onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
                             )
                         }
                     }
@@ -607,6 +590,8 @@ private fun HomeSongRow(
     onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
     onGoToArtist: (() -> Unit)?,
     onStartRadio: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+    onRemoveDownload: (() -> Unit)?,
 ) {
     val tokens = LocalUsicTokens.current
 
@@ -659,30 +644,21 @@ private fun HomeSongRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (isDownloaded) {
-                    DownloadedBadge(accent = accent)
-                }
-                if (track.isExplicit) {
-                    ExplicitBadge()
-                }
-                Text(
-                    text = subtitle,
-                    color = tokens.textMuted,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            com.usic.player.ui.components.TrackMetaLine(
+                artist = subtitle,
+                year = track.year,
+                isExplicit = track.isExplicit,
+                isDownloaded = isDownloaded,
+                accent = accent,
+                fontSize = 12.5.sp,
+            )
         }
 
         TrackOverflowMenuButton(
             track = track,
             isLiked = isLiked,
             isPinned = isPinned,
+            isDownloaded = isDownloaded,
             accent = accent,
             userPlaylists = userPlaylists,
             onPlayNow = onPlay,
@@ -694,6 +670,8 @@ private fun HomeSongRow(
             onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
             onGoToArtist = onGoToArtist,
             onStartRadio = onStartRadio,
+            onDownload = onDownload,
+            onRemoveDownload = onRemoveDownload,
             testTag = "home_song_menu_${track.id}",
         )
     }

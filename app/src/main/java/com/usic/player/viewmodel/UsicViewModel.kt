@@ -179,6 +179,11 @@ data class UsicUiState(
     val ytmMoodLoading: Boolean = false,
     val ytmMoodError: String? = null,
 
+    val homeSelectedMoodLabel: String = "All",
+    val homeMoodShelves: List<YtmShelf> = emptyList(),
+    val homeMoodLoading: Boolean = false,
+    val homeMoodError: String? = null,
+
     val lyricsCacheCount: Int = 0,
     val streamCacheCount: Int = 0,
     val storageBytes: Long = 0L,
@@ -272,6 +277,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var previousArtistDetail: YtmBrowseDetail? = null
     private var ytmFeedJob: Job? = null
     private var ytmMoodJob: Job? = null
+    private var homeMoodJob: Job? = null
+    private val homeMoodCache = mutableMapOf<String, List<YtmShelf>>()
     private var suggestionJob: Job? = null
     private var preloadJob: Job? = null
     private var similarFetchJob: Job? = null
@@ -1279,8 +1286,13 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHome() {
+        homeMoodCache.clear()
+        val activeMood = _uiState.value.homeSelectedMoodLabel
         _uiState.update { it.copy(isHomeRefreshing = true) }
         loadYtmShelves()
+        if (!activeMood.equals("All", ignoreCase = true)) {
+            selectHomeMood(activeMood, forceRefresh = true)
+        }
     }
 
     fun loadYtmShelves() {
@@ -1398,6 +1410,147 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 ytmMoodError = null,
             )
         }
+    }
+
+    fun selectHomeMood(label: String, forceRefresh: Boolean = false) {
+        val cleanLabel = label.trim()
+        if (cleanLabel.isEmpty() || cleanLabel.equals("All", ignoreCase = true)) {
+            clearHomeMood()
+            return
+        }
+        val cacheKey = cleanLabel.lowercase()
+        if (!forceRefresh) {
+            val cached = homeMoodCache[cacheKey]
+            if (!cached.isNullOrEmpty()) {
+                homeMoodJob?.cancel()
+                _uiState.update { st ->
+                    st.copy(
+                        homeSelectedMoodLabel = cleanLabel,
+                        homeMoodShelves = filterShelves(cached, st.store),
+                        homeMoodLoading = false,
+                        homeMoodError = null,
+                    )
+                }
+                return
+            }
+        }
+        homeMoodJob?.cancel()
+        _uiState.update {
+            it.copy(
+                homeSelectedMoodLabel = cleanLabel,
+                homeMoodShelves = if (forceRefresh) it.homeMoodShelves else emptyList(),
+                homeMoodLoading = true,
+                homeMoodError = null,
+            )
+        }
+        homeMoodJob = viewModelScope.launch {
+            val synonyms = homeMoodSynonyms(cleanLabel)
+            var categories = rawExplore.moodCategories
+            if (categories.isEmpty()) {
+                val explored = runCatching { ytmClient.fetchExplore() }.getOrNull()
+                if (explored != null && explored.moodCategories.isNotEmpty()) {
+                    rawExplore = explored
+                    categories = explored.moodCategories
+                }
+            }
+            val matchedCategory = categories.firstOrNull { cat ->
+                val catLower = cat.label.lowercase()
+                synonyms.any { syn -> catLower == syn || catLower.contains(syn) || syn.contains(catLower) }
+            }
+            var fetchedShelves: List<YtmShelf> = emptyList()
+            var lastError: String? = null
+            if (matchedCategory != null) {
+                ytmClient.fetchMoodShelves(matchedCategory.browseId, matchedCategory.params)
+                    .onSuccess { shelves -> fetchedShelves = shelves }
+                    .onFailure { err -> lastError = err.message }
+            }
+            // Fallback to live YouTube Music search shelves if this region has no exact mood tile or it returned empty
+            if (fetchedShelves.isEmpty()) {
+                val searchRes = ytmClient.search("$cleanLabel music", YtmSearchFilter.ALL)
+                val synthesized = buildList {
+                    if (searchRes.songs.isNotEmpty()) {
+                        add(
+                            YtmShelf(
+                                id = "hmood_songs_$cacheKey",
+                                title = "$cleanLabel songs",
+                                tracks = searchRes.songs,
+                            ),
+                        )
+                    }
+                    if (searchRes.playlists.isNotEmpty()) {
+                        add(
+                            YtmShelf(
+                                id = "hmood_playlists_$cacheKey",
+                                title = "$cleanLabel playlists",
+                                playlists = searchRes.playlists,
+                            ),
+                        )
+                    }
+                    if (searchRes.albums.isNotEmpty()) {
+                        add(
+                            YtmShelf(
+                                id = "hmood_albums_$cacheKey",
+                                title = "$cleanLabel albums",
+                                albums = searchRes.albums,
+                            ),
+                        )
+                    }
+                    if (searchRes.videos.isNotEmpty()) {
+                        add(
+                            YtmShelf(
+                                id = "hmood_videos_$cacheKey",
+                                title = "$cleanLabel videos",
+                                tracks = searchRes.videos,
+                            ),
+                        )
+                    }
+                }
+                if (synthesized.isNotEmpty()) {
+                    fetchedShelves = synthesized
+                } else if (!searchRes.error.isNullOrBlank()) {
+                    lastError = searchRes.error
+                }
+            }
+            if (fetchedShelves.isNotEmpty()) {
+                homeMoodCache[cacheKey] = fetchedShelves
+            }
+            _uiState.update { st ->
+                if (!st.homeSelectedMoodLabel.equals(cleanLabel, ignoreCase = true)) return@update st
+                st.copy(
+                    homeMoodShelves = filterShelves(fetchedShelves, st.store),
+                    homeMoodLoading = false,
+                    homeMoodError = if (fetchedShelves.isEmpty()) {
+                        lastError ?: "Could not load $cleanLabel shelves from YouTube Music."
+                    } else null,
+                )
+            }
+        }
+    }
+
+    fun clearHomeMood() {
+        homeMoodJob?.cancel()
+        _uiState.update {
+            it.copy(
+                homeSelectedMoodLabel = "All",
+                homeMoodShelves = emptyList(),
+                homeMoodLoading = false,
+                homeMoodError = null,
+            )
+        }
+    }
+
+    private fun homeMoodSynonyms(label: String): List<String> = when (label.lowercase()) {
+        "relax" -> listOf("relax", "chill", "calm", "mellow")
+        "sleep" -> listOf("sleep", "night", "lullaby", "ambient")
+        "sad" -> listOf("sad", "heartbreak", "melancholy", "blue")
+        "feel good" -> listOf("feel good", "happy", "good vibes", "upbeat")
+        "energize" -> listOf("energize", "energy", "hype", "boost")
+        "party" -> listOf("party", "club", "dance")
+        "commute" -> listOf("commute", "drive", "driving", "road trip")
+        "romance" -> listOf("romance", "romantic", "love")
+        "focus" -> listOf("focus", "study", "concentration", "work")
+        "workout" -> listOf("workout", "gym", "fitness", "training")
+        else -> listOf(label.lowercase())
     }
 
     fun loadMusicFeed() {
@@ -2179,6 +2332,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         st.ytmHome.shelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
         st.ytmExplore.shelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
         st.ytmMoodShelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
+        st.homeMoodShelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
         return st.store.playHistory.firstOrNull { it.track.id == trackId }?.track
     }
 
@@ -2372,6 +2526,87 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         showNotice("Added to playlist.")
+    }
+
+    fun reorderPlaylistTracks(playlistId: String, fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+        val currentModal = _uiState.value.playlistModalTracks
+        var updatedTracks: List<Track>? = null
+        var updatedPlaylist: Playlist? = null
+        persistStore { st ->
+            st.copy(
+                playlists = st.playlists.map { p ->
+                    if (p.id != playlistId) return@map p
+                    val baseTracks = if (_uiState.value.selectedPlaylist?.id == playlistId && currentModal.isNotEmpty()) {
+                        currentModal
+                    } else if (p.tracks.isNotEmpty()) {
+                        p.tracks
+                    } else {
+                        p.trackIds.mapNotNull { id -> resolveTrackById(id) }
+                    }
+                    if (baseTracks.isNotEmpty() && fromIndex in baseTracks.indices && toIndex in baseTracks.indices) {
+                        val list = baseTracks.toMutableList()
+                        val moved = list.removeAt(fromIndex)
+                        list.add(toIndex, moved)
+                        val nextPl = p.copy(
+                            trackIds = list.map { it.id },
+                            tracks = list,
+                        )
+                        updatedTracks = list
+                        updatedPlaylist = nextPl
+                        nextPl
+                    } else if (fromIndex in p.trackIds.indices && toIndex in p.trackIds.indices) {
+                        val ids = p.trackIds.toMutableList()
+                        val movedId = ids.removeAt(fromIndex)
+                        ids.add(toIndex, movedId)
+                        val nextPl = p.copy(trackIds = ids)
+                        updatedPlaylist = nextPl
+                        nextPl
+                    } else {
+                        p
+                    }
+                },
+            )
+        }
+        if (updatedPlaylist != null && _uiState.value.selectedPlaylist?.id == playlistId) {
+            _uiState.update { st ->
+                st.copy(
+                    selectedPlaylist = updatedPlaylist,
+                    playlistModalTracks = updatedTracks ?: st.playlistModalTracks,
+                )
+            }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        var updatedTracks: List<Track>? = null
+        var updatedPlaylist: Playlist? = null
+        persistStore { st ->
+            st.copy(
+                playlists = st.playlists.map { p ->
+                    if (p.id != playlistId) return@map p
+                    val nextIds = p.trackIds.filterNot { it == trackId }
+                    val nextTracks = p.tracks.filterNot { it.id == trackId }
+                    val nextPl = p.copy(trackIds = nextIds, tracks = nextTracks)
+                    updatedPlaylist = nextPl
+                    updatedTracks = if (_uiState.value.selectedPlaylist?.id == playlistId) {
+                        _uiState.value.playlistModalTracks.filterNot { it.id == trackId }
+                    } else {
+                        nextTracks
+                    }
+                    nextPl
+                },
+            )
+        }
+        if (updatedPlaylist != null && _uiState.value.selectedPlaylist?.id == playlistId) {
+            _uiState.update { st ->
+                st.copy(
+                    selectedPlaylist = updatedPlaylist,
+                    playlistModalTracks = updatedTracks ?: st.playlistModalTracks.filterNot { it.id == trackId },
+                )
+            }
+        }
+        showNotice("Removed from playlist.")
     }
 
     fun reorderQueue(fromIndex: Int, toIndex: Int) {
@@ -3173,6 +3408,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         browseJob?.cancel()
         ytmFeedJob?.cancel()
         ytmMoodJob?.cancel()
+        homeMoodJob?.cancel()
         suggestionJob?.cancel()
         preloadJob?.cancel()
         similarFetchJob?.cancel()

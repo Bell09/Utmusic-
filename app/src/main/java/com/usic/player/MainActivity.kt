@@ -427,6 +427,7 @@ private fun UsicApp(
     }
     val hazeState = rememberHazeState()
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
+    val pinnedSet = remember(uiState.store.speedDialIds) { uiState.store.speedDialIds.toSet() }
     val downloadedSet = remember(uiState.downloads.downloadedTracks) {
         uiState.downloads.downloadedTracks.mapTo(HashSet()) { it.id }
     }
@@ -597,6 +598,9 @@ private fun UsicApp(
                                         onCreatePlaylistAndAdd = vm::createPlaylistWithTrack,
                                         onGoToArtist = { t -> vm.openArtist("", t.artist, t.artworkUrl) },
                                         onStartRadio = vm::startRadio,
+                                        onSelectMood = vm::selectHomeMood,
+                                        onDownload = vm::enqueueDownload,
+                                        onRemoveDownload = vm::removeDownloadedTrack,
                                     )
 
                                     NavTab.LIBRARY -> LibraryScreen(
@@ -649,6 +653,8 @@ private fun UsicApp(
                                         onCreatePlaylistAndAdd = vm::createPlaylistWithTrack,
                                         onGoToArtist = { t -> vm.openArtist("", t.artist, t.artworkUrl) },
                                         onStartRadio = vm::startRadio,
+                                        onDownload = vm::enqueueDownload,
+                                        onRemoveDownload = vm::removeDownloadedTrack,
                                     )
 
                                     NavTab.SETTINGS -> SettingsScreen(
@@ -746,6 +752,17 @@ private fun UsicApp(
                                     context.startActivity(Intent.createChooser(sendIntent, "Share $title"))
                                 },
                                 onDismiss = { vm.closeYtmBrowse(forceCloseAll = true) },
+                                downloadedTrackIds = downloadedSet,
+                                pinnedTrackIds = pinnedSet,
+                                userPlaylists = uiState.allPlaylists,
+                                onTogglePin = vm::togglePin,
+                                onPlayNext = vm::playNextInQueue,
+                                onAddToQueue = vm::addToQueueEnd,
+                                onAddToPlaylist = vm::addTrackToPlaylist,
+                                onCreatePlaylistAndAdd = vm::createPlaylistWithTrack,
+                                onStartTrackRadio = vm::startRadio,
+                                onDownload = vm::enqueueDownload,
+                                onRemoveDownload = vm::removeDownloadedTrack,
                             )
                         }
 
@@ -825,6 +842,17 @@ private fun UsicApp(
                                     context.startActivity(Intent.createChooser(sendIntent, "Share $title"))
                                 },
                                 onDismiss = { vm.closeYtmBrowse() },
+                                pinnedTrackIds = pinnedSet,
+                                userPlaylists = uiState.allPlaylists,
+                                onTogglePin = vm::togglePin,
+                                onPlayNext = vm::playNextInQueue,
+                                onAddToQueue = vm::addToQueueEnd,
+                                onAddToPlaylist = vm::addTrackToPlaylist,
+                                onCreatePlaylistAndAdd = vm::createPlaylistWithTrack,
+                                onGoToArtistTrack = { t -> vm.openArtist("", t.artist, t.artworkUrl) },
+                                onStartTrackRadio = vm::startRadio,
+                                onDownload = vm::enqueueDownload,
+                                onRemoveDownload = vm::removeDownloadedTrack,
                             )
                         }
 
@@ -884,6 +912,20 @@ private fun UsicApp(
                                         context.startActivity(Intent.createChooser(sendIntent, "Share ${pl.name}"))
                                     },
                                     onDismiss = vm::closePlaylist,
+                                    pinnedTrackIds = pinnedSet,
+                                    userPlaylists = uiState.allPlaylists,
+                                    isEditablePlaylist = !isSmart && !pl.id.startsWith("ytm-") && !pl.source.startsWith("youtube:"),
+                                    onTogglePin = vm::togglePin,
+                                    onPlayNext = vm::playNextInQueue,
+                                    onAddToQueue = vm::addToQueueEnd,
+                                    onAddToPlaylist = vm::addTrackToPlaylist,
+                                    onCreatePlaylistAndAdd = vm::createPlaylistWithTrack,
+                                    onGoToArtistTrack = { t -> vm.openArtist("", t.artist, t.artworkUrl) },
+                                    onStartTrackRadio = vm::startRadio,
+                                    onDownload = vm::enqueueDownload,
+                                    onRemoveDownload = vm::removeDownloadedTrack,
+                                    onReorderTrack = { from, to -> vm.reorderPlaylistTracks(pl.id, from, to) },
+                                    onRemoveTrack = { track -> vm.removeTrackFromPlaylist(pl.id, track.id) },
                                 )
                             }
                         }

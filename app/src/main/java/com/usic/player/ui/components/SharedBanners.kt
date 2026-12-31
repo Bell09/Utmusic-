@@ -142,6 +142,7 @@ fun TrackRowItem(
     isPlaying: Boolean,
     isLiked: Boolean,
     isPinned: Boolean = false,
+    isDownloaded: Boolean = false,
     accent: Color,
     rank: Int? = null,
     subtitleExtra: String? = null,
@@ -151,7 +152,16 @@ fun TrackRowItem(
     onToggleLike: () -> Unit,
     onTogglePin: (() -> Unit)? = null,
     onAddToPlaylist: ((String) -> Unit)? = null,
+    onAddToPlaylistTrack: ((String, String) -> Unit)? = null,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null,
+    onGoToArtist: (() -> Unit)? = null,
+    onStartRadio: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null,
     onDeleteLocal: (() -> Unit)? = null,
+    useOverflowMenu: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
@@ -228,19 +238,14 @@ fun TrackRowItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val sub = buildString {
-                append(track.artist)
-                if (!subtitleExtra.isNullOrBlank()) {
-                    append(" · ")
-                    append(subtitleExtra)
-                }
-            }
-            Text(
-                text = sub,
-                color = tokens.textMuted,
+            TrackMetaLine(
+                artist = track.artist,
+                year = track.year,
+                extra = subtitleExtra,
+                isExplicit = track.isExplicit,
+                isDownloaded = isDownloaded,
+                accent = accent,
                 fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -311,24 +316,47 @@ fun TrackRowItem(
             }
         }
 
-        IconButton(
-            onClick = onToggleLike,
-            modifier = Modifier.testTag("like_${track.id}"),
-        ) {
-            AnimatedContent(
-                targetState = isLiked,
-                transitionSpec = {
-                    (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.65f, animationSpec = UtBounceSpring)) togetherWith
-                        (fadeOut(UtQuickTween) + scaleOut(targetScale = 0.65f))
-                },
-                label = "like_icon",
-            ) { liked ->
-                Icon(
-                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = stringResource(if (liked) R.string.cd_unlike else R.string.cd_like),
-                    tint = likeTint,
-                    modifier = Modifier.size(20.dp),
-                )
+        if (useOverflowMenu) {
+            TrackOverflowMenuButton(
+                track = track,
+                isLiked = isLiked,
+                isPinned = isPinned,
+                isDownloaded = isDownloaded,
+                accent = accent,
+                userPlaylists = userPlaylists,
+                onPlayNow = onClick,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onToggleLike = onToggleLike,
+                onTogglePin = onTogglePin,
+                onAddToPlaylist = onAddToPlaylistTrack ?: onAddToPlaylist?.let { cb -> { plId, _ -> cb(plId) } },
+                onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                onGoToArtist = onGoToArtist,
+                onStartRadio = onStartRadio,
+                onDownload = onDownload,
+                onRemoveDownload = onRemoveDownload,
+                testTag = "row_menu_${track.id}",
+            )
+        } else {
+            IconButton(
+                onClick = onToggleLike,
+                modifier = Modifier.testTag("like_${track.id}"),
+            ) {
+                AnimatedContent(
+                    targetState = isLiked,
+                    transitionSpec = {
+                        (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.65f, animationSpec = UtBounceSpring)) togetherWith
+                            (fadeOut(UtQuickTween) + scaleOut(targetScale = 0.65f))
+                    },
+                    label = "like_icon",
+                ) { liked ->
+                    Icon(
+                        imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = stringResource(if (liked) R.string.cd_unlike else R.string.cd_like),
+                        tint = likeTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }

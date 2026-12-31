@@ -74,11 +74,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.data.ytm.YtmAlbumItem
 import com.usic.player.data.ytm.YtmBrowseDetail
+import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.AmbientBackdrop
 import com.usic.player.ui.components.ArtistLoadingSkeleton
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackArtwork
+import com.usic.player.ui.components.TrackMetaLine
+import com.usic.player.ui.components.TrackOverflowMenuButton
 import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.VerticalLabel
 import com.usic.player.ui.components.headingGlowShadow
@@ -125,6 +128,17 @@ fun ArtistScreen(
     onShare: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    downloadedTrackIds: Set<String> = emptySet(),
+    pinnedTrackIds: Set<String> = emptySet(),
+    userPlaylists: List<Playlist> = emptyList(),
+    onTogglePin: ((String) -> Unit)? = null,
+    onPlayNext: ((Track) -> Unit)? = null,
+    onAddToQueue: ((Track) -> Unit)? = null,
+    onAddToPlaylist: ((String, String) -> Unit)? = null,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
+    onStartTrackRadio: ((Track) -> Unit)? = null,
+    onDownload: ((Track) -> Unit)? = null,
+    onRemoveDownload: ((String) -> Unit)? = null,
 ) {
     val tokens = LocalUsicTokens.current
     var selectedSection by rememberSaveable(detail?.browseId) { mutableStateOf(ArtistSection.OVERVIEW) }
@@ -338,10 +352,21 @@ fun ArtistScreen(
                                     currentTrackId = currentTrackId,
                                     isPlaying = isPlaying,
                                     likedTrackIds = likedTrackIds,
+                                    downloadedTrackIds = downloadedTrackIds,
+                                    pinnedTrackIds = pinnedTrackIds,
+                                    userPlaylists = userPlaylists,
                                     accent = accent,
                                     bottomPadding = bottomClearance,
                                     onPlayTrack = { t -> onPlayTrack(t, allArtistTracks) },
                                     onToggleLike = onToggleLike,
+                                    onTogglePin = onTogglePin,
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                    onStartTrackRadio = onStartTrackRadio,
+                                    onDownload = onDownload,
+                                    onRemoveDownload = onRemoveDownload,
                                     onViewAllSongs = { selectedSection = ArtistSection.SONGS },
                                     onViewAllAlbums = { selectedSection = ArtistSection.ALBUMS },
                                     onViewAllSingles = { selectedSection = ArtistSection.SINGLES },
@@ -353,10 +378,21 @@ fun ArtistScreen(
                                     currentTrackId = currentTrackId,
                                     isPlaying = isPlaying,
                                     likedTrackIds = likedTrackIds,
+                                    downloadedTrackIds = downloadedTrackIds,
+                                    pinnedTrackIds = pinnedTrackIds,
+                                    userPlaylists = userPlaylists,
                                     accent = accent,
                                     bottomPadding = bottomClearance,
                                     onPlayTrack = { t -> onPlayTrack(t, allArtistTracks) },
                                     onToggleLike = onToggleLike,
+                                    onTogglePin = onTogglePin,
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                    onStartTrackRadio = onStartTrackRadio,
+                                    onDownload = onDownload,
+                                    onRemoveDownload = onRemoveDownload,
                                 )
 
                                 ArtistSection.ALBUMS -> ArtistReleaseGridContent(
@@ -380,10 +416,21 @@ fun ArtistScreen(
                                     currentTrackId = currentTrackId,
                                     isPlaying = isPlaying,
                                     likedTrackIds = likedTrackIds,
+                                    downloadedTrackIds = downloadedTrackIds,
+                                    pinnedTrackIds = pinnedTrackIds,
+                                    userPlaylists = userPlaylists,
                                     accent = accent,
                                     bottomPadding = bottomClearance,
                                     onPlayTrack = { t -> onPlayTrack(t, libraryTracks) },
                                     onToggleLike = onToggleLike,
+                                    onTogglePin = onTogglePin,
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                    onStartTrackRadio = onStartTrackRadio,
+                                    onDownload = onDownload,
+                                    onRemoveDownload = onRemoveDownload,
                                 )
                             }
                         }
@@ -511,10 +558,21 @@ private fun ArtistOverviewContent(
     currentTrackId: String?,
     isPlaying: Boolean,
     likedTrackIds: Set<String>,
+    downloadedTrackIds: Set<String>,
+    pinnedTrackIds: Set<String>,
+    userPlaylists: List<Playlist>,
     accent: Color,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onPlayTrack: (Track) -> Unit,
     onToggleLike: (String) -> Unit,
+    onTogglePin: ((String) -> Unit)?,
+    onPlayNext: ((Track) -> Unit)?,
+    onAddToQueue: ((Track) -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onStartTrackRadio: ((Track) -> Unit)?,
+    onDownload: ((Track) -> Unit)?,
+    onRemoveDownload: ((String) -> Unit)?,
     onViewAllSongs: () -> Unit,
     onViewAllAlbums: () -> Unit,
     onViewAllSingles: () -> Unit,
@@ -626,9 +684,20 @@ private fun ArtistOverviewContent(
                     isActive = currentTrackId == track.id,
                     isPlaying = isPlaying,
                     isLiked = track.id in likedTrackIds,
+                    isPinned = track.id in pinnedTrackIds,
+                    isDownloaded = track.id in downloadedTrackIds,
+                    userPlaylists = userPlaylists,
                     accent = accent,
                     onClick = { onPlayTrack(track) },
                     onToggleLike = { onToggleLike(track.id) },
+                    onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                    onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                    onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                    onAddToPlaylist = onAddToPlaylist,
+                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                    onStartRadio = onStartTrackRadio?.let { cb -> { cb(track) } },
+                    onDownload = onDownload?.let { cb -> { cb(track) } },
+                    onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
                 )
             }
         }
@@ -681,9 +750,20 @@ private fun ArtistCompactTrackRow(
     isActive: Boolean,
     isPlaying: Boolean,
     isLiked: Boolean,
+    isPinned: Boolean,
+    isDownloaded: Boolean,
+    userPlaylists: List<Playlist>,
     accent: Color,
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
+    onTogglePin: (() -> Unit)?,
+    onPlayNext: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onStartRadio: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+    onRemoveDownload: (() -> Unit)?,
 ) {
     val tokens = LocalUsicTokens.current
     Row(
@@ -695,7 +775,7 @@ private fun ArtistCompactTrackRow(
             .padding(vertical = 5.dp, horizontal = 4.dp)
             .testTag("artist_song_${track.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         TrackArtwork(
             track = track,
@@ -718,33 +798,34 @@ private fun ArtistCompactTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = track.artist,
-                color = tokens.textMuted,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            TrackMetaLine(
+                artist = track.artist,
+                year = track.year,
+                isExplicit = track.isExplicit,
+                isDownloaded = isDownloaded,
+                accent = accent,
+                fontSize = 12.5.sp,
             )
         }
-        if (isLiked) {
-            IconButton(onClick = onToggleLike) {
-                Icon(
-                    imageVector = Icons.Rounded.Favorite,
-                    contentDescription = "Unlike",
-                    tint = accent,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        } else {
-            IconButton(onClick = onToggleLike) {
-                Icon(
-                    imageVector = Icons.Outlined.FavoriteBorder,
-                    contentDescription = "Like",
-                    tint = tokens.textMuted.copy(alpha = 0.55f),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+        TrackOverflowMenuButton(
+            track = track,
+            isLiked = isLiked,
+            isPinned = isPinned,
+            isDownloaded = isDownloaded,
+            accent = accent,
+            userPlaylists = userPlaylists,
+            onPlayNow = onClick,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onToggleLike = onToggleLike,
+            onTogglePin = onTogglePin,
+            onAddToPlaylist = onAddToPlaylist,
+            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+            onStartRadio = onStartRadio,
+            onDownload = onDownload,
+            onRemoveDownload = onRemoveDownload,
+            testTag = "artist_song_menu_${track.id}",
+        )
     }
 }
 
@@ -754,10 +835,21 @@ private fun ArtistSongsContent(
     currentTrackId: String?,
     isPlaying: Boolean,
     likedTrackIds: Set<String>,
+    downloadedTrackIds: Set<String>,
+    pinnedTrackIds: Set<String>,
+    userPlaylists: List<Playlist>,
     accent: Color,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onPlayTrack: (Track) -> Unit,
     onToggleLike: (String) -> Unit,
+    onTogglePin: ((String) -> Unit)?,
+    onPlayNext: ((Track) -> Unit)?,
+    onAddToQueue: ((Track) -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onStartTrackRadio: ((Track) -> Unit)?,
+    onDownload: ((Track) -> Unit)?,
+    onRemoveDownload: ((String) -> Unit)?,
 ) {
     val tokens = LocalUsicTokens.current
     LazyColumn(
@@ -790,9 +882,21 @@ private fun ArtistSongsContent(
                     isActive = currentTrackId == track.id,
                     isPlaying = isPlaying,
                     isLiked = track.id in likedTrackIds,
+                    isPinned = track.id in pinnedTrackIds,
+                    isDownloaded = track.id in downloadedTrackIds,
+                    userPlaylists = userPlaylists,
                     accent = accent,
                     onClick = { onPlayTrack(track) },
                     onToggleLike = { onToggleLike(track.id) },
+                    onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                    onAddToPlaylistTrack = onAddToPlaylist,
+                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                    onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                    onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                    onStartRadio = onStartTrackRadio?.let { cb -> { cb(track) } },
+                    onDownload = onDownload?.let { cb -> { cb(track) } },
+                    onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
+                    useOverflowMenu = true,
                 )
             }
         }
@@ -857,10 +961,21 @@ private fun ArtistLibraryContent(
     currentTrackId: String?,
     isPlaying: Boolean,
     likedTrackIds: Set<String>,
+    downloadedTrackIds: Set<String>,
+    pinnedTrackIds: Set<String>,
+    userPlaylists: List<Playlist>,
     accent: Color,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onPlayTrack: (Track) -> Unit,
     onToggleLike: (String) -> Unit,
+    onTogglePin: ((String) -> Unit)?,
+    onPlayNext: ((Track) -> Unit)?,
+    onAddToQueue: ((Track) -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onStartTrackRadio: ((Track) -> Unit)?,
+    onDownload: ((Track) -> Unit)?,
+    onRemoveDownload: ((String) -> Unit)?,
 ) {
     val tokens = LocalUsicTokens.current
     LazyColumn(
@@ -893,9 +1008,21 @@ private fun ArtistLibraryContent(
                     isActive = currentTrackId == track.id,
                     isPlaying = isPlaying,
                     isLiked = track.id in likedTrackIds,
+                    isPinned = track.id in pinnedTrackIds,
+                    isDownloaded = track.id in downloadedTrackIds,
+                    userPlaylists = userPlaylists,
                     accent = accent,
                     onClick = { onPlayTrack(track) },
                     onToggleLike = { onToggleLike(track.id) },
+                    onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                    onAddToPlaylistTrack = onAddToPlaylist,
+                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                    onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                    onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                    onStartRadio = onStartTrackRadio?.let { cb -> { cb(track) } },
+                    onDownload = onDownload?.let { cb -> { cb(track) } },
+                    onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
+                    useOverflowMenu = true,
                 )
             }
         }
