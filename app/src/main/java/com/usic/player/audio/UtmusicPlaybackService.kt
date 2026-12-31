@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -31,15 +33,65 @@ import com.usic.player.model.RepeatMode
 import com.usic.player.model.Track
 
 /**
- * Media3 [MediaLibraryService] providing reliable background audio playback,
- * rich MediaStyle notification controls (Prev / Play-Pause / Next / Like / Repeat),
+ * Media3 [MediaLibraryService] providing lightweight background audio playback,
+ * MediaStyle notification controls (Prev / Play-Pause / Next / Like / Repeat),
  * lock-screen artwork & seekbar, Bluetooth/headset media commands, and a minimal
  * browsable library (downloads + imported local files) for Android Auto.
+ *
+ * Notification refreshes are strictly deduplicated and coalesced so Media3's own
+ * built-in player listener handles playback transitions with zero main-thread jank.
  */
 class UtmusicPlaybackService : MediaLibraryService() {
     private var mediaSession: MediaLibraryService.MediaLibrarySession? = null
     private var activePlayerListener: Player.Listener? = null
     private var observedPlayer: Player? = null
+    private var lastLayoutKey: String? = null
+    private var lastForceNotificationRefreshMs: Long = 0L
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingForceNotification = false
+    private val refreshRunnable = Runnable {
+        val force = pendingForceNotification
+        pendingForceNotification = false
+        applySessionUpdate(forceNotification = force)
+    }
+
+    // Pre-built reusable CommandButton instances (zero per-update allocations)
+    private val btnLikeOn: CommandButton by lazy {
+        CommandButton.Builder()
+            .setDisplayName("Unlike")
+            .setIconResId(R.drawable.ic_notif_heart_filled)
+            .setSessionCommand(CMD_TOGGLE_LIKE)
+            .build()
+    }
+    private val btnLikeOff: CommandButton by lazy {
+        CommandButton.Builder()
+            .setDisplayName("Like")
+            .setIconResId(R.drawable.ic_notif_heart_outline)
+            .setSessionCommand(CMD_TOGGLE_LIKE)
+            .build()
+    }
+    private val btnRepeatOff: CommandButton by lazy {
+        CommandButton.Builder()
+            .setDisplayName("Repeat off")
+            .setIconResId(R.drawable.ic_notif_repeat)
+            .setSessionCommand(CMD_CYCLE_REPEAT)
+            .build()
+    }
+    private val btnRepeatAll: CommandButton by lazy {
+        CommandButton.Builder()
+            .setDisplayName("Repeat all")
+            .setIconResId(R.drawable.ic_notif_repeat)
+            .setSessionCommand(CMD_CYCLE_REPEAT)
+            .build()
+    }
+    private val btnRepeatOne: CommandButton by lazy {
+        CommandButton.Builder()
+            .setDisplayName("Repeat one")
+            .setIconResId(R.drawable.ic_notif_repeat_one)
+            .setSessionCommand(CMD_CYCLE_REPEAT)
+            .build()
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -96,12 +148,12 @@ class UtmusicPlaybackService : MediaLibraryService() {
                         if (!trackId.isNullOrBlank()) {
                             engine.onToggleLikeCommand?.invoke(trackId)
                         }
-                        refreshCustomLayoutAndNotification(engine)
+                        scheduleSessionUpdate(forceNotification = true, delayMs = 40L)
                         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                     }
                     ACTION_CYCLE_REPEAT -> {
                         engine.onCycleRepeatCommand?.invoke()
-                        refreshCustomLayoutAndNotification(engine)
+                        scheduleSessionUpdate(forceNotification = true, delayMs = 40L)
                         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                     }
                 }
@@ -175,42 +227,35 @@ class UtmusicPlaybackService : MediaLibraryService() {
             .setCustomLayout(buildCustomLayout(engine))
             .build()
         mediaSession = session
-        addSession(session)
-        attachPlayerListener(exoPlayer, engine)
+        attachTrackTransitionListener(exoPlayer)
 
         engine.onActivePlayerChanged = { activePlayer ->
-            attachPlayerListener(activePlayer, engine)
+            attachTrackTransitionListener(activePlayer)
             mediaSession?.player = wrapPlayer(engine, activePlayer)
-            refreshCustomLayoutAndNotification(engine)
+            scheduleSessionUpdate(forceNotification = false, delayMs = 80L)
         }
         engine.onSessionStateChanged = {
-            refreshCustomLayoutAndNotification(engine)
+            scheduleSessionUpdate(forceNotification = true, delayMs = 120L)
         }
     }
 
     @OptIn(UnstableApi::class)
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val result = super.onStartCommand(intent, flags, startId)
-        val engine = (application as? UtmusicApplication)?.audioEngine
-        if (engine != null) {
-            refreshCustomLayoutAndNotification(engine)
+        val session = mediaSession
+        if (session != null && (session.player.isPlaying || session.player.playWhenReady)) {
+            scheduleSessionUpdate(forceNotification = true, delayMs = 0L)
         }
         return result
     }
 
-    private fun attachPlayerListener(player: Player, engine: UsicAudioEngine) {
+    // Only sync the Like heart icon when the active track changes; Media3's own built-in
+    // MediaSessionService listener already updates the notification on every playback event.
+    private fun attachTrackTransitionListener(player: Player) {
         activePlayerListener?.let { old -> observedPlayer?.removeListener(old) }
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                refreshCustomLayoutAndNotification(engine)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                refreshCustomLayoutAndNotification(engine)
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                refreshCustomLayoutAndNotification(engine)
+                scheduleSessionUpdate(forceNotification = false, delayMs = 100L)
             }
         }
         player.addListener(listener)
@@ -218,15 +263,43 @@ class UtmusicPlaybackService : MediaLibraryService() {
         activePlayerListener = listener
     }
 
+    private fun scheduleSessionUpdate(forceNotification: Boolean, delayMs: Long) {
+        if (forceNotification) pendingForceNotification = true
+        mainHandler.removeCallbacks(refreshRunnable)
+        if (delayMs <= 0L) {
+            mainHandler.post(refreshRunnable)
+        } else {
+            mainHandler.postDelayed(refreshRunnable, delayMs)
+        }
+    }
+
     @OptIn(UnstableApi::class)
-    private fun refreshCustomLayoutAndNotification(engine: UsicAudioEngine) {
+    private fun applySessionUpdate(forceNotification: Boolean) {
         val session = mediaSession ?: return
-        session.setCustomLayout(buildCustomLayout(engine))
-        val shouldForeground = session.player.isPlaying ||
-            session.player.playWhenReady ||
-            session.player.currentMediaItem != null
-        runCatching {
-            onUpdateNotification(session, shouldForeground)
+        val engine = (application as? UtmusicApplication)?.audioEngine ?: return
+
+        val trackId = engine.currentTrackId() ?: session.player.currentMediaItem?.mediaId
+        val liked = !trackId.isNullOrBlank() && (engine.isTrackLiked?.invoke(trackId) == true)
+        val repeatMode = engine.getRepeatMode?.invoke() ?: RepeatMode.OFF
+        val layoutKey = "${trackId.orEmpty()}|$liked|${repeatMode.ordinal}"
+
+        val layoutChanged = layoutKey != lastLayoutKey
+        if (layoutChanged) {
+            lastLayoutKey = layoutKey
+            session.setCustomLayout(buildCustomLayoutForState(liked, repeatMode))
+        }
+
+        // Only poke onUpdateNotification when explicitly requested (permission granted / button press)
+        // and throttle to avoid redundant SystemUI Binder IPC bursts.
+        if (forceNotification) {
+            val now = System.currentTimeMillis()
+            if (layoutChanged || now - lastForceNotificationRefreshMs >= 350L) {
+                lastForceNotificationRefreshMs = now
+                val shouldForeground = session.player.isPlaying || session.player.playWhenReady
+                runCatching {
+                    onUpdateNotification(session, shouldForeground)
+                }
+            }
         }
     }
 
@@ -234,30 +307,18 @@ class UtmusicPlaybackService : MediaLibraryService() {
         val trackId = engine.currentTrackId() ?: mediaSession?.player?.currentMediaItem?.mediaId
         val liked = !trackId.isNullOrBlank() && (engine.isTrackLiked?.invoke(trackId) == true)
         val repeatMode = engine.getRepeatMode?.invoke() ?: RepeatMode.OFF
+        lastLayoutKey = "${trackId.orEmpty()}|$liked|${repeatMode.ordinal}"
+        return buildCustomLayoutForState(liked, repeatMode)
+    }
 
-        val likeButton = CommandButton.Builder()
-            .setDisplayName(if (liked) "Unlike" else "Like")
-            .setIconResId(if (liked) R.drawable.ic_notif_heart_filled else R.drawable.ic_notif_heart_outline)
-            .setSessionCommand(CMD_TOGGLE_LIKE)
-            .build()
-
-        val repeatIcon = if (repeatMode == RepeatMode.ONE) {
-            R.drawable.ic_notif_repeat_one
-        } else {
-            R.drawable.ic_notif_repeat
+    private fun buildCustomLayoutForState(liked: Boolean, repeatMode: RepeatMode): ImmutableList<CommandButton> {
+        val likeBtn = if (liked) btnLikeOn else btnLikeOff
+        val repeatBtn = when (repeatMode) {
+            RepeatMode.OFF -> btnRepeatOff
+            RepeatMode.ALL -> btnRepeatAll
+            RepeatMode.ONE -> btnRepeatOne
         }
-        val repeatLabel = when (repeatMode) {
-            RepeatMode.OFF -> "Repeat off"
-            RepeatMode.ALL -> "Repeat all"
-            RepeatMode.ONE -> "Repeat one"
-        }
-        val repeatButton = CommandButton.Builder()
-            .setDisplayName(repeatLabel)
-            .setIconResId(repeatIcon)
-            .setSessionCommand(CMD_CYCLE_REPEAT)
-            .build()
-
-        return ImmutableList.of(likeButton, repeatButton)
+        return ImmutableList.of(likeBtn, repeatBtn)
     }
 
     private fun ensureNotificationChannel() {
@@ -360,6 +421,7 @@ class UtmusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         activePlayerListener?.let { old -> observedPlayer?.removeListener(old) }
         activePlayerListener = null
         observedPlayer = null

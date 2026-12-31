@@ -332,7 +332,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 userExplicitlyPaused = false
                 ensurePlaybackService()
             }
-            audioEngine.onSessionStateChanged?.invoke()
             savePlaybackSnapshot(playingOverride = playing)
         }
         audioEngine.onBufferingChange = { buffering ->
@@ -520,19 +519,16 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun ensurePlaybackService() {
+        if (playbackServiceStarted) return
         val intent = Intent(appContext, UtmusicPlaybackService::class.java)
-        if (!playbackServiceStarted) {
-            val started = runCatching {
-                androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
-                true
-            }.recoverCatching {
-                appContext.startService(intent)
-                true
-            }.getOrDefault(false)
-            playbackServiceStarted = started
-        } else {
-            audioEngine.onSessionStateChanged?.invoke()
-        }
+        val started = runCatching {
+            androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
+            true
+        }.recoverCatching {
+            appContext.startService(intent)
+            true
+        }.getOrDefault(false)
+        playbackServiceStarted = started
     }
 
     fun refreshPlaybackNotification() {
@@ -2076,7 +2072,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             }
             st.copy(likedTrackIds = next)
         }
-        audioEngine.onSessionStateChanged?.invoke()
+        if (trackId == _uiState.value.currentTrack?.id) {
+            audioEngine.onSessionStateChanged?.invoke()
+        }
     }
 
     fun togglePin(trackId: String) {
