@@ -1,31 +1,54 @@
 package com.usic.player.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,19 +58,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.usic.player.data.ytm.EXPLORE_CHART_COUNTRIES
+import com.usic.player.data.ytm.YtmMoodCategory
 import com.usic.player.data.ytm.YtmShelf
+import com.usic.player.data.ytm.findExploreCountry
 import com.usic.player.model.DialTileStyle
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ApiWarningBanner
 import com.usic.player.ui.components.HomeLoadingSkeleton
 import com.usic.player.ui.components.UtColorTween
+import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.components.headingGlowShadow
+import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
+import com.usic.player.ui.theme.parseHexColor
 import com.usic.player.viewmodel.UsicUiState
 
 private val HomeMoodLabels = listOf(
@@ -103,12 +133,19 @@ fun HomeScreen(
     onSelectMood: (String) -> Unit = {},
     onDownload: ((Track) -> Unit)? = null,
     onRemoveDownload: ((String) -> Unit)? = null,
+    onSelectCountry: (String) -> Unit = {},
+    onSelectYtmMood: (YtmMoodCategory) -> Unit = {},
+    onClearYtmMood: () -> Unit = {},
 ) {
     val tokens = LocalUsicTokens.current
     val listState = rememberLazyListState()
     val pullState = rememberPullToRefreshState()
+    var showCountrySheet by remember { mutableStateOf(false) }
     val selectedMood = uiState.homeSelectedMoodLabel.ifBlank { "All" }
     val isMoodFiltered = !selectedMood.equals("All", ignoreCase = true)
+    val activeCountryCode = uiState.ytmExplore.countryCode.ifBlank { uiState.store.settings.exploreCountryCode }
+    val activeCountry = remember(activeCountryCode) { findExploreCountry(activeCountryCode) }
+    val hasYtmMoods = uiState.ytmExplore.moodCategories.isNotEmpty()
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
@@ -173,10 +210,68 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 24.dp, top = 8.dp),
-                        horizontalArrangement = Arrangement.End,
+                            .padding(start = 16.dp, end = 24.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .tapScale(pressedScale = 0.94f)
+                                .clip(CircleShape)
+                                .clickable { showCountrySheet = true }
+                                .testTag("home_country_picker"),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (tokens.isLight) Color.Black.copy(alpha = 0.06f)
+                                        else Color.White.copy(alpha = 0.10f),
+                                    )
+                                    .border(
+                                        0.85.dp,
+                                        if (tokens.isLight) Color.Black.copy(alpha = 0.10f)
+                                        else Color.White.copy(alpha = 0.18f),
+                                        CircleShape,
+                                    )
+                                    .padding(start = 11.dp, end = 9.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(accent.copy(alpha = 0.18f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = activeCountry.badge,
+                                        color = accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.4.sp,
+                                    )
+                                }
+                                Text(
+                                    text = activeCountry.name,
+                                    color = tokens.text,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Change charts country or region",
+                                    tint = tokens.textMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
                         Text(
                             text = "Home",
                             style = TextStyle(
@@ -441,6 +536,243 @@ fun HomeScreen(
                 }
             }
 
+            // 4.5 Moods & genres grid (live YouTube Music categories)
+            if (hasYtmMoods) {
+                item(key = "home_ytm_moods") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Moods & genres",
+                                style = TextStyle(
+                                    color = tokens.text,
+                                    fontFamily = LocalAlloFontFamily.current,
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.35).sp,
+                                    shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.24f),
+                                ),
+                            )
+                            AnimatedVisibility(
+                                visible = uiState.ytmSelectedMood != null,
+                                enter = fadeIn(UtQuickTween) + scaleIn(initialScale = 0.85f),
+                                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.85f),
+                            ) {
+                                TextButton(
+                                    onClick = onClearYtmMood,
+                                    modifier = Modifier.testTag("home_clear_ytm_mood_filter"),
+                                ) {
+                                    Text("Clear", color = accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        val columns = remember(uiState.ytmExplore.moodCategories) {
+                            uiState.ytmExplore.moodCategories.chunked(3)
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(
+                                items = columns,
+                                key = { idx, _ -> "home_ytm_mood_col_$idx" },
+                                contentType = { _, _ -> "ytm_mood_col" },
+                            ) { _, col ->
+                                Column(
+                                    modifier = Modifier.width(164.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    col.forEach { category ->
+                                        val moodColor = parseHexColor(category.colorHex)
+                                        val active = uiState.ytmSelectedMood?.label == category.label
+                                        val tileBg by animateColorAsState(
+                                            targetValue = if (active) moodColor.copy(alpha = 0.16f) else Color.Transparent,
+                                            animationSpec = UtColorTween,
+                                            label = "home_ytm_mood_bg_${category.label}",
+                                        )
+                                        val tileBorder by animateColorAsState(
+                                            targetValue = if (active) moodColor.copy(alpha = 0.65f) else tokens.text.copy(alpha = 0.10f),
+                                            animationSpec = UtColorTween,
+                                            label = "home_ytm_mood_border_${category.label}",
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(tileBg)
+                                                .border(1.dp, tileBorder, RoundedCornerShape(10.dp))
+                                                .clickable { onSelectYtmMood(category) }
+                                                .testTag("home_ytm_mood_${category.label.lowercase().replace(' ', '_')}"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(5.dp)
+                                                    .height(48.dp)
+                                                    .background(moodColor),
+                                            )
+                                            Text(
+                                                text = category.label,
+                                                color = tokens.text,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Selected Moods & genres shelves
+            if (uiState.ytmSelectedMood != null) {
+                if (uiState.ytmMoodLoading) {
+                    item(key = "home_ytm_mood_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(80.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = accent)
+                        }
+                    }
+                } else if (!uiState.ytmMoodError.isNullOrBlank()) {
+                    item(key = "home_ytm_mood_error") {
+                        ApiWarningBanner(
+                            message = uiState.ytmMoodError,
+                            onRetry = { onSelectYtmMood(uiState.ytmSelectedMood) },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                } else {
+                    items(
+                        items = uiState.ytmMoodShelves,
+                        key = { "hm_ytm_${it.id}" },
+                        contentType = { "ytm_shelf" },
+                    ) { shelf ->
+                        YtmShelfSection(
+                            shelf = shelf,
+                            currentTrackId = uiState.currentTrack?.id,
+                            isPlaying = uiState.isPlaying,
+                            likedSet = likedSet,
+                            accent = accent,
+                            onPlayTrack = onPlayTrack,
+                            onToggleLike = onToggleLike,
+                            onOpenPlaylist = onOpenPlaylist,
+                            onOpenYtmBrowse = onOpenYtmBrowse,
+                            pinnedSet = pinnedSet,
+                            downloadedSet = downloadedTrackIds,
+                            userPlaylists = uiState.allPlaylists,
+                            onTogglePin = onTogglePin,
+                            onPlayNext = onPlayNext,
+                            onAddToQueue = onAddToQueue,
+                            onAddToPlaylist = onAddToPlaylist,
+                            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                            onGoToArtist = onGoToArtist,
+                            onStartRadio = onStartRadio,
+                            onDownload = onDownload,
+                            onRemoveDownload = onRemoveDownload,
+                            horizontalPadding = 12.dp,
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+            }
+
+            // 4.6 Live Regional Charts (Charts · GL Global / country + Video charts, Top artists, etc.)
+            if (uiState.ytmExplore.chartShelves.isNotEmpty() && uiState.ytmSelectedMood == null) {
+                item(key = "home_charts_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .testTag("home_charts_region_header"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Charts · ${activeCountry.badge} ${activeCountry.name}",
+                                style = TextStyle(
+                                    color = tokens.textHeading,
+                                    fontFamily = LocalAlloFontFamily.current,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.3).sp,
+                                    shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 10f, alpha = 0.24f),
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (uiState.ytmExploreLoading) {
+                            CircularProgressIndicator(
+                                color = accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                items(
+                    items = uiState.ytmExplore.chartShelves,
+                    key = { "hchart_${activeCountry.code}_${it.id}" },
+                    contentType = { "ytm_chart_shelf" },
+                ) { shelf ->
+                    YtmShelfSection(
+                        shelf = shelf,
+                        currentTrackId = uiState.currentTrack?.id,
+                        isPlaying = uiState.isPlaying,
+                        likedSet = likedSet,
+                        accent = accent,
+                        onPlayTrack = onPlayTrack,
+                        onToggleLike = onToggleLike,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onOpenYtmBrowse = onOpenYtmBrowse,
+                        pinnedSet = pinnedSet,
+                        downloadedSet = downloadedTrackIds,
+                        userPlaylists = uiState.allPlaylists,
+                        onTogglePin = onTogglePin,
+                        onPlayNext = onPlayNext,
+                        onAddToQueue = onAddToQueue,
+                        onAddToPlaylist = onAddToPlaylist,
+                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                        onGoToArtist = onGoToArtist,
+                        onStartRadio = onStartRadio,
+                        onDownload = onDownload,
+                        onRemoveDownload = onRemoveDownload,
+                        horizontalPadding = 12.dp,
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+
         // 5. Albums & singles (square rounded artwork carousel)
         if (sections.albumsAndSingles.isNotEmpty()) {
             item(key = "home_albums_singles") {
@@ -556,6 +888,114 @@ fun HomeScreen(
         }
             } // end else (!isMoodFiltered)
     }
+    }
+
+    if (showCountrySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCountrySheet = false },
+            sheetState = sheetState,
+            containerColor = if (tokens.isLight) Color(0xFFF6F6F9) else Color(0xFF15161D),
+            contentColor = tokens.text,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Charts & discovery region",
+                        color = tokens.textHeading,
+                        fontFamily = LocalAlloFontFamily.current,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        text = "Choose Global or a country to load live YouTube Music charts and trending releases",
+                        color = tokens.textMuted,
+                        fontSize = 12.5.sp,
+                    )
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .testTag("home_country_sheet_list"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(
+                        items = EXPLORE_CHART_COUNTRIES,
+                        key = { it.code },
+                    ) { country ->
+                        val selected = country.code.equals(activeCountry.code, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) accent.copy(alpha = 0.14f) else Color.Transparent,
+                                )
+                                .clickable {
+                                    showCountrySheet = false
+                                    onSelectCountry(country.code)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("home_country_${country.code.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (selected) accent.copy(alpha = 0.20f)
+                                        else tokens.text.copy(alpha = 0.08f),
+                                    )
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = country.badge,
+                                    color = if (selected) accent else tokens.text,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.4.sp,
+                                )
+                            }
+                            Text(
+                                text = country.name,
+                                color = if (selected) accent else tokens.text,
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = country.code,
+                                color = tokens.textMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected region",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

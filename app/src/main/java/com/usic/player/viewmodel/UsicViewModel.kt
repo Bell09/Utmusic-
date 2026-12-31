@@ -207,7 +207,6 @@ data class UsicUiState(
     val activeSection: RailSection
         get() = when (activeTab) {
             NavTab.HOME -> RailSection.QUICK_PICKS
-            NavTab.EXPLORE -> RailSection.EXPLORE
             NavTab.SEARCH -> RailSection.SEARCH
             NavTab.SETTINGS -> RailSection.SETTINGS
             NavTab.LIBRARY -> when (libraryTab) {
@@ -1416,7 +1415,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (!isPullRefresh && !prev.equals(normalized, ignoreCase = true)) {
-                showNotice("Explore charts: ${findExploreCountry(normalized).name}")
+                showNotice("Charts: ${findExploreCountry(normalized).name}")
             }
         }
     }
@@ -1937,14 +1936,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSection(section: RailSection) {
-        val enteringExplore = section == RailSection.EXPLORE &&
-            _uiState.value.ytmExplore.chartShelves.isEmpty() &&
-            _uiState.value.ytmExplore.shelves.isEmpty() &&
-            !_uiState.value.ytmExploreLoading
         _uiState.update { state ->
             when (section) {
                 RailSection.QUICK_PICKS -> state.copy(activeTab = NavTab.HOME)
-                RailSection.EXPLORE -> state.copy(activeTab = NavTab.EXPLORE)
                 RailSection.SEARCH -> state.copy(activeTab = NavTab.SEARCH)
                 RailSection.SETTINGS -> state.copy(
                     lastTabBeforeSettings = if (state.activeTab != NavTab.SETTINGS) state.activeTab else state.lastTabBeforeSettings,
@@ -1954,9 +1948,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 RailSection.ARTISTS -> state.copy(libraryTab = LibTab.ARTISTS, activeTab = NavTab.LIBRARY)
                 RailSection.LIBRARY -> state.copy(libraryTab = LibTab.SONGS, activeTab = NavTab.LIBRARY)
             }
-        }
-        if (enteringExplore) {
-            refreshExplore()
         }
     }
 
