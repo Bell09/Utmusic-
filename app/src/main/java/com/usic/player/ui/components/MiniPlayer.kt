@@ -12,7 +12,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -25,12 +24,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -48,11 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,8 +62,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
@@ -77,7 +80,44 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Smooth scalloped/wavy cookie circle (10 gentle lobes) for the mini-player album art.
+ */
+private class ScallopedCookieShape(
+    private val lobes: Int = 10,
+    private val amplitudeFraction: Float = 0.068f,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val outerR = minOf(cx, cy)
+        val baseR = outerR * (1f - amplitudeFraction)
+        val amp = outerR * amplitudeFraction
+        val steps = 120
+        val phaseOffset = -PI / 2.0
+        val path = Path()
+        for (i in 0..steps) {
+            val theta = (2.0 * PI * i / steps) + phaseOffset
+            val r = (baseR + amp * cos(lobes * (theta - phaseOffset))).toFloat()
+            val x = cx + r * cos(theta).toFloat()
+            val y = cy + r * sin(theta).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
+
+private val MiniPlayerArtworkShape = ScallopedCookieShape(lobes = 10, amplitudeFraction = 0.068f)
 
 @Composable
 fun MiniPlayer(
@@ -136,24 +176,12 @@ fun MiniPlayer(
     )
 
     val rawC1 = glowColors.getOrNull(0) ?: accent
-    val rawC2 = glowColors.getOrNull(1) ?: tokens.accentSoft
-    val rawC3 = glowColors.getOrNull(2) ?: lerpColor(rawC1, rawC2, 0.5f)
-    val rawC4 = glowColors.getOrNull(3) ?: rawC2
+    val rawC4 = glowColors.getOrNull(3) ?: glowColors.getOrNull(1) ?: tokens.accentSoft
 
-    val glowStart by animateColorAsState(
-        targetValue = boostVibrantGlowColor(rawC1, isDarkSurface = isDarkSurface, minSat = 0.78f, lightnessBoost = 0.04f),
+    val progressBarColor by animateColorAsState(
+        targetValue = boostVibrantGlowColor(rawC1, isDarkSurface = isDarkSurface, minSat = 0.72f, lightnessBoost = 0.08f),
         animationSpec = tween(550),
-        label = "mini_glow_start",
-    )
-    val glowMid by animateColorAsState(
-        targetValue = boostVibrantGlowColor(rawC2, isDarkSurface = isDarkSurface, minSat = 0.84f, lightnessBoost = 0.08f),
-        animationSpec = tween(550),
-        label = "mini_glow_mid",
-    )
-    val glowEnd by animateColorAsState(
-        targetValue = boostVibrantGlowColor(rawC3, isDarkSurface = isDarkSurface, minSat = 0.82f, lightnessBoost = 0.14f),
-        animationSpec = tween(550),
-        label = "mini_glow_end",
+        label = "mini_bar_color",
     )
     val glassBaseTint by animateColorAsState(
         targetValue = rawC4,
@@ -161,37 +189,28 @@ fun MiniPlayer(
         label = "mini_glass_tint",
     )
 
-    val tipHighlight = remember(glowEnd, isDarkSurface) {
-        if (isDarkSurface) lerpColor(glowEnd, Color(0xFFFFFCEB), 0.72f)
-        else lerpColor(glowEnd, Color.White, 0.45f)
-    }
-
-    val pillShape = RoundedCornerShape(24.dp)
-    val artShape = if (shape == MiniPlayerShape.CIRCULAR) CircleShape else RoundedCornerShape(12.dp)
+    val pillShape = CircleShape
     val glassTint = if (tokens.isLight) {
-        lerpColor(Color.White, glassBaseTint, 0.18f).copy(alpha = 0.34f)
+        lerpColor(Color.White, glassBaseTint, 0.16f).copy(alpha = 0.34f)
     } else {
-        lerpColor(Color(0xFF101014), glassBaseTint, 0.36f).copy(alpha = 0.34f)
+        lerpColor(Color(0xFF101014), glassBaseTint, 0.30f).copy(alpha = 0.34f)
     }
     val glassStyle = remember(tokens.isLight, glassTint) {
         HazeStyle(
             backgroundColor = Color.Transparent,
             tint = HazeTint(glassTint),
-            blurRadius = 5.dp,
-            noiseFactor = 0.04f,
+            blurRadius = 6.dp,
+            noiseFactor = 0.03f,
             fallbackTint = HazeTint(
                 if (tokens.isLight) glassTint.copy(alpha = 0.62f)
                 else glassTint.copy(alpha = 0.56f),
             ),
         )
     }
-    val glassBorder = remember(tokens.isLight, glowMid) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (tokens.isLight) 0.55f else 0.16f),
-                lerpColor(Color.White, glowMid, 0.35f).copy(alpha = if (tokens.isLight) 0.28f else 0.10f),
-            ),
-        )
+    val hairlineBorder = if (tokens.isLight) {
+        Color.Black.copy(alpha = 0.12f)
+    } else {
+        Color.White.copy(alpha = 0.16f)
     }
 
     Box(
@@ -263,7 +282,6 @@ fun MiniPlayer(
 
                         when (lockAxis) {
                             1 -> {
-                                // Smooth rubber-band damping past threshold so horizontal skip feels elastic
                                 val damped = if (abs(rawX) <= maxPullX) rawX
                                 else {
                                     val sign = if (rawX >= 0f) 1f else -1f
@@ -288,7 +306,6 @@ fun MiniPlayer(
                                         expandStarted = true
                                         currentExpandDragStart?.invoke()
                                     }
-                                    // The player itself follows the finger cleanly with no rubber band.
                                     follow(-upRaw)
                                     dragY = 0f
                                 } else {
@@ -312,7 +329,7 @@ fun MiniPlayer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .tapScale(pressedScale = 0.975f)
+                .tapScale(pressedScale = 0.978f)
                 .graphicsLayer {
                     val morphTy = visualTranslationYProvider?.invoke() ?: 0f
                     translationY = morphTy + animDragY.coerceIn(-maxPullY, 0f)
@@ -326,302 +343,208 @@ fun MiniPlayer(
                 }
                 .clip(pillShape)
                 .hazeEffect(state = hazeState, style = glassStyle)
-                .border(1.dp, glassBorder, pillShape),
+                .border(0.85.dp, hairlineBorder, pillShape),
         ) {
-        // Layer 1: Focused luminous underglow cast upward by the active progress bar
-        Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
-            val w = size.width
-            val h = size.height
-            val activeX = (w * smoothProgress).coerceIn(0f, w)
-
-            if (activeX > 1f) {
-                // Smooth glow rising softly from the active bar span into the glass
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.50f to Color.Transparent,
-                        0.76f to glowStart.copy(alpha = if (isDarkSurface) 0.14f else 0.10f),
-                        0.93f to glowMid.copy(alpha = if (isDarkSurface) 0.30f else 0.22f),
-                        1.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.46f else 0.32f),
-                        startY = 0f,
-                        endY = h,
-                    ),
-                    topLeft = Offset.Zero,
-                    size = Size(activeX, h),
-                )
-
-                // Soft radiant bloom hugging the crisp leading edge
-                val bloomRadius = 38.dp.toPx()
-                val bloomCenter = Offset(activeX, h)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.58f else 0.38f),
-                        0.30f to glowEnd.copy(alpha = if (isDarkSurface) 0.30f else 0.22f),
-                        0.68f to glowMid.copy(alpha = if (isDarkSurface) 0.10f else 0.08f),
-                        1.0f to Color.Transparent,
-                        center = bloomCenter,
-                        radius = bloomRadius,
-                    ),
-                    radius = bloomRadius,
-                    center = bloomCenter,
+            // Swipe-right indicator (Previous track)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp)
+                    .graphicsLayer {
+                        val p = (animDragX / skipThresholdPx).coerceIn(0f, 1f)
+                        alpha = p
+                        val s = 0.65f + p * 0.45f
+                        scaleX = s
+                        scaleY = s
+                        translationX = -10.dp.toPx() * (1f - p)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = null,
+                    tint = tokens.text,
+                    modifier = Modifier.size(22.dp),
                 )
             }
-        }
 
-        // Swipe-right indicator (Previous track)
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 12.dp)
-                .graphicsLayer {
-                    val p = (animDragX / skipThresholdPx).coerceIn(0f, 1f)
-                    alpha = p
-                    val s = 0.65f + p * 0.45f
-                    scaleX = s
-                    scaleY = s
-                    translationX = -10.dp.toPx() * (1f - p)
-                },
-            contentAlignment = Alignment.Center,
-        ) {
+            // Swipe-left indicator (Next track)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 14.dp)
+                    .graphicsLayer {
+                        val p = (-animDragX / skipThresholdPx).coerceIn(0f, 1f)
+                        alpha = p
+                        val s = 0.65f + p * 0.45f
+                        scaleX = s
+                        scaleY = s
+                        translationX = 10.dp.toPx() * (1f - p)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = null,
+                    tint = tokens.text,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            // Subtle swipe-up chevron shown only while pulling up
             Icon(
-                imageVector = Icons.Rounded.SkipPrevious,
+                imageVector = Icons.Rounded.KeyboardArrowUp,
                 contentDescription = null,
-                tint = tipHighlight,
-                modifier = Modifier.size(22.dp),
+                tint = tokens.text,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 2.dp)
+                    .size(16.dp)
+                    .graphicsLayer {
+                        val p = (-animDragY / expandThresholdPx).coerceIn(0f, 1f)
+                        alpha = p * 0.90f
+                        translationY = (1f - p) * 6.dp.toPx() - p * 2.dp.toPx()
+                    },
             )
-        }
 
-        // Swipe-left indicator (Next track)
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 14.dp)
-                .graphicsLayer {
-                    val p = (-animDragX / skipThresholdPx).coerceIn(0f, 1f)
-                    alpha = p
-                    val s = 0.65f + p * 0.45f
-                    scaleX = s
-                    scaleY = s
-                    translationX = 10.dp.toPx() * (1f - p)
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = null,
-                tint = tipHighlight,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-
-        // Swipe-up indicator pill + subtle chevron hint
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 5.dp)
-                .graphicsLayer {
-                    val p = (-animDragY / expandThresholdPx).coerceIn(0f, 1f)
-                    scaleX = 1f + p * 0.55f
-                    scaleY = 1f + p * 0.35f
-                    alpha = (0.18f + p * 0.68f).coerceIn(0.18f, 0.86f)
-                }
-                .width(26.dp)
-                .height(2.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(tokens.text),
-        )
-        Icon(
-            imageVector = Icons.Rounded.KeyboardArrowUp,
-            contentDescription = null,
-            tint = tipHighlight,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 1.dp)
-                .size(16.dp)
-                .graphicsLayer {
-                    val p = (-animDragY / expandThresholdPx).coerceIn(0f, 1f)
-                    alpha = p * 0.90f
-                    translationY = (1f - p) * 6.dp.toPx() - p * 2.dp.toPx()
-                },
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 12.dp, end = 6.dp, bottom = 2.dp)
-                .graphicsLayer {
-                    translationX = animDragX * 0.52f
-                    alpha = (1f - abs(animDragX) / (skipThresholdPx * 2.4f)).coerceIn(0.42f, 1f)
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            AnimatedContent(
-                targetState = track,
-                contentKey = { it.id },
-                transitionSpec = {
-                    val dir = slideDirection
-                    (fadeIn(UtQuickTween) + slideInHorizontally { dir * (it / 3) }) togetherWith
-                        (fadeOut(tween(150)) + slideOutHorizontally { -dir * (it / 3) })
-                },
-                modifier = Modifier.weight(1f),
-                label = "mini_track_switch",
-            ) { current ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TrackArtwork(
-                        track = current,
-                        isPlaying = isPlaying,
-                        iconSize = 18.dp,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .onGloballyPositioned { coords ->
-                                if (onArtworkBoundsChanged != null) {
-                                    val r = coords.boundsInRoot()
-                                    if (!r.isEmpty && r.width > 1f) onArtworkBoundsChanged(r)
-                                }
-                            }
-                            .graphicsLayer { alpha = artworkAlpha }
-                            .clip(artShape),
-                    )
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center,
+            // Main content row: scalloped artwork + crisp title/artist + chunky pause/play
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 10.dp, end = 10.dp)
+                    .graphicsLayer {
+                        translationX = animDragX * 0.52f
+                        alpha = (1f - abs(animDragX) / (skipThresholdPx * 2.4f)).coerceIn(0.42f, 1f)
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AnimatedContent(
+                    targetState = track,
+                    contentKey = { it.id },
+                    transitionSpec = {
+                        val dir = slideDirection
+                        (fadeIn(UtQuickTween) + slideInHorizontally { dir * (it / 3) }) togetherWith
+                            (fadeOut(tween(150)) + slideOutHorizontally { -dir * (it / 3) })
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = "mini_track_switch",
+                ) { current ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text(
-                            text = current.title,
-                            color = tokens.text,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        TrackArtwork(
+                            track = current,
+                            isPlaying = false,
+                            showEqBadge = false,
+                            iconSize = 20.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (onArtworkBoundsChanged != null) {
+                                        val r = coords.boundsInRoot()
+                                        if (!r.isEmpty && r.width > 1f) onArtworkBoundsChanged(r)
+                                    }
+                                }
+                                .graphicsLayer { alpha = artworkAlpha }
+                                .clip(MiniPlayerArtworkShape),
                         )
-                        Text(
-                            text = current.artist,
-                            color = tokens.textMuted,
-                            fontSize = 12.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = current.title,
+                                color = tokens.text,
+                                fontSize = 18.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = current.artist,
+                                color = tokens.textMuted.copy(alpha = if (tokens.isLight) 0.78f else 0.80f),
+                                fontSize = 14.5.sp,
+                                lineHeight = 17.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onTogglePlay,
+                    modifier = Modifier
+                        .tapScale(pressedScale = 0.84f)
+                        .testTag("mini_player_toggle_play"),
+                ) {
+                    val cdText = stringResource(if (isPlaying) R.string.cd_pause else R.string.cd_play)
+                    AnimatedContent(
+                        targetState = isPlaying,
+                        transitionSpec = {
+                            (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.72f, animationSpec = UtBounceSpring)) togetherWith
+                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f))
+                        },
+                        label = "mini_play_morph",
+                    ) { playing ->
+                        if (playing) {
+                            // Bold rounded capsule double-bar pause icon matching the reference
+                            Canvas(
+                                modifier = Modifier
+                                    .size(width = 16.dp, height = 20.dp)
+                                    .semantics { contentDescription = cdText },
+                            ) {
+                                val barW = 5.4.dp.toPx()
+                                val barH = size.height
+                                val r = CornerRadius(barW / 2f, barW / 2f)
+                                drawRoundRect(
+                                    color = tokens.text,
+                                    topLeft = Offset.Zero,
+                                    size = Size(barW, barH),
+                                    cornerRadius = r,
+                                )
+                                drawRoundRect(
+                                    color = tokens.text,
+                                    topLeft = Offset(size.width - barW, 0f),
+                                    size = Size(barW, barH),
+                                    cornerRadius = r,
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = cdText,
+                                tint = tokens.text,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            IconButton(
-                onClick = onTogglePlay,
+            // Crisp flush bottom-edge progress bar clipped cleanly to the capsule curve
+            Canvas(
                 modifier = Modifier
-                    .tapScale(pressedScale = 0.84f)
-                    .testTag("mini_player_toggle_play"),
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .graphicsLayer(),
             ) {
-                AnimatedContent(
-                    targetState = isPlaying,
-                    transitionSpec = {
-                        (fadeIn(UtQuickTween) + scaleIn(initialScale = 0.7f, animationSpec = UtBounceSpring)) togetherWith
-                            (fadeOut(tween(120)) + scaleOut(targetScale = 0.7f))
-                    },
-                    label = "mini_play_morph",
-                ) { playing ->
-                    Icon(
-                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(if (playing) R.string.cd_pause else R.string.cd_play),
-                        tint = tokens.text,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-            }
-        }
-
-        // Layer 2: Crisp flush bottom-edge glowing progress bar (matches pill curve with clean straight end)
-        Canvas(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(22.dp)
-                .graphicsLayer(),
-        ) {
-            val w = size.width
-            val h = size.height
-            val activeX = (w * smoothProgress).coerceIn(0f, w)
-            val barH = 4.dp.toPx()
-
-            // Ultra-subtle full-width hairline so the unplayed bottom edge stays clean
-            drawRect(
-                color = if (tokens.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.06f),
-                topLeft = Offset(0f, h - 1.dp.toPx()),
-                size = Size(w, 1.dp.toPx()),
-            )
-
-            if (activeX > 1f) {
-                val barStart = lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
-                val barMid = lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
-                val barTip = lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
-
-                val barBrush = Brush.horizontalGradient(
-                    0.0f to barStart,
-                    0.58f to barMid,
-                    1.0f to barTip,
-                    startX = 0f,
-                    endX = activeX,
-                )
-
-                // Soft multi-tier upward glow hugging the crisp bar without blurring its edges
-                val glowTiers = listOf(
-                    18.dp.toPx() to (if (isDarkSurface) 0.10f else 0.07f),
-                    12.dp.toPx() to (if (isDarkSurface) 0.20f else 0.13f),
-                    7.5.dp.toPx() to (if (isDarkSurface) 0.36f else 0.22f),
-                )
-                glowTiers.forEach { (tierH, tierAlpha) ->
+                val activeX = (size.width * smoothProgress).coerceIn(0f, size.width)
+                if (activeX > 0.5f) {
                     drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            1.0f to barTip.copy(alpha = tierAlpha),
-                            startY = h - tierH,
-                            endY = h,
-                        ),
-                        topLeft = Offset(0f, h - tierH),
-                        size = Size(activeX, tierH),
+                        color = progressBarColor,
+                        topLeft = Offset.Zero,
+                        size = Size(activeX, size.height),
                     )
                 }
-
-                // Luminous radial halo around the crisp leading edge
-                val tipRadius = 18.dp.toPx()
-                val tipCenter = Offset(activeX, h - barH * 0.5f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.60f else 0.36f),
-                        0.32f to barTip.copy(alpha = if (isDarkSurface) 0.42f else 0.26f),
-                        1.0f to Color.Transparent,
-                        center = tipCenter,
-                        radius = tipRadius,
-                    ),
-                    radius = tipRadius,
-                    center = tipCenter,
-                )
-
-                // Crisp solid gradient fill flush along the bottom edge with a clean vertical cut-off
-                drawRect(
-                    brush = barBrush,
-                    topLeft = Offset(0f, h - barH),
-                    size = Size(activeX, barH),
-                )
-
-                // Delicate bright inner highlight along the top edge of the bar so it feels backlit
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.18f else 0.14f),
-                        0.75f to Color.White.copy(alpha = if (isDarkSurface) 0.42f else 0.28f),
-                        1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.80f else 0.52f),
-                        startX = 0f,
-                        endX = activeX,
-                    ),
-                    topLeft = Offset(0f, h - barH),
-                    size = Size(activeX, 1.dp.toPx()),
-                )
             }
-        }
         }
     }
 }

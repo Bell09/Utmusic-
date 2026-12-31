@@ -330,6 +330,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 consecutiveAutoSkips = 0
                 userExplicitlyPaused = false
                 ensurePlaybackService()
+                audioEngine.onSessionStateChanged?.invoke()
             }
             savePlaybackSnapshot(playingOverride = playing)
         }
@@ -458,55 +459,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             launch(Dispatchers.IO) { refreshCacheStats() }
             launch { ytmAuthManager.restoreSession() }
 
-            // Phase A: restore the last queue/track/position checkpoint.
-            val snapshot = playbackStore.load()
-            if (snapshot != null && snapshot.queue.isNotEmpty() && _uiState.value.currentTrack == null) {
-                val current = snapshot.queue.firstOrNull { it.id == snapshot.currentTrackId }
-                    ?: snapshot.queue.first()
-                val shouldAutoPlay = loadedStore.settings.resumePlaybackOnReopen && snapshot.wasPlaying
-                if (shouldAutoPlay) {
-                    ensurePlaybackService()
-                    userExplicitlyPaused = false
-                } else {
-                    userExplicitlyPaused = !snapshot.wasPlaying
-                }
-                _uiState.update {
-                    it.copy(
-                        queue = snapshot.queue,
-                        currentTrack = current,
-                        shuffle = snapshot.shuffle,
-                        repeat = snapshot.repeat,
-                        positionMs = snapshot.positionMs,
-                        durationMs = current.durationMs,
-                        isPlaying = shouldAutoPlay && current.source != TrackSource.YOUTUBE,
-                    )
-                }
-                val cachedFile = withContext(Dispatchers.IO) { audioCache.findFile(current.id) }
-                when {
-                    cachedFile != null -> audioEngine.loadTrack(
-                        track = current,
-                        autoPlay = shouldAutoPlay,
-                        startMs = snapshot.positionMs,
-                        overrideUrl = Uri.fromFile(cachedFile).toString(),
-                    )
-                    current.source == TrackSource.LOCAL || current.audioUrl?.startsWith("file://") == true ->
-                        audioEngine.loadTrack(current, autoPlay = shouldAutoPlay, startMs = snapshot.positionMs)
-                    current.source == TrackSource.YOUTUBE && !current.youtubeVideoId.isNullOrBlank() &&
-                        !OfflineMode.enabled ->
-                        resolveAndPlayYouTubeTrack(
-                            track = current,
-                            nextQueue = null,
-                            startMs = snapshot.positionMs,
-                            forceRefresh = false,
-                            isRefresh = true,
-                            autoPlay = shouldAutoPlay,
-                        )
-                    else -> Unit
-                }
-                fetchLyricsFor(current)
-                refreshTrackExtras(current)
-            }
-
+            // Start fresh on app launch with no open playing song until the user selects one.
             loadMusicFeed()
             launch {
                 delay(5_000L)

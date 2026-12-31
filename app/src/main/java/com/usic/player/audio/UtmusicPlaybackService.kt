@@ -49,6 +49,9 @@ class UtmusicPlaybackService : MediaLibraryService() {
     private var activePlayerListener: Player.Listener? = null
     private var observedPlayer: Player? = null
     private var lastLayoutKey: String? = null
+    private var lastNotifiedTrackId: String? = null
+    private var lastNotifiedPlaying: Boolean = false
+    private var lastPostedForeground: Boolean = false
     private var lastForceNotificationRefreshMs: Long = 0L
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -302,13 +305,26 @@ class UtmusicPlaybackService : MediaLibraryService() {
             .build()
     }
 
-    // Only sync the Like heart icon when the active track changes; Media3's own built-in
-    // MediaSessionService listener already updates the notification on every playback event.
+    // Sync notification when playback state, track, or custom action icons change.
+    // State-change deduplication prevents redundant SystemUI Binder IPC bursts.
     private fun attachTrackTransitionListener(player: Player) {
         activePlayerListener?.let { old -> observedPlayer?.removeListener(old) }
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                scheduleSessionUpdate(forceNotification = false, delayMs = 100L)
+                val active = player.isPlaying || player.playWhenReady
+                scheduleSessionUpdate(forceNotification = active, delayMs = 80L)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                scheduleSessionUpdate(forceNotification = isPlaying || lastPostedForeground, delayMs = 60L)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && player.currentMediaItem != null) {
+                    scheduleSessionUpdate(forceNotification = true, delayMs = 80L)
+                } else if (!playWhenReady && lastPostedForeground) {
+                    scheduleSessionUpdate(forceNotification = true, delayMs = 100L)
+                }
             }
         }
         player.addListener(listener)
@@ -342,13 +358,20 @@ class UtmusicPlaybackService : MediaLibraryService() {
             session.setCustomLayout(buildCustomLayoutForState(liked, repeatMode))
         }
 
-        // Only poke onUpdateNotification when explicitly requested (permission granted / button press)
-        // and throttle to avoid redundant SystemUI Binder IPC bursts.
-        if (forceNotification) {
+        val hasMedia = session.player.currentMediaItem != null
+        val isNowPlaying = session.player.isPlaying
+        val shouldForeground = isNowPlaying || session.player.playWhenReady
+        val stateChanged = (shouldForeground != lastPostedForeground) ||
+            (trackId != lastNotifiedTrackId) ||
+            (isNowPlaying != lastNotifiedPlaying)
+
+        if (hasMedia && (stateChanged || forceNotification)) {
             val now = System.currentTimeMillis()
-            if (layoutChanged || now - lastForceNotificationRefreshMs >= 350L) {
+            if (stateChanged || layoutChanged || now - lastForceNotificationRefreshMs >= 350L) {
                 lastForceNotificationRefreshMs = now
-                val shouldForeground = session.player.isPlaying || session.player.playWhenReady
+                lastPostedForeground = shouldForeground
+                lastNotifiedTrackId = trackId
+                lastNotifiedPlaying = isNowPlaying
                 runCatching {
                     onUpdateNotification(session, shouldForeground)
                 }
@@ -475,6 +498,9 @@ class UtmusicPlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        lastPostedForeground = false
+        lastNotifiedTrackId = null
+        lastNotifiedPlaying = false
         mainHandler.removeCallbacksAndMessages(null)
         activePlayerListener?.let { old -> observedPlayer?.removeListener(old) }
         activePlayerListener = null

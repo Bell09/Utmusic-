@@ -1229,7 +1229,7 @@ fun NowPlayingSheet(
                                             }
                                         }
 
-                                        // Left-aligned editorial italic serif title + artist
+                                        // Left-aligned clean upright title + artist matching the MiniPlayer style
                                         AnimatedContent(
                                             targetState = track,
                                             contentKey = { it.id },
@@ -1247,38 +1247,21 @@ fun NowPlayingSheet(
                                             ) {
                                                 Text(
                                                     text = currentTrack.title,
-                                                    style = TextStyle(
-                                                        brush = dynamicTextBrush,
-                                                        fontFamily = LocalAlloFontFamily.current,
-                                                        fontStyle = FontStyle.Italic,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 32.sp,
-                                                        letterSpacing = (-0.6).sp,
-                                                        lineHeight = 36.sp,
-                                                        shadow = Shadow(
-                                                            color = primaryColor.copy(alpha = 0.28f),
-                                                            offset = Offset.Zero,
-                                                            blurRadius = 14f,
-                                                        ),
-                                                    ),
+                                                    color = Color.White,
+                                                    fontSize = 24.sp,
+                                                    lineHeight = 28.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = (-0.2).sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     textAlign = TextAlign.Start,
                                                 )
                                                 Text(
                                                     text = currentTrack.artist,
-                                                    style = TextStyle(
-                                                        brush = dynamicMutedTextBrush,
-                                                        fontFamily = LocalAlloFontFamily.current,
-                                                        fontSize = 13.5.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        letterSpacing = 0.8.sp,
-                                                        shadow = Shadow(
-                                                            color = secondaryColor.copy(alpha = 0.20f),
-                                                            offset = Offset.Zero,
-                                                            blurRadius = 8f,
-                                                        ),
-                                                    ),
+                                                    color = Color.White.copy(alpha = 0.78f),
+                                                    fontSize = 15.sp,
+                                                    lineHeight = 18.sp,
+                                                    fontWeight = FontWeight.Normal,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )

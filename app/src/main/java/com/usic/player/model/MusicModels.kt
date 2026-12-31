@@ -195,7 +195,7 @@ data class AppSettingsState(
     // Phase A: offline-first mode
     val offlineMode: Boolean = false,
     // Phase B: playback recovery and integrations
-    val resumePlaybackOnReopen: Boolean = true,
+    val resumePlaybackOnReopen: Boolean = false,
     val autoSkipOnError: Boolean = false,
     val scrobbleEnabled: Boolean = false,
     val listenBrainzEnabled: Boolean = false,
