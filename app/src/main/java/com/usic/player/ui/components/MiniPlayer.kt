@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -176,18 +177,35 @@ fun MiniPlayer(
     )
 
     val rawC1 = glowColors.getOrNull(0) ?: accent
-    val rawC4 = glowColors.getOrNull(3) ?: glowColors.getOrNull(1) ?: tokens.accentSoft
+    val rawC2 = glowColors.getOrNull(1) ?: tokens.accentSoft
+    val rawC3 = glowColors.getOrNull(2) ?: lerpColor(rawC1, rawC2, 0.5f)
+    val rawC4 = glowColors.getOrNull(3) ?: rawC2
 
-    val progressBarColor by animateColorAsState(
-        targetValue = boostVibrantGlowColor(rawC1, isDarkSurface = isDarkSurface, minSat = 0.72f, lightnessBoost = 0.08f),
+    val glowStart by animateColorAsState(
+        targetValue = boostVibrantGlowColor(rawC1, isDarkSurface = isDarkSurface, minSat = 0.78f, lightnessBoost = 0.04f),
         animationSpec = tween(550),
-        label = "mini_bar_color",
+        label = "mini_glow_start",
+    )
+    val glowMid by animateColorAsState(
+        targetValue = boostVibrantGlowColor(rawC2, isDarkSurface = isDarkSurface, minSat = 0.84f, lightnessBoost = 0.08f),
+        animationSpec = tween(550),
+        label = "mini_glow_mid",
+    )
+    val glowEnd by animateColorAsState(
+        targetValue = boostVibrantGlowColor(rawC3, isDarkSurface = isDarkSurface, minSat = 0.82f, lightnessBoost = 0.14f),
+        animationSpec = tween(550),
+        label = "mini_glow_end",
     )
     val glassBaseTint by animateColorAsState(
         targetValue = rawC4,
         animationSpec = tween(550),
         label = "mini_glass_tint",
     )
+
+    val tipHighlight = remember(glowEnd, isDarkSurface) {
+        if (isDarkSurface) lerpColor(glowEnd, Color(0xFFFFFCEB), 0.72f)
+        else lerpColor(glowEnd, Color.White, 0.45f)
+    }
 
     val pillShape = CircleShape
     val glassTint = if (tokens.isLight) {
@@ -345,6 +363,44 @@ fun MiniPlayer(
                 .hazeEffect(state = hazeState, style = glassStyle)
                 .border(0.85.dp, hairlineBorder, pillShape),
         ) {
+            // Layer 1: Focused luminous underglow cast upward by the active progress bar
+            Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
+                val w = size.width
+                val h = size.height
+                val activeX = (w * smoothProgress).coerceIn(0f, w)
+
+                if (activeX > 1f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.50f to Color.Transparent,
+                            0.76f to glowStart.copy(alpha = if (isDarkSurface) 0.14f else 0.10f),
+                            0.93f to glowMid.copy(alpha = if (isDarkSurface) 0.30f else 0.22f),
+                            1.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.46f else 0.32f),
+                            startY = 0f,
+                            endY = h,
+                        ),
+                        topLeft = Offset.Zero,
+                        size = Size(activeX, h),
+                    )
+
+                    val bloomRadius = 38.dp.toPx()
+                    val bloomCenter = Offset(activeX, h)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to tipHighlight.copy(alpha = if (isDarkSurface) 0.58f else 0.38f),
+                            0.30f to glowEnd.copy(alpha = if (isDarkSurface) 0.30f else 0.22f),
+                            0.68f to glowMid.copy(alpha = if (isDarkSurface) 0.10f else 0.08f),
+                            1.0f to Color.Transparent,
+                            center = bloomCenter,
+                            radius = bloomRadius,
+                        ),
+                        radius = bloomRadius,
+                        center = bloomCenter,
+                    )
+                }
+            }
+
             // Swipe-right indicator (Previous track)
             Box(
                 modifier = Modifier
@@ -528,20 +584,91 @@ fun MiniPlayer(
                 }
             }
 
-            // Crisp flush bottom-edge progress bar clipped cleanly to the capsule curve
+            // Layer 2: Crisp flush bottom-edge glowing progress bar (matches pill curve with clean straight end)
             Canvas(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(22.dp)
                     .graphicsLayer(),
             ) {
-                val activeX = (size.width * smoothProgress).coerceIn(0f, size.width)
-                if (activeX > 0.5f) {
+                val w = size.width
+                val h = size.height
+                val activeX = (w * smoothProgress).coerceIn(0f, w)
+                val barH = 4.dp.toPx()
+
+                // Ultra-subtle full-width hairline so the unplayed bottom edge stays clean
+                drawRect(
+                    color = if (tokens.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.06f),
+                    topLeft = Offset(0f, h - 1.dp.toPx()),
+                    size = Size(w, 1.dp.toPx()),
+                )
+
+                if (activeX > 1f) {
+                    val barStart = lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
+                    val barMid = lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
+                    val barTip = lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
+
+                    val barBrush = Brush.horizontalGradient(
+                        0.0f to barStart,
+                        0.58f to barMid,
+                        1.0f to barTip,
+                        startX = 0f,
+                        endX = activeX,
+                    )
+
+                    // Soft multi-tier upward glow hugging the crisp bar without blurring its edges
+                    val glowTiers = listOf(
+                        18.dp.toPx() to (if (isDarkSurface) 0.10f else 0.07f),
+                        12.dp.toPx() to (if (isDarkSurface) 0.20f else 0.13f),
+                        7.5.dp.toPx() to (if (isDarkSurface) 0.36f else 0.22f),
+                    )
+                    glowTiers.forEach { (tierH, tierAlpha) ->
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                1.0f to barTip.copy(alpha = tierAlpha),
+                                startY = h - tierH,
+                                endY = h,
+                            ),
+                            topLeft = Offset(0f, h - tierH),
+                            size = Size(activeX, tierH),
+                        )
+                    }
+
+                    // Luminous radial halo around the crisp leading edge
+                    val tipRadius = 18.dp.toPx()
+                    val tipCenter = Offset(activeX, h - barH * 0.5f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.60f else 0.36f),
+                            0.32f to barTip.copy(alpha = if (isDarkSurface) 0.42f else 0.26f),
+                            1.0f to Color.Transparent,
+                            center = tipCenter,
+                            radius = tipRadius,
+                        ),
+                        radius = tipRadius,
+                        center = tipCenter,
+                    )
+
+                    // Crisp solid gradient fill flush along the bottom edge with a clean vertical cut-off
                     drawRect(
-                        color = progressBarColor,
-                        topLeft = Offset.Zero,
-                        size = Size(activeX, size.height),
+                        brush = barBrush,
+                        topLeft = Offset(0f, h - barH),
+                        size = Size(activeX, barH),
+                    )
+
+                    // Delicate bright inner highlight along the top edge of the bar so it feels backlit
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.18f else 0.14f),
+                            0.75f to Color.White.copy(alpha = if (isDarkSurface) 0.42f else 0.28f),
+                            1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.80f else 0.52f),
+                            startX = 0f,
+                            endX = activeX,
+                        ),
+                        topLeft = Offset(0f, h - barH),
+                        size = Size(activeX, 1.dp.toPx()),
                     )
                 }
             }
