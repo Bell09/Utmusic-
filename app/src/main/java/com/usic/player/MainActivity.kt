@@ -603,9 +603,6 @@ private fun UsicApp(
                                         onSelectMood = vm::selectHomeMood,
                                         onDownload = vm::enqueueDownload,
                                         onRemoveDownload = vm::removeDownloadedTrack,
-                                        onPlayTimeOfDayMix = vm::playTimeOfDayMix,
-                                        onCycleSimilarSeed = vm::cycleSimilarToSeed,
-                                        onRetrySimilarTo = { vm.refreshSimilarToShelves(forceRefresh = true) },
                                     )
 
                                     NavTab.EXPLORE -> ExploreScreen(
@@ -632,8 +629,6 @@ private fun UsicApp(
                                         onStartRadio = vm::startRadio,
                                         onDownload = vm::enqueueDownload,
                                         onRemoveDownload = vm::removeDownloadedTrack,
-                                        onCycleSimilarSeed = vm::cycleSimilarToSeed,
-                                        onRetrySimilarTo = { vm.refreshSimilarToShelves(forceRefresh = true) },
                                     )
 
                                     NavTab.LIBRARY -> LibraryScreen(

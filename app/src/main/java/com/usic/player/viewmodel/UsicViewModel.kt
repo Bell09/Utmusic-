@@ -792,7 +792,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 playCounts = st.playCounts + (track.id to ((st.playCounts[track.id] ?: 0) + 1)),
             )
         }
-        refreshTimeOfDayMix()
     }
 
     private fun scrobbleTargets(): ScrobbleTargets {
@@ -1377,8 +1376,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     } else null,
                 )
             }
-            refreshTimeOfDayMix()
-            refreshSimilarToShelves(forceRefresh = _uiState.value.similarToState.shelves.isEmpty())
         }
     }
 

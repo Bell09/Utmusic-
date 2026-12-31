@@ -103,9 +103,6 @@ fun HomeScreen(
     onSelectMood: (String) -> Unit = {},
     onDownload: ((Track) -> Unit)? = null,
     onRemoveDownload: ((String) -> Unit)? = null,
-    onPlayTimeOfDayMix: (Boolean) -> Unit = {},
-    onCycleSimilarSeed: () -> Unit = {},
-    onRetrySimilarTo: () -> Unit = {},
 ) {
     val tokens = LocalUsicTokens.current
     val listState = rememberLazyListState()
@@ -402,34 +399,6 @@ fun HomeScreen(
                 }
             }
 
-            // 2.5 Time-of-Day Vibe Mix (Morning Boost / Afternoon Flow / Evening Unwind / Late Night Drive)
-            if (uiState.timeOfDayMix != null && uiState.timeOfDayMix.tracks.isNotEmpty()) {
-                item(key = "home_time_of_day_mix") {
-                    HomeTimeOfDayMixSection(
-                        mix = uiState.timeOfDayMix,
-                        currentTrackId = uiState.currentTrack?.id,
-                        isPlaying = uiState.isPlaying,
-                        likedSet = likedSet,
-                        pinnedSet = pinnedSet,
-                        downloadedSet = downloadedTrackIds,
-                        userPlaylists = uiState.allPlaylists,
-                        accent = accent,
-                        onPlayMix = onPlayTimeOfDayMix,
-                        onPlayTrack = onPlayTrack,
-                        onToggleLike = onToggleLike,
-                        onTogglePin = onTogglePin,
-                        onPlayNext = onPlayNext,
-                        onAddToQueue = onAddToQueue,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
-                        onGoToArtist = onGoToArtist,
-                        onStartRadio = onStartRadio,
-                        onDownload = onDownload,
-                        onRemoveDownload = onRemoveDownload,
-                    )
-                }
-            }
-
             // 3. Your daily discover (hero discovery cards right below Quick picks to break up song rows)
             if (sections.dailyDiscover.isNotEmpty()) {
                 item(key = "home_daily_discover") {
@@ -462,38 +431,6 @@ fun HomeScreen(
                         onAddToQueue = onAddToQueue,
                         onToggleLike = onToggleLike,
                         onTogglePin = onTogglePin,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
-                        onGoToArtist = onGoToArtist,
-                        onStartRadio = onStartRadio,
-                        onDownload = onDownload,
-                        onRemoveDownload = onRemoveDownload,
-                    )
-                }
-            }
-
-            // 4.5 "Similar to <Artist / Track>" live YouTube Music discovery shelf
-            if (uiState.similarToState.seed != null || uiState.similarToState.shelves.isNotEmpty() || uiState.similarToState.loading) {
-                item(key = "home_similar_to") {
-                    SimilarToDiscoverySection(
-                        state = uiState.similarToState,
-                        currentTrackId = uiState.currentTrack?.id,
-                        isPlaying = uiState.isPlaying,
-                        likedSet = likedSet,
-                        pinnedSet = pinnedSet,
-                        downloadedSet = downloadedTrackIds,
-                        userPlaylists = uiState.allPlaylists,
-                        accent = accent,
-                        sectionTag = "home_similar_to_section",
-                        onCycleSeed = onCycleSimilarSeed,
-                        onRetry = onRetrySimilarTo,
-                        onPlayTrack = onPlayTrack,
-                        onToggleLike = onToggleLike,
-                        onTogglePin = onTogglePin,
-                        onOpenPlaylist = onOpenPlaylist,
-                        onOpenYtmBrowse = onOpenYtmBrowse,
-                        onPlayNext = onPlayNext,
-                        onAddToQueue = onAddToQueue,
                         onAddToPlaylist = onAddToPlaylist,
                         onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                         onGoToArtist = onGoToArtist,

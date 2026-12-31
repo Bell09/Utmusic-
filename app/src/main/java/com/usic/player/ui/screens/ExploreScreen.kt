@@ -122,8 +122,6 @@ fun ExploreScreen(
     onStartRadio: ((Track) -> Unit)? = null,
     onDownload: ((Track) -> Unit)? = null,
     onRemoveDownload: ((String) -> Unit)? = null,
-    onCycleSimilarSeed: () -> Unit = {},
-    onRetrySimilarTo: () -> Unit = {},
 ) {
     val tokens = LocalUsicTokens.current
     var selectedLocalMood by remember { mutableStateOf<MoodId?>(null) }
@@ -612,41 +610,6 @@ fun ExploreScreen(
                         onDownload = onDownload,
                         onRemoveDownload = onRemoveDownload,
                         modifier = Modifier.animateItem(),
-                    )
-                }
-            }
-
-            // "Similar to <Artist / Track>" live related discovery section
-            if (uiState.ytmSelectedMood == null &&
-                (uiState.similarToState.seed != null || uiState.similarToState.shelves.isNotEmpty() || uiState.similarToState.loading)
-            ) {
-                item(key = "explore_similar_to") {
-                    SimilarToDiscoverySection(
-                        state = uiState.similarToState,
-                        currentTrackId = uiState.currentTrack?.id,
-                        isPlaying = uiState.isPlaying,
-                        likedSet = likedSet,
-                        pinnedSet = pinnedSet,
-                        downloadedSet = downloadedTrackIds,
-                        userPlaylists = uiState.allPlaylists,
-                        accent = accent,
-                        sectionTag = "explore_similar_to_section",
-                        onCycleSeed = onCycleSimilarSeed,
-                        onRetry = onRetrySimilarTo,
-                        onPlayTrack = onPlayTrack,
-                        onToggleLike = onToggleLike,
-                        onTogglePin = { id -> onTogglePin?.invoke(id) },
-                        onOpenPlaylist = onOpenPlaylist,
-                        onOpenYtmBrowse = onOpenYtmBrowse,
-                        onPlayNext = onPlayNext,
-                        onAddToQueue = onAddToQueue,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
-                        onGoToArtist = onGoToArtist,
-                        onStartRadio = onStartRadio,
-                        onDownload = onDownload,
-                        onRemoveDownload = onRemoveDownload,
-                        horizontalPadding = 0.dp,
                     )
                 }
             }
