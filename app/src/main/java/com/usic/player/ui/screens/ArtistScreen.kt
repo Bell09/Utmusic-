@@ -619,7 +619,7 @@ private fun ArtistOverviewContent(
                 )
             }
         } else {
-            items(songs.take(8), key = { "ov_song_${it.id}" }) { track ->
+            items(songs, key = { "ov_song_${it.id}" }) { track ->
                 ArtistCompactTrackRow(
                     track = track,
                     isActive = currentTrackId == track.id,
@@ -635,13 +635,13 @@ private fun ArtistOverviewContent(
         if (albums.isNotEmpty()) {
             item {
                 ArtistReleaseCarouselHeader(
-                    title = "Albums",
+                    title = "Albums (${albums.size})",
                     onViewAll = onViewAllAlbums,
                 )
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(albums.take(10), key = { "ov_al_${it.browseId}" }) { album ->
+                    items(albums, key = { "ov_al_${it.browseId}" }) { album ->
                         ArtistReleaseCard(
                             item = album,
                             onClick = { onOpenAlbum(album.browseId) },
@@ -655,13 +655,13 @@ private fun ArtistOverviewContent(
         if (singles.isNotEmpty()) {
             item {
                 ArtistReleaseCarouselHeader(
-                    title = "Singles & EPs",
+                    title = "Singles & EPs (${singles.size})",
                     onViewAll = onViewAllSingles,
                 )
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(singles.take(10), key = { "ov_sg_${it.browseId}" }) { single ->
+                    items(singles, key = { "ov_sg_${it.browseId}" }) { single ->
                         ArtistReleaseCard(
                             item = single,
                             onClick = { onOpenAlbum(single.browseId) },

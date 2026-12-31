@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 enum class YtmSearchFilter(val label: String, val innerTubeParams: String?) {
     ALL("All", null),
     SONGS("Songs", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"),
+    VIDEOS("Videos", "EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D"),
     ARTISTS("Artists", "EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D"),
     ALBUMS("Albums", "EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D"),
     PLAYLISTS("Playlists", "EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D"),
@@ -31,12 +32,14 @@ data class YtmAlbumItem(
 
 data class YtmSearchResults(
     val songs: List<Track> = emptyList(),
+    val videos: List<Track> = emptyList(),
     val artists: List<YtmArtistItem> = emptyList(),
     val albums: List<YtmAlbumItem> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val error: String? = null,
 ) {
-    fun isEmpty(): Boolean = songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
+    fun isEmpty(): Boolean =
+        songs.isEmpty() && videos.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
 }
 
 data class YtmBrowseDetail(

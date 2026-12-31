@@ -214,7 +214,20 @@ fun HomeScreen(
             }
         }
 
-        // 3. Trending songs for you (header + circular '>' pill + 4-row column pager)
+        // 3. Your daily discover (hero discovery cards right below Quick picks to break up song rows)
+        if (sections.dailyDiscover.isNotEmpty()) {
+            item(key = "home_daily_discover") {
+                HomeDailyDiscoverSection(
+                    tracks = sections.dailyDiscover,
+                    currentTrackId = uiState.currentTrack?.id,
+                    isPlaying = uiState.isPlaying,
+                    accent = accent,
+                    onPlayTrack = onPlayTrack,
+                )
+            }
+        }
+
+        // 4. Trending songs for you (4-row vertical column pager)
         if (sections.trending.isNotEmpty()) {
             item(key = "home_trending_songs") {
                 HomeCompactSongsPagerSection(
@@ -233,20 +246,19 @@ fun HomeScreen(
             }
         }
 
-        // 4. Your daily discover (header + outlined "Play all" pill + large overlay hero cards)
-        if (sections.dailyDiscover.isNotEmpty()) {
-            item(key = "home_daily_discover") {
-                HomeDailyDiscoverSection(
-                    tracks = sections.dailyDiscover,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
+        // 5. Albums & singles (square rounded artwork carousel)
+        if (sections.albumsAndSingles.isNotEmpty()) {
+            item(key = "home_albums_singles") {
+                HomeAlbumsAndSinglesSection(
+                    items = sections.albumsAndSingles,
                     accent = accent,
-                    onPlayTrack = onPlayTrack,
+                    onOpenAlbum = onOpenYtmBrowse,
+                    onOpenPlaylist = onOpenPlaylist,
                 )
             }
         }
 
-        // 5. Music videos (16:9 wide rounded thumbnail carousel)
+        // 6. Music videos (16:9 wide rounded thumbnail carousel)
         if (sections.musicVideos.isNotEmpty()) {
             item(key = "home_music_videos") {
                 HomeVideoCarouselSection(
@@ -261,7 +273,59 @@ fun HomeScreen(
             }
         }
 
-        // 6. Live performances (16:9 wide rounded thumbnail carousel)
+        // 7. Remaining personalized YouTube Music shelves (Song mix, playlists, artists, albums)
+        if (sections.remainingShelves.isNotEmpty()) {
+            items(
+                items = sections.remainingShelves,
+                key = { "h_ytm_${it.id}" },
+                contentType = { shelf ->
+                    if (shelf.tracks.isNotEmpty() && shelf.albums.isEmpty() && shelf.playlists.isEmpty() && shelf.artists.isEmpty()) {
+                        "home_compact_songs_shelf"
+                    } else {
+                        "ytm_shelf"
+                    }
+                },
+            ) { shelf ->
+                val isSongsOnlyShelf = shelf.tracks.isNotEmpty() &&
+                    shelf.albums.isEmpty() &&
+                    shelf.playlists.isEmpty() &&
+                    shelf.artists.isEmpty()
+                if (isSongsOnlyShelf) {
+                    HomeCompactSongsPagerSection(
+                        title = shelf.title,
+                        tracks = shelf.tracks,
+                        currentTrackId = uiState.currentTrack?.id,
+                        isPlaying = uiState.isPlaying,
+                        likedSet = likedSet,
+                        pinnedSet = pinnedSet,
+                        accent = accent,
+                        sectionTag = "h_ytm_${shelf.id}",
+                        onPlayTrack = onPlayTrack,
+                        onToggleLike = onToggleLike,
+                        onTogglePin = onTogglePin,
+                        modifier = Modifier.animateItem(),
+                    )
+                } else {
+                    YtmShelfSection(
+                        shelf = shelf,
+                        currentTrackId = uiState.currentTrack?.id,
+                        isPlaying = uiState.isPlaying,
+                        likedSet = likedSet,
+                        accent = accent,
+                        onPlayTrack = onPlayTrack,
+                        onToggleLike = onToggleLike,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onOpenYtmBrowse = onOpenYtmBrowse,
+                        pinnedSet = pinnedSet,
+                        onTogglePin = onTogglePin,
+                        horizontalPadding = 12.dp,
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        }
+
+        // 8. Live performances (16:9 wide rounded thumbnail carousel anchored at the bottom)
         if (sections.livePerformances.isNotEmpty()) {
             item(key = "home_live_performances") {
                 HomeVideoCarouselSection(
@@ -272,42 +336,6 @@ fun HomeScreen(
                     accent = accent,
                     sectionTag = "home_live_performances_section",
                     onPlayTrack = onPlayTrack,
-                )
-            }
-        }
-
-        // 7. Albums & singles (square rounded artwork carousel)
-        if (sections.albumsAndSingles.isNotEmpty()) {
-            item(key = "home_albums_singles") {
-                HomeAlbumsAndSinglesSection(
-                    items = sections.albumsAndSingles,
-                    accent = accent,
-                    onOpenAlbum = onOpenYtmBrowse,
-                    onOpenPlaylist = onOpenPlaylist,
-                )
-            }
-        }
-
-        // Any extra unmatched YouTube Music shelves remain accessible below
-        if (sections.remainingShelves.isNotEmpty()) {
-            items(
-                items = sections.remainingShelves,
-                key = { "h_ytm_${it.id}" },
-                contentType = { "ytm_shelf" },
-            ) { shelf ->
-                YtmShelfSection(
-                    shelf = shelf,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    likedSet = likedSet,
-                    accent = accent,
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onOpenYtmBrowse = onOpenYtmBrowse,
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .animateItem(),
                 )
             }
         }

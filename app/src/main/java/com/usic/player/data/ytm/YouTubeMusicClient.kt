@@ -7,6 +7,7 @@ import com.usic.player.data.lyrics.ParsedDocument
 import com.usic.player.data.lyrics.YouTubeLyricsApi
 import com.usic.player.data.lyrics.YouTubeSubtitleLyricsProvider
 import com.usic.player.data.lyrics.YouTubeTranscriptCue
+import com.usic.player.model.Track
 import com.metrolist.innertubex.models.YouTubeClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -247,7 +248,7 @@ class YouTubeMusicClient(
         val body = res.body ?: return YtmSearchResults(
             error = res.errorMessage ?: "Could not search YouTube Music.",
         )
-        return InnerTubeParser.parseSearchResults(body)
+        return InnerTubeParser.parseSearchResults(body, filter)
     }
 
     // ---------- Radio / mix queue (Phase B) ----------
@@ -501,7 +502,12 @@ class YouTubeMusicClient(
                 primaryDetail.singles.isEmpty()
             )
         if (!needsFallback) {
-            return Result.success(primaryDetail)
+            val enriched = if ((normalizedId.startsWith("UC") || primaryDetail.kind == "artist") && primaryRes.body != null) {
+                enrichArtistDetail(primaryDetail, primaryRes.body, hasAuth)
+            } else {
+                primaryDetail
+            }
+            return Result.success(enriched)
         }
 
         if (hasAuth) {
@@ -513,13 +519,17 @@ class YouTubeMusicClient(
             )
             val authDetail = authRes.body?.let { InnerTubeParser.parseBrowseDetail(normalizedId, it) }
             if (authDetail != null && (authDetail.tracks.isNotEmpty() || authDetail.albums.isNotEmpty() || authDetail.singles.isNotEmpty())) {
-                return Result.success(
-                    authDetail.copy(
-                        title = authDetail.title.takeUnless { it == "YouTube Music" } ?: primaryDetail?.title ?: authDetail.title,
-                        artworkUrl = authDetail.artworkUrl ?: primaryDetail?.artworkUrl,
-                        subtitle = authDetail.subtitle.ifBlank { primaryDetail?.subtitle.orEmpty() },
-                    ),
+                val merged = authDetail.copy(
+                    title = authDetail.title.takeUnless { it == "YouTube Music" } ?: primaryDetail?.title ?: authDetail.title,
+                    artworkUrl = authDetail.artworkUrl ?: primaryDetail?.artworkUrl,
+                    subtitle = authDetail.subtitle.ifBlank { primaryDetail?.subtitle.orEmpty() },
                 )
+                val enriched = if ((normalizedId.startsWith("UC") || merged.kind == "artist") && authRes.body != null) {
+                    enrichArtistDetail(merged, authRes.body, hasAuth)
+                } else {
+                    merged
+                }
+                return Result.success(enriched)
             }
             if (browseId != normalizedId) {
                 val origRes = postInnerTube(
@@ -530,7 +540,12 @@ class YouTubeMusicClient(
                 )
                 val origDetail = origRes.body?.let { InnerTubeParser.parseBrowseDetail(normalizedId, it) }
                 if (origDetail != null && (origDetail.tracks.isNotEmpty() || origDetail.albums.isNotEmpty() || origDetail.singles.isNotEmpty())) {
-                    return Result.success(origDetail)
+                    val enriched = if ((normalizedId.startsWith("UC") || origDetail.kind == "artist") && origRes.body != null) {
+                        enrichArtistDetail(origDetail, origRes.body, hasAuth)
+                    } else {
+                        origDetail
+                    }
+                    return Result.success(enriched)
                 }
             }
         }
@@ -540,6 +555,103 @@ class YouTubeMusicClient(
         } else {
             Result.failure(IOException(primaryRes.errorMessage ?: "Failed to load YouTube Music item."))
         }
+    }
+
+    private suspend fun fetchBrowseBody(
+        target: InnerTubeParser.BrowseTarget,
+        hasAuth: Boolean,
+    ): String? {
+        val payload = buildMap<String, Any> {
+            put("browseId", target.browseId)
+            if (!target.params.isNullOrBlank()) put("params", target.params)
+        }
+        val first = postInnerTube(
+            endpoint = "browse",
+            bodyPayload = payload,
+            profile = webRemixProfile,
+            requireAuth = hasAuth && target.browseId.startsWith("VL"),
+        )
+        if (!first.body.isNullOrBlank()) return first.body
+        if (hasAuth) {
+            val retry = postInnerTube(
+                endpoint = "browse",
+                bodyPayload = payload,
+                profile = webRemixProfile,
+                requireAuth = true,
+            )
+            if (!retry.body.isNullOrBlank()) return retry.body
+        }
+        return null
+    }
+
+    private suspend fun enrichArtistDetail(
+        detail: YtmBrowseDetail,
+        rawArtistJson: String,
+        hasAuth: Boolean,
+    ): YtmBrowseDetail = coroutineScope {
+        val links = InnerTubeParser.extractArtistSeeAllLinks(rawArtistJson)
+        if (links.songs == null && links.albums == null && links.singles == null) {
+            return@coroutineScope detail
+        }
+        val artistName = detail.title.takeUnless { it == "YouTube Music" }.orEmpty()
+
+        val allSongsDef = links.songs?.let { target ->
+            async {
+                val collected = mutableListOf<Track>()
+                val firstBody = fetchBrowseBody(target, hasAuth) ?: return@async emptyList<Track>()
+                collected.addAll(InnerTubeParser.parseArtistSongsList(firstBody, detail.artworkUrl, artistName))
+                var token = InnerTubeParser.extractContinuationToken(firstBody)
+                var pages = 0
+                while (!token.isNullOrBlank() && pages < 2) {
+                    val nextRes = postInnerTube(
+                        endpoint = "browse",
+                        bodyPayload = mapOf("continuation" to token),
+                        profile = webRemixProfile,
+                        requireAuth = hasAuth && target.browseId.startsWith("VL"),
+                    )
+                    val nextBody = nextRes.body ?: break
+                    val pageTracks = InnerTubeParser.parseArtistSongsList(nextBody, detail.artworkUrl, artistName)
+                    if (pageTracks.isEmpty()) break
+                    collected.addAll(pageTracks)
+                    val nextToken = InnerTubeParser.extractContinuationToken(nextBody)
+                    if (nextToken == token) break
+                    token = nextToken
+                    pages++
+                }
+                collected
+            }
+        }
+
+        val allAlbumsDef = links.albums?.let { target ->
+            async {
+                val body = fetchBrowseBody(target, hasAuth) ?: return@async emptyList<YtmAlbumItem>()
+                InnerTubeParser.parseArtistReleasesList(body, artistName)
+            }
+        }
+
+        val allSinglesDef = links.singles?.let { target ->
+            async {
+                val body = fetchBrowseBody(target, hasAuth) ?: return@async emptyList<YtmAlbumItem>()
+                InnerTubeParser.parseArtistReleasesList(body, artistName)
+            }
+        }
+
+        val extraSongs = allSongsDef?.await().orEmpty()
+        val extraAlbums = allAlbumsDef?.await().orEmpty()
+        val extraSingles = allSinglesDef?.await().orEmpty()
+
+        val mergedSongs = (detail.tracks + extraSongs).distinctBy { it.youtubeVideoId ?: it.id }
+        val mergedAlbums = (detail.albums + extraAlbums).distinctBy { it.browseId }
+        val albumIdSet = mergedAlbums.mapTo(HashSet()) { it.browseId }
+        val mergedSingles = (detail.singles + extraSingles)
+            .distinctBy { it.browseId }
+            .filterNot { it.browseId in albumIdSet }
+
+        detail.copy(
+            tracks = mergedSongs,
+            albums = mergedAlbums,
+            singles = mergedSingles,
+        )
     }
 
     suspend fun fetchLibrary(): YtmLibraryData = coroutineScope {

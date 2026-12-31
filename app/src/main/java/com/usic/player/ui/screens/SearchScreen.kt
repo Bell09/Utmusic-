@@ -17,12 +17,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -40,8 +43,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -56,13 +62,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.data.ytm.YtmSearchFilter
@@ -70,6 +81,9 @@ import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ApiWarningBanner
 import com.usic.player.ui.components.ArtworkCard
+import com.usic.player.ui.components.EqBarsAlignment
+import com.usic.player.ui.components.PlayingEqBars
+import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.UtColorTween
@@ -101,6 +115,11 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
+    val focusManager = LocalFocusManager.current
+    val submitSearch: (String) -> Unit = { term ->
+        focusManager.clearFocus()
+        onRunSearch(term)
+    }
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
     val matchingPlaylists = remember(uiState.allPlaylists, uiState.searchQuery) {
         val q = uiState.searchQuery.trim().lowercase()
@@ -121,6 +140,9 @@ fun SearchScreen(
 
     val inputInteractionSource = remember { MutableInteractionSource() }
     val isInputFocused by inputInteractionSource.collectIsFocusedAsState()
+    val showLiveSuggestions = uiState.searchQuery.isNotBlank() &&
+        uiState.searchSuggestions.isNotEmpty() &&
+        (isInputFocused || !hasResults)
     val searchBorderColor by animateColorAsState(
         targetValue = if (isInputFocused) accent.copy(alpha = 0.6f) else tokens.text.copy(alpha = 0.16f),
         animationSpec = UtColorTween,
@@ -205,7 +227,7 @@ fun SearchScreen(
                             fontWeight = FontWeight.Medium,
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onRunSearch(uiState.searchQuery) }),
+                        keyboardActions = KeyboardActions(onSearch = { submitSearch(uiState.searchQuery) }),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("search_input"),
@@ -230,7 +252,7 @@ fun SearchScreen(
                             )
                         }
                         IconButton(
-                            onClick = { onRunSearch(uiState.searchQuery) },
+                            onClick = { submitSearch(uiState.searchQuery) },
                             modifier = Modifier.testTag("search_submit_button"),
                         ) {
                             Box(
@@ -308,8 +330,104 @@ fun SearchScreen(
             }
         }
 
-        // Minimal transparent suggestions / recent searches list
-        if (uiState.searchQuery.isBlank() || (!hasResults && !uiState.searchLoading)) {
+        // Live auto-suggestions from YouTube Music while typing
+        if (showLiveSuggestions) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            if (tokens.isLight) Color.White.copy(alpha = 0.72f)
+                            else Color.Black.copy(alpha = 0.36f),
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = tokens.text.copy(alpha = if (tokens.isLight) 0.10f else 0.12f),
+                            shape = RoundedCornerShape(18.dp),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("search_auto_suggestions"),
+                ) {
+                    val needle = uiState.searchQuery.trim()
+                    uiState.searchSuggestions.forEachIndexed { idx, term ->
+                        val annotated = remember(term, needle, tokens.text, tokens.textMuted) {
+                            buildAnnotatedString {
+                                val matchStart = if (needle.isNotEmpty()) {
+                                    term.indexOf(needle, ignoreCase = true)
+                                } else -1
+                                if (matchStart >= 0) {
+                                    val matchEnd = (matchStart + needle.length).coerceAtMost(term.length)
+                                    if (matchStart > 0) {
+                                        withStyle(SpanStyle(color = tokens.textMuted, fontWeight = FontWeight.Normal)) {
+                                            append(term.substring(0, matchStart))
+                                        }
+                                    }
+                                    withStyle(SpanStyle(color = tokens.text, fontWeight = FontWeight.Bold)) {
+                                        append(term.substring(matchStart, matchEnd))
+                                    }
+                                    if (matchEnd < term.length) {
+                                        withStyle(SpanStyle(color = tokens.textMuted, fontWeight = FontWeight.Normal)) {
+                                            append(term.substring(matchEnd))
+                                        }
+                                    }
+                                } else {
+                                    withStyle(SpanStyle(color = tokens.text, fontWeight = FontWeight.Medium)) {
+                                        append(term)
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { submitSearch(term) }
+                                .padding(start = 4.dp)
+                                .testTag("live_suggestion_${idx}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = accent.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = annotated,
+                                fontSize = 14.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onQueryChange(term) },
+                                modifier = Modifier.testTag("fill_suggestion_${idx}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = "Use suggestion $term",
+                                    tint = tokens.textMuted.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        if (idx < uiState.searchSuggestions.lastIndex) {
+                            HorizontalDivider(
+                                color = tokens.text.copy(alpha = 0.08f),
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(start = 34.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recent searches / default suggestions list
+        if (uiState.searchQuery.isBlank() || (!hasResults && !uiState.searchLoading && !showLiveSuggestions)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -351,11 +469,11 @@ fun SearchScreen(
                                 .fillMaxWidth()
                                 .height(50.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onRunSearch(term) }
-                                .padding(horizontal = 4.dp)
+                                .clickable { submitSearch(term) }
+                                .padding(start = 4.dp)
                                 .testTag("suggestion_${term.lowercase().replace(' ', '_')}"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
                                 imageVector = if (hasHistory) Icons.Rounded.History else Icons.Rounded.Search,
@@ -372,12 +490,16 @@ fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.NorthWest,
-                                contentDescription = "Search $term",
-                                tint = tokens.textMuted.copy(alpha = 0.48f),
-                                modifier = Modifier.size(16.dp),
-                            )
+                            IconButton(
+                                onClick = { onQueryChange(term) },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = "Search $term",
+                                    tint = tokens.textMuted.copy(alpha = 0.48f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                         if (idx < suggestions.lastIndex) {
                             HorizontalDivider(
@@ -408,7 +530,7 @@ fun SearchScreen(
             item {
                 ApiWarningBanner(
                     message = uiState.searchError,
-                    onRetry = { onRunSearch(uiState.searchQuery) },
+                    onRetry = { submitSearch(uiState.searchQuery) },
                 )
             }
         }
@@ -424,7 +546,7 @@ fun SearchScreen(
                 )
             }
             items(
-                items = ytmResults.songs.take(12),
+                items = ytmResults.songs.take(if (uiState.searchYtmFilter == YtmSearchFilter.SONGS) 30 else 12),
                 key = { "ytms_${it.id}" },
                 contentType = { "ytm_song" },
             ) { track ->
@@ -439,6 +561,68 @@ fun SearchScreen(
                     onToggleLike = { onToggleLike(track.id) },
                     modifier = Modifier.animateItem(),
                 )
+            }
+        }
+
+        // YouTube Music Videos
+        if (ytmResults.videos.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Videos",
+                    color = tokens.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            if (uiState.searchYtmFilter == YtmSearchFilter.VIDEOS) {
+                items(
+                    items = ytmResults.videos,
+                    key = { "ytmv_full_${it.id}" },
+                    contentType = { "ytm_video_full" },
+                ) { track ->
+                    SearchVideoCard(
+                        track = track,
+                        isActive = uiState.currentTrack?.id == track.id,
+                        isPlaying = uiState.isPlaying,
+                        isLiked = track.id in likedSet,
+                        accent = accent,
+                        onClick = { onPlayTrack(track, ytmResults.videos) },
+                        onToggleLike = { onToggleLike(track.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(),
+                    )
+                }
+            } else {
+                item {
+                    val videoRowState = rememberLazyListState()
+                    LazyRow(
+                        state = videoRowState,
+                        flingBehavior = rememberSnapFlingBehavior(lazyListState = videoRowState),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        items(
+                            items = ytmResults.videos.take(12),
+                            key = { "ytmv_${it.id}" },
+                            contentType = { "ytm_video_card" },
+                        ) { track ->
+                            SearchVideoCard(
+                                track = track,
+                                isActive = uiState.currentTrack?.id == track.id,
+                                isPlaying = uiState.isPlaying,
+                                isLiked = track.id in likedSet,
+                                accent = accent,
+                                onClick = { onPlayTrack(track, ytmResults.videos) },
+                                onToggleLike = { onToggleLike(track.id) },
+                                compact = true,
+                                modifier = Modifier
+                                    .width(264.dp)
+                                    .animateItem(),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -681,6 +865,146 @@ fun SearchScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchVideoCard(
+    track: Track,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    isLiked: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    onToggleLike: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val tokens = LocalUsicTokens.current
+    val durationText = remember(track.durationMs) {
+        val totalSec = (track.durationMs / 1000L).coerceAtLeast(0L)
+        if (totalSec <= 0L) ""
+        else "%d:%02d".format(totalSec / 60L, totalSec % 60L)
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(bottom = 4.dp)
+            .testTag("ytm_video_${track.id}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(14.dp))
+                .border(
+                    width = 0.75.dp,
+                    color = if (isActive) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(14.dp),
+                ),
+        ) {
+            TrackArtwork(
+                track = track,
+                isPlaying = false,
+                showEqBadge = false,
+                iconSize = 34.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.62f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.52f),
+                            ),
+                        ),
+                    ),
+            )
+            // Subtle video badge
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = if (durationText.isNotEmpty()) durationText else "Video",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (isActive) {
+                PlayingEqBars(
+                    isPlaying = isPlaying,
+                    alignment = EqBarsAlignment.BOTTOM,
+                    barWidth = 3.5.dp,
+                    barGap = 4.dp,
+                    maxHeight = 18.dp,
+                    minHeightFraction = 0.30f,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = 10.dp),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = track.title,
+                    color = if (isActive) accent else tokens.text,
+                    fontSize = if (compact) 14.sp else 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist,
+                    color = tokens.textMuted,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!compact) {
+                IconButton(
+                    onClick = onToggleLike,
+                    modifier = Modifier.testTag("video_like_${track.id}"),
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isLiked) "Unlike video" else "Like video",
+                        tint = if (isLiked) accent else tokens.textMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }

@@ -272,6 +272,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var ytmMoodJob: Job? = null
     private var suggestionJob: Job? = null
     private var preloadJob: Job? = null
+    private var similarFetchJob: Job? = null
 
     // Playback watchdog + transition bookkeeping
     private var stallSinceMs = 0L
@@ -301,6 +302,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var rawGuestFeed: GuestMusicFeed? = null
     private var offlinePool: List<Track> = emptyList()
     private var rawSearchSongs: List<Track> = emptyList()
+    private var rawSearchVideos: List<Track> = emptyList()
     private val audioManager: AudioManager? by lazy {
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -1472,6 +1474,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         )
         val filteredOfflinePool = ContentFilter.apply(offlinePool, store)
         val filteredSearchSongs = ContentFilter.apply(rawSearchSongs, store)
+        val filteredSearchVideos = ContentFilter.apply(rawSearchVideos, store)
         _uiState.update { state ->
             state.copy(
                 ytmHome = filteredHome,
@@ -1485,7 +1488,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 guestTrending = filteredFeed?.trending ?: state.guestTrending,
                 guestPlaylists = filteredFeed?.playlists ?: state.guestPlaylists,
                 subscribedArtists = filteredFeed?.artists ?: state.subscribedArtists,
-                searchYtmResults = state.searchYtmResults.copy(songs = filteredSearchSongs),
+                searchYtmResults = state.searchYtmResults.copy(
+                    songs = filteredSearchSongs,
+                    videos = filteredSearchVideos,
+                ),
                 searchLocalResults = ContentFilter.apply(state.searchLocalResults, store),
             )
         }
@@ -1608,6 +1614,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playTrack(track: Track, nextQueue: List<Track>? = null, useCrossfade: Boolean = false) {
+        similarFetchJob?.cancel()
+        similarFetchJob = null
         ensurePlaybackService()
         userExplicitlyPaused = false
         val st = _uiState.value
@@ -1978,7 +1986,18 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(positionMs = 0L, isPlaying = true) }
             return
         }
+        val useCrossfade = st.store.settings.crossfadeOnSkip && st.store.settings.crossfadeMs > 0
         val idx = q.indexOfFirst { it.id == cur.id }
+        val atEndOfQueue = idx == -1 || idx >= q.lastIndex || q.size <= 1
+        if (atEndOfQueue &&
+            st.repeat == RepeatMode.OFF &&
+            (!st.shuffle || q.size <= 1) &&
+            !OfflineMode.enabled &&
+            !cur.youtubeVideoId.isNullOrBlank()
+        ) {
+            fetchSimilarAndAdvance(cur, useCrossfade)
+            return
+        }
         val nextIdx = if (st.shuffle && q.size > 1 && !st.store.settings.spreadShuffle) {
             var r = idx
             while (r == idx) r = (0 until q.size).random()
@@ -1988,8 +2007,44 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
         playTrack(
             q[nextIdx],
-            useCrossfade = st.store.settings.crossfadeOnSkip && st.store.settings.crossfadeMs > 0,
+            useCrossfade = useCrossfade,
         )
+    }
+
+    private fun fetchSimilarAndAdvance(seedTrack: Track, useCrossfade: Boolean) {
+        val videoId = seedTrack.youtubeVideoId?.takeIf { it.isNotBlank() } ?: return
+        if (similarFetchJob?.isActive == true) return
+        _uiState.update { it.copy(radioLoading = true) }
+        similarFetchJob = viewModelScope.launch {
+            val result = ytmClient.fetchRadio(videoId)
+            similarFetchJob = null
+            _uiState.update { it.copy(radioLoading = false) }
+            val latest = _uiState.value
+            if (latest.currentTrack?.id != seedTrack.id) return@launch
+            val existingQueue = latest.queue
+            val existingIds = existingQueue.mapTo(HashSet()) { it.id }
+            val similar = result.getOrNull().orEmpty()
+                .let { ContentFilter.apply(it, latest.store) }
+                .filter { it.id != seedTrack.id }
+            val fresh = similar.filter { it.id !in existingIds }
+            val pickPool = fresh.ifEmpty { similar }
+            if (pickPool.isNotEmpty()) {
+                val mergedQueue = (existingQueue + fresh).distinctBy { it.id }
+                playTrack(
+                    track = pickPool.first(),
+                    nextQueue = mergedQueue,
+                    useCrossfade = useCrossfade,
+                )
+            } else if (existingQueue.size > 1) {
+                val idx = existingQueue.indexOfFirst { it.id == seedTrack.id }.coerceAtLeast(0)
+                val nextIdx = (idx + 1) % existingQueue.size
+                playTrack(existingQueue[nextIdx], useCrossfade = useCrossfade)
+            } else {
+                audioEngine.pause()
+                _uiState.update { it.copy(isPlaying = false) }
+                showNotice("No similar songs found right now.")
+            }
+        }
     }
 
     fun handlePrev() {
@@ -2106,6 +2161,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         st.playlistModalTracks.firstOrNull { it.id == trackId }?.let { return it }
         st.queue.firstOrNull { it.id == trackId }?.let { return it }
         st.searchYtmResults.songs.firstOrNull { it.id == trackId }?.let { return it }
+        st.searchYtmResults.videos.firstOrNull { it.id == trackId }?.let { return it }
         st.searchLocalResults.firstOrNull { it.id == trackId }?.let { return it }
         st.ytmHome.shelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
         st.ytmExplore.shelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
@@ -2453,7 +2509,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSearchQuery(query: String) {
-        if (query.isBlank()) rawSearchSongs = emptyList()
+        if (query.isBlank()) {
+            rawSearchSongs = emptyList()
+            rawSearchVideos = emptyList()
+        }
         _uiState.update {
             if (query.isBlank()) {
                 it.copy(
@@ -2471,7 +2530,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         if (query.isBlank() || OfflineMode.enabled) return
         val clean = query.trim()
         suggestionJob = viewModelScope.launch {
-            delay(280L)
+            delay(180L)
             val suggestions = runCatching { ytmClient.fetchSearchSuggestions(clean) }
                 .getOrDefault(emptyList())
             if (_uiState.value.searchQuery.trim() == clean) {
@@ -2498,6 +2557,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         if (OfflineMode.enabled) {
             // Offline search scans the on-device pool: downloads, imports, and liked songs.
             rawSearchSongs = emptyList()
+            rawSearchVideos = emptyList()
             val needle = clean.lowercase()
             val local = _uiState.value.allTracks.filter {
                 it.title.lowercase().contains(needle) || it.artist.lowercase().contains(needle) ||
@@ -2522,10 +2582,12 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val ytm = ytmClient.search(clean, activeFilter)
                 rawSearchSongs = ytm.songs
+                rawSearchVideos = ytm.videos
                 val filteredSongs = ContentFilter.apply(ytm.songs, _uiState.value.store)
+                val filteredVideos = ContentFilter.apply(ytm.videos, _uiState.value.store)
                 _uiState.update {
                     it.copy(
-                        searchYtmResults = ytm.copy(songs = filteredSongs),
+                        searchYtmResults = ytm.copy(songs = filteredSongs, videos = filteredVideos),
                         searchLocalResults = emptyList(),
                         searchLoading = false,
                         searchError = if (ytm.isEmpty()) ytm.error else null,
@@ -3035,6 +3097,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         ytmMoodJob?.cancel()
         suggestionJob?.cancel()
         preloadJob?.cancel()
+        similarFetchJob?.cancel()
         extrasJob?.cancel()
         lyricsTransformJob?.cancel()
         updateJob?.cancel()
