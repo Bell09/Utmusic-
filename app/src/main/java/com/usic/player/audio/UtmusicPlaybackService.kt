@@ -1,16 +1,19 @@
 package com.usic.player.audio
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -96,6 +99,7 @@ class UtmusicPlaybackService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        isServiceRunning = true
         ensureNotificationChannel()
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
@@ -242,11 +246,60 @@ class UtmusicPlaybackService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val result = super.onStartCommand(intent, flags, startId)
+        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
         val session = mediaSession
-        if (session != null && (session.player.isPlaying || session.player.playWhenReady)) {
+        if (startedAsForeground) {
+            // Immediately satisfy Android's 5-second startForegroundService() contract synchronously
+            // so RemoteServiceException / ForegroundServiceDidNotStartInTimeException cannot occur.
+            var promoted = false
+            if (session != null && session.player.currentMediaItem != null &&
+                (session.player.isPlaying || session.player.playWhenReady)
+            ) {
+                promoted = runCatching {
+                    onUpdateNotification(session, true)
+                    true
+                }.getOrDefault(false)
+            }
+            if (!promoted) {
+                runCatching {
+                    val notification = buildPlaceholderNotification()
+                    val notifId = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                    } else {
+                        startForeground(notifId, notification)
+                    }
+                }
+            }
+        } else if (session != null && (session.player.isPlaying || session.player.playWhenReady)) {
             scheduleSessionUpdate(forceNotification = true, delayMs = 0L)
         }
         return result
+    }
+
+    private fun buildPlaceholderNotification(): Notification {
+        val title = mediaSession?.player?.currentMediaItem?.mediaMetadata?.title?.toString()
+            ?.takeIf { it.isNotBlank() } ?: "Utmusic"
+        val artist = mediaSession?.player?.currentMediaItem?.mediaMetadata?.artist?.toString()
+            ?.takeIf { it.isNotBlank() } ?: "Preparing playback…"
+        val launchIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_widget_play)
+            .setContentTitle(title)
+            .setContentText(artist)
+            .setContentIntent(launchIntent)
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .build()
     }
 
     // Only sync the Like heart icon when the active track changes; Media3's own built-in
@@ -421,6 +474,7 @@ class UtmusicPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
         mainHandler.removeCallbacksAndMessages(null)
         activePlayerListener?.let { old -> observedPlayer?.removeListener(old) }
         activePlayerListener = null
@@ -434,12 +488,17 @@ class UtmusicPlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val LIBRARY_ROOT_ID = "utmusic_root"
-        const val CHANNEL_ID = "utmusic_playback_channel"
-        const val ACTION_TOGGLE_LIKE = "com.usic.player.action.TOGGLE_LIKE"
-        const val ACTION_CYCLE_REPEAT = "com.usic.player.action.CYCLE_REPEAT"
-        val CMD_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
-        val CMD_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
+    companion object {
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
+        const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_foreground"
+        private const val LIBRARY_ROOT_ID = "utmusic_root"
+        private const val CHANNEL_ID = "utmusic_playback_channel"
+        private const val ACTION_TOGGLE_LIKE = "com.usic.player.action.TOGGLE_LIKE"
+        private const val ACTION_CYCLE_REPEAT = "com.usic.player.action.CYCLE_REPEAT"
+        private val CMD_TOGGLE_LIKE = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
+        private val CMD_CYCLE_REPEAT = SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY)
     }
 }

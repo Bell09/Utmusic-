@@ -344,10 +344,12 @@ fun PlayingEqBars(
     }
 
     Canvas(modifier = modifier.width(totalWidth).height(maxHeight)) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
         val bw = barWidth.toPx()
         val gap = barGap.toPx()
         val r = bw / 2f
         val rad = CornerRadius(r, r)
+        val minH = bw.coerceAtMost(size.height)
         val heights = listOf(f1, f2, f3)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -359,7 +361,7 @@ fun PlayingEqBars(
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
                 heights.forEachIndexed { idx, frac ->
-                    val h = (size.height * frac).coerceIn(bw, size.height)
+                    val h = (size.height * frac).coerceIn(minH, size.height)
                     val x = idx * (bw + gap)
                     val y = when (alignment) {
                         EqBarsAlignment.CENTER -> (size.height - h) / 2f
@@ -379,7 +381,7 @@ fun PlayingEqBars(
                 bw * 0.30f to if (isPlaying) 0.36f else 0.22f,
             )
             heights.forEachIndexed { idx, frac ->
-                val h = (size.height * frac).coerceIn(bw, size.height)
+                val h = (size.height * frac).coerceIn(minH, size.height)
                 val x = idx * (bw + gap)
                 val y = when (alignment) {
                     EqBarsAlignment.CENTER -> (size.height - h) / 2f
@@ -399,7 +401,7 @@ fun PlayingEqBars(
 
         // Crisp core white pill bars
         heights.forEachIndexed { idx, frac ->
-            val h = (size.height * frac).coerceIn(bw, size.height)
+            val h = (size.height * frac).coerceIn(minH, size.height)
             val x = idx * (bw + gap)
             val y = when (alignment) {
                 EqBarsAlignment.CENTER -> (size.height - h) / 2f

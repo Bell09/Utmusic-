@@ -272,7 +272,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private var ytmMoodJob: Job? = null
     private var suggestionJob: Job? = null
     private var preloadJob: Job? = null
-    private var playbackServiceStarted = false
 
     // Playback watchdog + transition bookkeeping
     private var stallSinceMs = 0L
@@ -519,16 +518,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun ensurePlaybackService() {
-        if (playbackServiceStarted) return
+        if (UtmusicPlaybackService.isServiceRunning) return
         val intent = Intent(appContext, UtmusicPlaybackService::class.java)
-        val started = runCatching {
-            androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
-            true
-        }.recoverCatching {
+        runCatching {
             appContext.startService(intent)
-            true
-        }.getOrDefault(false)
-        playbackServiceStarted = started
+        }.recoverCatching {
+            intent.putExtra(UtmusicPlaybackService.EXTRA_STARTED_AS_FOREGROUND, true)
+            androidx.core.content.ContextCompat.startForegroundService(appContext, intent)
+        }
     }
 
     fun refreshPlaybackNotification() {

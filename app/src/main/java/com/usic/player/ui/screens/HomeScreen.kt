@@ -453,7 +453,9 @@ private fun resolveHomeSections(uiState: UsicUiState): ResolvedHomeSections {
         }
     }
 
-    val remainingShelves = uiState.ytmHome.shelves.filter { it.id !in consumedIds }
+    val remainingShelves = uiState.ytmHome.shelves
+        .filter { it.id !in consumedIds }
+        .distinctBy { it.id }
 
     return ResolvedHomeSections(
         speedDial = speedDial,
