@@ -52,11 +52,16 @@ import com.usic.player.viewmodel.UsicUiState
 
 private enum class HomeMoodPill(val label: String, val keywords: List<String>) {
     ALL("All", emptyList()),
-    CHILL("Chill", listOf("chill", "lofi", "lo-fi", "calm", "soft", "ambient", "acoustic", "late night", "mellow", "relax")),
-    FOCUS("Focus", listOf("focus", "study", "instrumental", "piano", "deep", "minimal", "coding", "work", "lofi")),
+    RELAX("Relax", listOf("relax", "chill", "calm", "soft", "ambient", "acoustic", "mellow", "lofi", "lo-fi", "unplug")),
+    SLEEP("Sleep", listOf("sleep", "night", "lullaby", "dream", "peace", "ambient", "piano", "soft", "calm", "rain")),
+    SAD("Sad", listOf("sad", "heartbreak", "lonely", "cry", "tears", "hurt", "broken", "melancholy", "blues", "sorry")),
+    FEEL_GOOD("Feel good", listOf("feel good", "happy", "smile", "good vibes", "sun", "summer", "bright", "joy", "pop", "upbeat")),
+    ENERGIZE("Energize", listOf("energy", "energize", "upbeat", "hype", "power", "boost", "fast", "dance", "vibe", "anthem")),
+    PARTY("Party", listOf("party", "club", "mix", "remix", "bass", "edm", "night", "hip hop", "hits", "dance")),
+    COMMUTE("Commute", listOf("commute", "drive", "road", "car", "cruise", "morning", "highway", "travel", "radio", "trip")),
+    ROMANCE("Romance", listOf("love", "romance", "romantic", "heart", "kiss", "baby", "r&b", "soul", "date", "forever")),
+    FOCUS("Focus", listOf("focus", "study", "instrumental", "piano", "deep", "minimal", "coding", "work", "concentration", "lofi")),
     WORKOUT("Workout", listOf("workout", "gym", "pump", "hype", "run", "power", "trap", "beast", "phonk", "fitness")),
-    ENERGIZE("Energize", listOf("energy", "energize", "upbeat", "happy", "vibe", "summer", "pop", "feel good", "dance")),
-    PARTY("Party", listOf("party", "club", "mix", "remix", "bass", "edm", "night", "hip hop", "hits")),
 }
 
 private data class ResolvedHomeSections(

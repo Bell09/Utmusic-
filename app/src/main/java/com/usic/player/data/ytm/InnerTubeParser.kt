@@ -26,6 +26,14 @@ import kotlinx.serialization.json.longOrNull
 object InnerTubeParser {
     val json = Json { ignoreUnknownKeys = true }
 
+    private val exactYearRegex = Regex("""^\d{4}$""")
+    private val durationRegex = Regex("""^\d+:\d{2}(:\d{2})?$""")
+    private val artworkSizeRegex = Regex("""=w\d+-h\d+""")
+    private val squareAvatarSizeRegex = Regex("""=s\d+(-c)?""")
+    private val slugRegex = Regex("""[^a-z0-9]+""")
+    private val separatorRegex = Regex("""[•·]""")
+    private val viewPlayCountRegex = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*[KMBT]?\s*(?:views?|plays?)\b""")
+
     private fun JsonElement?.obj(): JsonObject? = this as? JsonObject
     private fun JsonElement?.arr(): JsonArray? = this as? JsonArray
     private fun JsonElement?.str(): String? = runCatching { this?.jsonPrimitive?.contentOrNull }.getOrNull()
@@ -47,16 +55,67 @@ object InnerTubeParser {
             ?: thumbnailEl.obj()?.get("musicThumbnailRenderer").obj()?.get("thumbnail").obj()?.get("thumbnails").arr()
             ?: thumbnailEl.obj()?.get("croppedSquareThumbnailRenderer").obj()?.get("thumbnail").obj()?.get("thumbnails").arr()
             ?: return null
-        val url = list.lastOrNull()?.obj()?.get("url").str() ?: return null
-        return when {
-            url.startsWith("//") -> "https:$url"
-            url.startsWith("http://") -> url.replaceFirst("http://", "https://")
-            else -> url
-        }.let { upgradeArtworkSize(it) }
+        val candidates = list.mapNotNull { it.obj() }.filter { !it["url"].str().isNullOrBlank() }
+        if (candidates.isEmpty()) return null
+        val best = candidates.maxByOrNull { obj ->
+            val w = obj["width"].intVal() ?: 0
+            val h = obj["height"].intVal() ?: 0
+            w.toLong() * h.toLong()
+        } ?: candidates.last()
+        val rawUrl = best["url"].str() ?: return null
+        val w = best["width"].intVal() ?: 0
+        val h = best["height"].intVal() ?: 0
+        val isWideVideoThumb = w > 0 && h > 0 && w > h * 1.25
+        val normalized = when {
+            rawUrl.startsWith("//") -> "https:$rawUrl"
+            rawUrl.startsWith("http://") -> rawUrl.replaceFirst("http://", "https://")
+            else -> rawUrl
+        }
+        return upgradeArtworkSize(normalized, preserveWide = isWideVideoThumb)
     }
 
-    private fun upgradeArtworkSize(url: String): String {
-        return url.replace(Regex("=w\\d+-h\\d+"), "=w544-h544")
+    private fun upgradeArtworkSize(url: String, preserveWide: Boolean = false): String {
+        if (artworkSizeRegex.containsMatchIn(url)) {
+            return if (preserveWide) {
+                url.replace(artworkSizeRegex, "=w720-h405")
+            } else {
+                url.replace(artworkSizeRegex, "=w544-h544")
+            }
+        }
+        if (squareAvatarSizeRegex.containsMatchIn(url)) {
+            return url.replace(squareAvatarSizeRegex) { match ->
+                val cropSuffix = match.groupValues.getOrNull(1).orEmpty()
+                "=s544$cropSuffix"
+            }
+        }
+        return url
+    }
+
+    private fun hasExplicitBadge(item: JsonObject): Boolean {
+        val badges = item["badges"].arr() ?: return false
+        return badges.any { entry ->
+            val badge = entry.obj()?.get("musicInlineBadgeRenderer").obj() ?: return@any false
+            val iconType = badge["icon"].obj()?.get("iconType").str().orEmpty()
+            val label = badge["accessibilityData"].obj()
+                ?.get("accessibilityData").obj()
+                ?.get("label").str().orEmpty()
+            iconType.equals("MUSIC_EXPLICIT_BADGE", ignoreCase = true) ||
+                label.contains("explicit", ignoreCase = true)
+        }
+    }
+
+    private fun extractWatchEndpointFromItem(item: JsonObject): JsonObject? {
+        return item["overlay"].obj()
+            ?.get("musicItemThumbnailOverlayRenderer").obj()
+            ?.get("content").obj()
+            ?.get("musicPlayButtonRenderer").obj()
+            ?.get("playNavigationEndpoint").obj()
+            ?.get("watchEndpoint").obj()
+            ?: item["navigationEndpoint"].obj()?.get("watchEndpoint").obj()
+            ?: item["flexColumns"].arr()?.firstOrNull()?.obj()
+                ?.get("musicResponsiveListItemFlexColumnRenderer").obj()
+                ?.get("text").obj()?.get("runs").arr()?.firstOrNull()?.obj()
+                ?.get("navigationEndpoint").obj()?.get("watchEndpoint").obj()
     }
 
     internal fun parseDurationMs(text: String): Long {
@@ -82,8 +141,17 @@ object InnerTubeParser {
             val playabilityStatus = root["playabilityStatus"].obj()?.get("status").str()
             val errorCode = root["error"].obj()?.get("code").intVal()
             val errorStatus = root["error"].obj()?.get("status").str()
-            playabilityStatus == "LOGIN_REQUIRED" || errorCode == 401 || errorStatus == "UNAUTHENTICATED" ||
-                (loggedOut && rawJson.contains("Sign in", ignoreCase = true) && root["actions"] == null)
+            val hasSignInPromo = loggedOut &&
+                root["actions"] == null &&
+                findFirstObjectByKey(root, "musicSignInPromoRenderer") != null
+            val hasSignInButton = loggedOut &&
+                root["actions"] == null &&
+                findFirstObjectByKey(root, "signInEndpoint") != null
+            playabilityStatus == "LOGIN_REQUIRED" ||
+                errorCode == 401 ||
+                errorStatus == "UNAUTHENTICATED" ||
+                hasSignInPromo ||
+                hasSignInButton
         }.getOrDefault(false)
     }
 
@@ -235,8 +303,11 @@ object InnerTubeParser {
             val albums = mutableListOf<YtmAlbumItem>()
             val playlists = mutableListOf<Playlist>()
 
-            val listRenderers = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicResponsiveListItemRenderer", listRenderers)
+            val collected = collectMultipleByKeys(
+                root,
+                setOf("musicResponsiveListItemRenderer", "musicCardShelfRenderer"),
+            )
+            val listRenderers = collected["musicResponsiveListItemRenderer"].orEmpty()
             for (item in listRenderers) {
                 val track = parseListItemAsTrack(item)
                 if (track != null) {
@@ -263,9 +334,9 @@ object InnerTubeParser {
                         artists.add(YtmArtistItem(browseId, title, subtitle, art))
                     }
                     pageType.contains("ALBUM", true) || browseId.startsWith("MPREb_") -> {
-                        val parts = subtitle.split("•").map { it.trim() }
+                        val parts = subtitle.split(separatorRegex).map { it.trim() }
                         val artistName = parts.getOrNull(1) ?: parts.getOrNull(0).orEmpty()
-                        val year = parts.firstOrNull { it.matches(Regex("\\d{4}")) }.orEmpty()
+                        val year = parts.firstOrNull { exactYearRegex.matches(it) }.orEmpty()
                         albums.add(YtmAlbumItem(browseId, title, artistName, year, art))
                     }
                     pageType.contains("PLAYLIST", true) || browseId.startsWith("VL") || browseId.startsWith("PL") -> {
@@ -286,8 +357,7 @@ object InnerTubeParser {
             }
 
             // Also grab card shelf featured top result
-            val cardRenderers = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicCardShelfRenderer", cardRenderers)
+            val cardRenderers = collected["musicCardShelfRenderer"].orEmpty()
             for (card in cardRenderers) {
                 val watchEndpoint = card["onTap"].obj()?.get("watchEndpoint").obj()
                     ?: card["title"].obj()?.get("runs").arr()?.firstOrNull()?.obj()
@@ -296,13 +366,15 @@ object InnerTubeParser {
                 if (!watchVideoId.isNullOrBlank()) {
                     val title = runsText(card["title"]).ifBlank { "Untitled" }
                     val sub = runsText(card["subtitle"])
-                    val subParts = sub.split("•").map { it.trim() }.filter { it.isNotEmpty() }
+                    val subParts = sub.split(separatorRegex).map { it.trim() }.filter { it.isNotEmpty() }
                     val isVideoCard = filter == YtmSearchFilter.VIDEOS ||
                         subParts.any { it.equals("Video", true) } ||
                         isVideoWatchEndpoint(watchEndpoint)
                     val artist = subParts.firstOrNull {
-                        !it.equals("Song", true) && !it.equals("Video", true) && !it.contains("views", true)
+                        !it.equals("Song", true) && !it.equals("Video", true) &&
+                            !exactYearRegex.matches(it) && !isViewOrPlayCount(it)
                     }.orEmpty().ifBlank { "YouTube Music" }
+                    val cardYear = subParts.firstOrNull { exactYearRegex.matches(it) }?.toIntOrNull() ?: 2025
                     val art = bestThumbnail(card["thumbnail"])
                     val (c1, c2) = pickPalette(watchVideoId)
                     val cardTrack = Track(
@@ -310,11 +382,13 @@ object InnerTubeParser {
                         title = title,
                         artist = artist,
                         album = "YouTube Music",
+                        year = cardYear,
                         artworkUrl = art,
                         youtubeVideoId = watchVideoId,
                         accent = c1,
                         accentSecondary = c2,
                         source = TrackSource.YOUTUBE,
+                        isExplicit = hasExplicitBadge(card),
                         qualityLabel = if (isVideoCard) "Video" else "YouTube Music",
                     )
                     if (isVideoCard) {
@@ -346,20 +420,9 @@ object InnerTubeParser {
     }
 
     private fun isVideoListItem(item: JsonObject): Boolean {
-        val metaParts = flexColumnText(item, 1).split("•", "·").map { it.trim() }
+        val metaParts = flexColumnText(item, 1).split(separatorRegex).map { it.trim() }
         if (metaParts.any { it.equals("Video", true) }) return true
-        val overlayWatch = item["overlay"].obj()
-            ?.get("musicItemThumbnailOverlayRenderer").obj()
-            ?.get("content").obj()
-            ?.get("musicPlayButtonRenderer").obj()
-            ?.get("playNavigationEndpoint").obj()
-            ?.get("watchEndpoint").obj()
-        val navWatch = item["navigationEndpoint"].obj()?.get("watchEndpoint").obj()
-            ?: item["flexColumns"].arr()?.firstOrNull()?.obj()
-                ?.get("musicResponsiveListItemFlexColumnRenderer").obj()
-                ?.get("text").obj()?.get("runs").arr()?.firstOrNull()?.obj()
-                ?.get("navigationEndpoint").obj()?.get("watchEndpoint").obj()
-        return isVideoWatchEndpoint(overlayWatch) || isVideoWatchEndpoint(navWatch)
+        return isVideoWatchEndpoint(extractWatchEndpointFromItem(item))
     }
 
     /** Parses InnerTube `/browse` response for Home feed shelves. */
@@ -424,8 +487,11 @@ object InnerTubeParser {
     /** Parses titled carousel and list shelves from an InnerTube browse response. */
     fun parseShelves(root: JsonObject, prefix: String = "shelf"): List<YtmShelf> {
         val result = mutableListOf<YtmShelf>()
-        val carousels = mutableListOf<JsonObject>()
-        collectObjectsByKey(root, "musicCarouselShelfRenderer", carousels)
+        val collected = collectMultipleByKeys(
+            root,
+            setOf("musicCarouselShelfRenderer", "musicShelfRenderer"),
+        )
+        val carousels = collected["musicCarouselShelfRenderer"].orEmpty()
         carousels.forEachIndexed { idx, carousel ->
             val header = carousel["header"].obj()
                 ?.get("musicCarouselShelfBasicHeaderRenderer").obj()
@@ -434,7 +500,7 @@ object InnerTubeParser {
             val subtitle = runsText(header?.get("strapline")).trim().takeIf { it.isNotBlank() }
             val contents = carousel["contents"].arr().orEmpty()
             val shelf = buildShelfFromContents(
-                id = "${prefix}_c_${idx}_${title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}",
+                id = "${prefix}_c_${idx}_${title.lowercase().replace(slugRegex, "_").trim('_')}",
                 title = title,
                 subtitle = subtitle,
                 contents = contents,
@@ -444,14 +510,13 @@ object InnerTubeParser {
             }
         }
 
-        val listShelves = mutableListOf<JsonObject>()
-        collectObjectsByKey(root, "musicShelfRenderer", listShelves)
+        val listShelves = collected["musicShelfRenderer"].orEmpty()
         listShelves.forEachIndexed { idx, listShelf ->
             val title = runsText(listShelf["title"]).trim()
             if (title.isBlank()) return@forEachIndexed
             val contents = listShelf["contents"].arr().orEmpty()
             val shelf = buildShelfFromContents(
-                id = "${prefix}_l_${idx}_${title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}",
+                id = "${prefix}_l_${idx}_${title.lowercase().replace(slugRegex, "_").trim('_')}",
                 title = title,
                 subtitle = null,
                 contents = contents,
@@ -520,13 +585,13 @@ object InnerTubeParser {
                     when {
                         browseId.startsWith("UC") -> artists.add(YtmArtistItem(browseId, rowTitle, rowSub, art))
                         browseId.startsWith("MPREb_") -> {
-                            val parts = rowSub.split("•").map { it.trim() }
+                            val parts = rowSub.split(separatorRegex).map { it.trim() }
                             albums.add(
                                 YtmAlbumItem(
                                     browseId = browseId,
                                     title = rowTitle,
                                     artist = parts.getOrNull(1) ?: parts.getOrNull(0).orEmpty(),
-                                    year = parts.firstOrNull { it.matches(Regex("\\d{4}")) }.orEmpty(),
+                                    year = parts.firstOrNull { exactYearRegex.matches(it) }.orEmpty(),
                                     artworkUrl = art,
                                 ),
                             )
@@ -562,13 +627,14 @@ object InnerTubeParser {
                 if (cardTitle.isBlank()) return@let
 
                 if (!videoId.isNullOrBlank()) {
-                    val artist = cardSub.split("•")
+                    val artist = cardSub.split(separatorRegex)
                         .map { it.trim() }
                         .firstOrNull { part ->
                             part.isNotBlank() &&
                                 !part.equals("Song", true) &&
                                 !part.equals("Video", true) &&
                                 !part.equals("Episode", true) &&
+                                !exactYearRegex.matches(part) &&
                                 !isViewOrPlayCount(part)
                         }.orEmpty().ifBlank { "YouTube Music" }
                     val (c1, c2) = pickPalette(videoId)
@@ -592,13 +658,13 @@ object InnerTubeParser {
                             artists.add(YtmArtistItem(browseId, cardTitle, cardSub, art))
                         }
                         pageType.contains("ALBUM", true) || browseId.startsWith("MPREb_") -> {
-                            val parts = cardSub.split("•").map { it.trim() }
+                            val parts = cardSub.split(separatorRegex).map { it.trim() }
                             albums.add(
                                 YtmAlbumItem(
                                     browseId = browseId,
                                     title = cardTitle,
                                     artist = parts.getOrNull(1) ?: parts.getOrNull(0).orEmpty(),
-                                    year = parts.firstOrNull { it.matches(Regex("\\d{4}")) }.orEmpty(),
+                                    year = parts.firstOrNull { exactYearRegex.matches(it) }.orEmpty(),
                                     artworkUrl = art,
                                 ),
                             )
@@ -681,12 +747,21 @@ object InnerTubeParser {
                 else -> "playlist"
             }
 
-            val rawSubParts = rawSubtitle.split("•", "·").map { it.trim() }.filter { it.isNotEmpty() }
+            val collected = collectMultipleByKeys(
+                root,
+                setOf(
+                    "musicResponsiveListItemRenderer",
+                    "musicCarouselShelfRenderer",
+                    "musicTwoRowItemRenderer",
+                ),
+            )
+
+            val rawSubParts = rawSubtitle.split(separatorRegex).map { it.trim() }.filter { it.isNotEmpty() }
             val releaseTypeWords = setOf("album", "single", "ep", "playlist", "compilation", "mixtape", "soundtrack", "podcast")
             val subtitleArtistCandidate = rawSubParts.firstOrNull { part ->
                 val lower = part.lowercase()
                 lower !in releaseTypeWords &&
-                    !part.matches(Regex("\\d{4}")) &&
+                    !exactYearRegex.matches(part) &&
                     !lower.contains("song") &&
                     !lower.contains("view") &&
                     !lower.contains("play") &&
@@ -698,7 +773,7 @@ object InnerTubeParser {
                 subtitleArtistCandidate.isNotBlank() -> subtitleArtistCandidate
                 else -> ""
             }
-            val headerYear = rawSubParts.firstOrNull { it.matches(Regex("\\d{4}")) }.orEmpty()
+            val headerYear = rawSubParts.firstOrNull { exactYearRegex.matches(it) }.orEmpty()
             val subtitle = when {
                 kind == "album" && headerArtist.isNotBlank() -> {
                     if (headerYear.isNotBlank()) "$headerArtist • $headerYear" else headerArtist
@@ -707,8 +782,7 @@ object InnerTubeParser {
             }
 
             val tracks = mutableListOf<Track>()
-            val listItems = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicResponsiveListItemRenderer", listItems)
+            val listItems = collected["musicResponsiveListItemRenderer"].orEmpty()
             for (item in listItems) {
                 parseListItemAsTrack(
                     item = item,
@@ -722,8 +796,7 @@ object InnerTubeParser {
             val singles = mutableListOf<YtmAlbumItem>()
             val seenReleaseIds = HashSet<String>()
 
-            val carousels = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicCarouselShelfRenderer", carousels)
+            val carousels = collected["musicCarouselShelfRenderer"].orEmpty()
             for (carousel in carousels) {
                 val shelfTitle = runsText(
                     carousel["header"].obj()
@@ -752,8 +825,7 @@ object InnerTubeParser {
                 }
             }
 
-            val twoRow = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicTwoRowItemRenderer", twoRow)
+            val twoRow = collected["musicTwoRowItemRenderer"].orEmpty()
             for (item in twoRow) {
                 val bId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
                 val itemTitle = runsText(item["title"]).trim()
@@ -819,8 +891,11 @@ object InnerTubeParser {
                 return null
             }
 
-            val shelves = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicShelfRenderer", shelves)
+            val collected = collectMultipleByKeys(
+                root,
+                setOf("musicShelfRenderer", "musicCarouselShelfRenderer"),
+            )
+            val shelves = collected["musicShelfRenderer"].orEmpty()
             for (shelf in shelves) {
                 val shelfTitle = runsText(shelf["title"]).trim()
                 val looksLikeSongs = shelfTitle.contains("song", ignoreCase = true) ||
@@ -838,8 +913,7 @@ object InnerTubeParser {
                 }
             }
 
-            val carousels = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicCarouselShelfRenderer", carousels)
+            val carousels = collected["musicCarouselShelfRenderer"].orEmpty()
             for (carousel in carousels) {
                 val basicHeader = carousel["header"].obj()
                     ?.get("musicCarouselShelfBasicHeaderRenderer").obj()
@@ -917,12 +991,30 @@ object InnerTubeParser {
         }.getOrElse { emptyList() }
     }
 
-    /** Finds the first InnerTube `nextContinuationData.continuation` token, if any. */
+    /**
+     * Finds the first InnerTube continuation token across both legacy
+     * (`nextContinuationData.continuation`) and newer
+     * (`continuationItemRenderer.continuationEndpoint.continuationCommand.token`) schemas.
+     */
     fun extractContinuationToken(rawJson: String): String? {
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
-            findFirstObjectByKey(root, "nextContinuationData")?.get("continuation").str()
-                ?.takeIf { it.isNotBlank() }
+            val collected = collectMultipleByKeys(
+                root,
+                setOf("nextContinuationData", "continuationItemRenderer", "continuationCommand"),
+            )
+            collected["nextContinuationData"]?.firstNotNullOfOrNull {
+                it["continuation"].str()?.takeIf { tok -> tok.isNotBlank() }
+            }?.let { return@runCatching it }
+            collected["continuationItemRenderer"]?.firstNotNullOfOrNull {
+                it["continuationEndpoint"].obj()
+                    ?.get("continuationCommand").obj()
+                    ?.get("token").str()
+                    ?.takeIf { tok -> tok.isNotBlank() }
+            }?.let { return@runCatching it }
+            collected["continuationCommand"]?.firstNotNullOfOrNull {
+                it["token"].str()?.takeIf { tok -> tok.isNotBlank() }
+            }
         }.getOrNull()
     }
 
@@ -980,8 +1072,11 @@ object InnerTubeParser {
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
             val result = mutableListOf<YtmArtistItem>()
-            val listItems = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicResponsiveListItemRenderer", listItems)
+            val collected = collectMultipleByKeys(
+                root,
+                setOf("musicResponsiveListItemRenderer", "musicTwoRowItemRenderer"),
+            )
+            val listItems = collected["musicResponsiveListItemRenderer"].orEmpty()
             for (item in listItems) {
                 val browseId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
                     ?: continue
@@ -998,8 +1093,7 @@ object InnerTubeParser {
                     ),
                 )
             }
-            val twoRowItems = mutableListOf<JsonObject>()
-            collectObjectsByKey(root, "musicTwoRowItemRenderer", twoRowItems)
+            val twoRowItems = collected["musicTwoRowItemRenderer"].orEmpty()
             for (item in twoRowItems) {
                 val browseId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
                     ?: continue
@@ -1031,12 +1125,12 @@ object InnerTubeParser {
                 if (!browseId.startsWith("MPREb_")) return@mapNotNull null
                 val title = runsText(item["title"]).trim()
                 if (title.isBlank()) return@mapNotNull null
-                val subParts = runsText(item["subtitle"]).split("•").map { it.trim() }
+                val subParts = runsText(item["subtitle"]).split(separatorRegex).map { it.trim() }
                 YtmAlbumItem(
                     browseId = browseId,
                     title = title,
                     artist = subParts.getOrNull(1) ?: subParts.getOrNull(0).orEmpty(),
-                    year = subParts.firstOrNull { it.matches(Regex("\\d{4}")) }.orEmpty(),
+                    year = subParts.firstOrNull { exactYearRegex.matches(it) }.orEmpty(),
                     artworkUrl = bestThumbnail(item["thumbnailRenderer"]),
                 )
             }.distinctBy { it.browseId }
@@ -1050,29 +1144,24 @@ object InnerTubeParser {
         fallbackArtist: String = "",
     ): Track? {
         val videoId = item["playlistItemData"].obj()?.get("videoId").str()
-            ?: item["overlay"].obj()
-                ?.get("musicItemThumbnailOverlayRenderer").obj()
-                ?.get("content").obj()
-                ?.get("musicPlayButtonRenderer").obj()
-                ?.get("playNavigationEndpoint").obj()
-                ?.get("watchEndpoint").obj()
-                ?.get("videoId").str()
+            ?: extractWatchEndpointFromItem(item)?.get("videoId").str()
             ?: return null
 
         val title = flexColumnText(item, 0).ifBlank { return null }
         val metaRaw = flexColumnText(item, 1)
-        val metaParts = metaRaw.split("•", "·").map { it.trim() }.filter { it.isNotEmpty() }
+        val metaParts = metaRaw.split(separatorRegex).map { it.trim() }.filter { it.isNotEmpty() }
+        val year = metaParts.firstOrNull { exactYearRegex.matches(it) }?.toIntOrNull() ?: 2025
         val filteredParts = metaParts.filterNot {
             it.equals("Song", true) || it.equals("Video", true) || it.equals("Episode", true) ||
                 it.equals("Album", true) || it.equals("Single", true) || it.equals("EP", true) ||
-                it.equals("Playlist", true) || it.matches(Regex("\\d{4}")) ||
-                it.matches(Regex("\\d+:\\d{2}(:\\d{2})?")) || it.contains("plays", true) || it.contains("views", true)
+                it.equals("Playlist", true) || exactYearRegex.matches(it) ||
+                durationRegex.matches(it) || isViewOrPlayCount(it)
         }
         val artist = filteredParts.getOrNull(0).orEmpty()
             .ifBlank { fallbackArtist }
             .ifBlank { "YouTube Music" }
         val album = filteredParts.getOrNull(1).orEmpty().ifBlank { fallbackAlbum }
-        val durStr = metaParts.firstOrNull { it.matches(Regex("\\d+:\\d{2}(:\\d{2})?")) }
+        val durStr = metaParts.firstOrNull { durationRegex.matches(it) }
             ?: item["fixedColumns"].arr()?.firstOrNull()?.obj()
                 ?.get("musicResponsiveListItemFixedColumnRenderer").obj()
                 ?.get("text")?.let { runsText(it) }
@@ -1086,6 +1175,7 @@ object InnerTubeParser {
             title = title,
             artist = artist,
             album = album,
+            year = year,
             durationMs = durMs,
             moods = listOf(MoodId.AUTOPLAY),
             genre = "YouTube Music",
@@ -1094,17 +1184,16 @@ object InnerTubeParser {
             artworkUrl = art,
             youtubeVideoId = videoId,
             source = TrackSource.YOUTUBE,
+            isExplicit = hasExplicitBadge(item),
             qualityLabel = "YouTube Music",
         )
     }
-
-    private val viewPlayCountRegex = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*[KMBT]?\s*(?:views?|plays?)\b""")
 
     private fun isViewOrPlayCount(text: String): Boolean =
         viewPlayCountRegex.containsMatchIn(text.trim())
 
     private fun cleanSubtitleWithoutCounts(raw: String): String =
-        raw.split("•")
+        raw.split(separatorRegex)
             .map { it.trim() }
             .filter { it.isNotEmpty() && !isViewOrPlayCount(it) }
             .joinToString(" • ")
@@ -1151,6 +1240,31 @@ object InnerTubeParser {
         }
     }
 
+    /** Collects multiple object keys across the JSON tree in a single recursive pass. */
+    private fun collectMultipleByKeys(
+        element: JsonElement,
+        keys: Set<String>,
+        out: MutableMap<String, MutableList<JsonObject>> = HashMap(keys.size),
+    ): Map<String, List<JsonObject>> {
+        when (element) {
+            is JsonObject -> {
+                for ((k, v) in element) {
+                    if (k in keys) {
+                        v.obj()?.let { obj -> out.getOrPut(k) { mutableListOf() }.add(obj) }
+                    }
+                    collectMultipleByKeys(v, keys, out)
+                }
+            }
+            is JsonArray -> {
+                for (v in element) {
+                    collectMultipleByKeys(v, keys, out)
+                }
+            }
+            else -> Unit
+        }
+        return out
+    }
+
     // ---------- Radio queue (Phase B) ----------
 
     /**
@@ -1172,15 +1286,25 @@ object InnerTubeParser {
                     ?: continue
                 val videoId = renderer["videoId"].str() ?: continue
                 if (!seen.add(videoId)) continue
-                val title = renderer["title"].obj()?.get("runs").arr()
-                    ?.firstOrNull()?.obj()?.get("text").str().orEmpty()
+                val title = runsText(renderer["title"]).trim()
                 if (title.isBlank()) continue
-                val bylineRuns = renderer["longBylineText"].obj()?.get("runs").arr()
-                    ?.mapNotNull { it.obj()?.get("text").str() }.orEmpty()
-                var artist = bylineRuns.firstOrNull { it.isNotBlank() }.orEmpty()
-                if (artist.isBlank()) {
-                    artist = runsText(renderer["shortBylineText"])
+                val longByline = runsText(renderer["longBylineText"])
+                    .split(separatorRegex)
+                    .map { it.trim() }
+                    .firstOrNull { it.isNotEmpty() && !exactYearRegex.matches(it) && !isViewOrPlayCount(it) }
+                    .orEmpty()
+                val artist = longByline.ifBlank {
+                    runsText(renderer["shortBylineText"])
+                        .split(separatorRegex)
+                        .map { it.trim() }
+                        .firstOrNull { it.isNotEmpty() && !exactYearRegex.matches(it) && !isViewOrPlayCount(it) }
+                        .orEmpty()
                 }
+                val year = runsText(renderer["longBylineText"])
+                    .split(separatorRegex)
+                    .map { it.trim() }
+                    .firstOrNull { exactYearRegex.matches(it) }
+                    ?.toIntOrNull() ?: 2025
                 val art = bestThumbnail(renderer["thumbnail"])
                 val durationMs = runsText(renderer["lengthText"]).takeIf { it.isNotBlank() }
                     ?.let { parseDurationMs(it) } ?: 0L
@@ -1191,12 +1315,14 @@ object InnerTubeParser {
                         title = title,
                         artist = artist.ifBlank { "YouTube Music" },
                         album = "YouTube Music",
+                        year = year,
                         durationMs = if (durationMs > 0L) durationMs else 180_000L,
                         artworkUrl = art,
                         youtubeVideoId = videoId,
                         accent = c1,
                         accentSecondary = c2,
                         source = TrackSource.YOUTUBE,
+                        isExplicit = hasExplicitBadge(renderer),
                         qualityLabel = "YouTube Music",
                     ),
                 )
@@ -1222,9 +1348,12 @@ object InnerTubeParser {
                     browseId?.let { return it }
                 }
             }
-            // Fallback: deep scan for any MPLYt browse id.
-            findFirstObjectByKey(root, "browseEndpoint")?.get("browseId").str()
-                ?.takeIf { it.startsWith("MPLYt") }
+            // Fallback: scan ALL browseEndpoint objects for any MPLYt browse id.
+            val endpoints = mutableListOf<JsonObject>()
+            collectObjectsByKey(root, "browseEndpoint", endpoints)
+            endpoints.firstNotNullOfOrNull { ep ->
+                ep["browseId"].str()?.takeIf { it.startsWith("MPLYt") }
+            }
         }.getOrNull()
     }
 
@@ -1370,11 +1499,16 @@ object InnerTubeParser {
                     ?.get("contents").arr()
                     ?: continue
                 for (content in sectionContents) {
-                    val suggestion = content.obj()?.get("searchSuggestionRenderer").obj()
-                        ?.get("suggestion").obj()?.get("runs").arr()
-                        ?: continue
-                    val query = suggestion.mapNotNull { it.obj()?.get("text").str() }.joinToString("")
-                    if (query.isNotBlank()) queries.add(query)
+                    val obj = content.obj() ?: continue
+                    val query = (
+                        obj["searchSuggestionRenderer"].obj()?.get("suggestion")
+                            ?: obj["historySuggestionRenderer"].obj()?.get("suggestion")
+                        )?.let { runsText(it) }
+                        ?.takeIf { it.isNotBlank() }
+                        ?: obj["musicResponsiveListItemRenderer"].obj()?.let { row ->
+                            flexColumnText(row, 0).takeIf { it.isNotBlank() }
+                        }
+                    if (!query.isNullOrBlank()) queries.add(query)
                 }
             }
             queries.distinct().take(8)

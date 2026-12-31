@@ -133,4 +133,133 @@ class InnerTubeParserTest {
         assertNull(InnerTubeParser.parseYtmLyricsDocument(json, 180_000L))
         assertNull(InnerTubeParser.parseYtmLyricsDocument("{}", 180_000L))
     }
+
+    @Test
+    fun parseRadioTracks_joinsMultiRunTitleAndArtistAndParsesExplicitBadge() {
+        val json = """{
+            "playlistPanelRenderer": {
+                "contents": [{
+                    "playlistPanelVideoRenderer": {
+                        "videoId": "vidMulti",
+                        "title": {"runs": [{"text": "Get "}, {"text": "Lucky"}]},
+                        "longBylineText": {
+                            "runs": [
+                                {"text": "Daft Punk"},
+                                {"text": " & "},
+                                {"text": "Pharrell Williams"},
+                                {"text": " • "},
+                                {"text": "Random Access Memories"},
+                                {"text": " • "},
+                                {"text": "2013"}
+                            ]
+                        },
+                        "badges": [{
+                            "musicInlineBadgeRenderer": {
+                                "icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}
+                            }
+                        }],
+                        "lengthText": {"simpleText": "4:08"}
+                    }
+                }]
+            }
+        }"""
+        val result = InnerTubeParser.parseRadioTracks(json)
+        assertEquals(1, result.size)
+        assertEquals("Get Lucky", result[0].title)
+        assertEquals("Daft Punk & Pharrell Williams", result[0].artist)
+        assertEquals(2013, result[0].year)
+        assertEquals(true, result[0].isExplicit)
+    }
+
+    @Test
+    fun extractLyricsBrowseId_findsMplytPastEarlierBrowseEndpoints() {
+        val json = """{
+            "contents": {
+                "other": {
+                    "browseEndpoint": {"browseId": "UCnotLyrics"}
+                },
+                "lyricsRef": {
+                    "browseEndpoint": {"browseId": "MPLYtRealLyrics123"}
+                }
+            }
+        }"""
+        assertEquals("MPLYtRealLyrics123", InnerTubeParser.extractLyricsBrowseId(json))
+    }
+
+    @Test
+    fun extractContinuationToken_supportsContinuationItemRenderer() {
+        val json = """{
+            "contents": [
+                {
+                    "continuationItemRenderer": {
+                        "continuationEndpoint": {
+                            "continuationCommand": {
+                                "token": "TOKEN_NEW_STYLE_123"
+                            }
+                        }
+                    }
+                }
+            ]
+        }"""
+        assertEquals("TOKEN_NEW_STYLE_123", InnerTubeParser.extractContinuationToken(json))
+    }
+
+    @Test
+    fun parseSearchSuggestions_includesHistoryAndInlineTrackRows() {
+        val json = """{
+            "contents": [{
+                "searchSuggestionsSectionRenderer": {
+                    "contents": [
+                        {"historySuggestionRenderer": {"suggestion": {"runs": [{"text": "weeknd"}]}}},
+                        {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "blinding lights"}]}}},
+                        {
+                            "musicResponsiveListItemRenderer": {
+                                "flexColumns": [
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Starboy"}]}}}
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }]
+        }"""
+        val result = InnerTubeParser.parseSearchSuggestions(json)
+        assertEquals(listOf("weeknd", "blinding lights", "Starboy"), result)
+    }
+
+    @Test
+    fun parseSearchResults_extractsExplicitYearAndPreservesWideVideoThumb() {
+        val json = """{
+            "contents": {
+                "items": [{
+                    "musicResponsiveListItemRenderer": {
+                        "navigationEndpoint": {"watchEndpoint": {"videoId": "vidNavOnly"}},
+                        "thumbnail": {
+                            "thumbnails": [
+                                {"url": "https://lh3.googleusercontent.com/abc=w160-h90", "width": 160, "height": 90},
+                                {"url": "https://lh3.googleusercontent.com/abc=w320-h180", "width": 320, "height": 180}
+                            ]
+                        },
+                        "badges": [{
+                            "musicInlineBadgeRenderer": {
+                                "icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}
+                            }
+                        }],
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Sign in to Love"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Video • Artist X • 2024 • 3:21"}]}}}
+                        ]
+                    }
+                }]
+            }
+        }"""
+        val parsed = InnerTubeParser.parseSearchResults(json)
+        assertEquals(0, parsed.songs.size)
+        assertEquals(1, parsed.videos.size)
+        assertEquals(2024, parsed.videos[0].year)
+        assertEquals(true, parsed.videos[0].isExplicit)
+        assertEquals("https://lh3.googleusercontent.com/abc=w720-h405", parsed.videos[0].artworkUrl)
+        // Song title containing "Sign in" must NOT falsely flag auth expiration
+        assertEquals(false, InnerTubeParser.isLoginRequired(json))
+    }
 }
