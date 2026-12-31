@@ -426,10 +426,10 @@ object InnerTubeParser {
     }
 
     /** Parses InnerTube `/browse` response for Home feed shelves. */
-    fun parseHomeFeed(rawJson: String): YtmHomeData {
+    fun parseHomeFeed(rawJson: String, prefix: String = "home"): YtmHomeData {
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
-            val shelves = parseShelves(root, prefix = "home")
+            val shelves = parseShelves(root, prefix = prefix)
             val tracks = shelves.flatMap { it.tracks }.distinctBy { it.youtubeVideoId ?: it.id }.toMutableList()
             val playlists = shelves.flatMap { it.playlists }.distinctBy { it.id }.toMutableList()
 

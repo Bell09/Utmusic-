@@ -50,7 +50,6 @@ import com.usic.player.data.ytm.YtmMoodCategory
 import com.usic.player.data.ytm.YtmSearchFilter
 import com.usic.player.data.ytm.YtmSearchResults
 import com.usic.player.data.ytm.YtmShelf
-import com.usic.player.data.ytm.findExploreCountry
 import com.usic.player.audio.UtmusicPlaybackService
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.ArtistSummary
@@ -191,7 +190,6 @@ data class UsicUiState(
 
     val timeOfDayMix: TimeOfDayMix? = null,
     val similarToState: SimilarToShelfState = SimilarToShelfState(),
-    val isExploreRefreshing: Boolean = false,
 
     val lyricsCacheCount: Int = 0,
     val streamCacheCount: Int = 0,
@@ -290,7 +288,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private val homeMoodCache = mutableMapOf<String, List<YtmShelf>>()
     private var similarToJob: Job? = null
     private val similarToCache = mutableMapOf<String, List<YtmShelf>>()
-    private var exploreCountryJob: Job? = null
     private var suggestionJob: Job? = null
     private var preloadJob: Job? = null
     private var similarFetchJob: Job? = null
@@ -1298,17 +1295,39 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHome() {
+        if (OfflineMode.enabled) {
+            _uiState.update { it.copy(isHomeRefreshing = false) }
+            loadMusicFeed()
+            showNotice("Offline mode enabled — refreshed saved music.")
+            return
+        }
         homeMoodCache.clear()
         similarToCache.clear()
-        val activeMood = _uiState.value.homeSelectedMoodLabel
+        val state = _uiState.value
+        val activeMood = state.homeSelectedMoodLabel
+        val activeYtmMood = state.ytmSelectedMood
         _uiState.update { it.copy(isHomeRefreshing = true) }
-        loadYtmShelves()
+        loadYtmShelves(isPullRefresh = true)
         if (!activeMood.equals("All", ignoreCase = true)) {
             selectHomeMood(activeMood, forceRefresh = true)
         }
+        if (activeYtmMood != null) {
+            selectYtmMood(activeYtmMood, forceRefresh = true)
+        }
     }
 
-    fun loadYtmShelves() {
+    fun loadYtmShelves(isPullRefresh: Boolean = false) {
+        if (OfflineMode.enabled) {
+            _uiState.update {
+                it.copy(
+                    ytmHomeLoading = false,
+                    ytmExploreLoading = false,
+                    isLoadingMusic = false,
+                    isHomeRefreshing = false,
+                )
+            }
+            return
+        }
         ytmFeedJob?.cancel()
         val countryCode = _uiState.value.store.settings.exploreCountryCode
         ytmFeedJob = viewModelScope.launch {
@@ -1316,112 +1335,86 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     ytmHomeLoading = true,
                     ytmExploreLoading = true,
-                    isLoadingMusic = true,
+                    isLoadingMusic = !isPullRefresh && it.feedTracks.isEmpty(),
                     loadError = null,
                 )
             }
-            val homeDef = async { ytmClient.fetchHome() }
-            val exploreDef = async { ytmClient.fetchExplore(countryCode) }
-            val home = homeDef.await()
-            val explore = exploreDef.await()
-            rawHome = home
-            rawExplore = explore
-            rawGuestFeed = MusicApi.buildGuestMusicFeed(home, explore)
-            offlinePool = emptyList()
-            applyContentFilters()
-            _uiState.update { state ->
-                val hasCurrent = state.currentTrack != null
-                val filteredTracks = state.feedTracks
-                val nextQueue = if (hasCurrent) state.queue else filteredTracks
-                val nextTrack = if (hasCurrent) state.currentTrack else filteredTracks.firstOrNull()
-                if (!hasCurrent && nextTrack != null && !OfflineMode.enabled) {
-                    when {
-                        nextTrack.source == TrackSource.LOCAL || !nextTrack.audioUrl.isNullOrBlank() ->
-                            audioEngine.loadTrack(nextTrack, autoPlay = false, startMs = 0L)
-                        nextTrack.source == TrackSource.YOUTUBE && !nextTrack.youtubeVideoId.isNullOrBlank() ->
-                            resolveAndPlayYouTubeTrack(
-                                track = nextTrack,
-                                nextQueue = nextQueue,
-                                startMs = 0L,
-                                forceRefresh = false,
-                                isRefresh = true,
-                                autoPlay = false,
-                            )
+            try {
+                val homeDef = async { ytmClient.fetchHome() }
+                val exploreDef = async { ytmClient.fetchExplore(countryCode) }
+                val libraryDef = if (ytmAuthManager.isAuthenticated()) {
+                    async { runCatching { ytmClient.fetchLibrary() }.getOrNull() }
+                } else null
+                val home = homeDef.await()
+                val explore = exploreDef.await()
+                val library = libraryDef?.await()
+                rawHome = home
+                rawExplore = explore
+                rawGuestFeed = MusicApi.buildGuestMusicFeed(home, explore)
+                offlinePool = emptyList()
+                if (library != null && !library.authExpired && library.error.isNullOrBlank()) {
+                    _uiState.update { it.copy(ytmLibrary = library) }
+                    if (library.likedSongs.isNotEmpty()) {
+                        persistStore { st ->
+                            val mergedIds = (library.likedSongs.map { it.id } + st.likedTrackIds).distinct()
+                            val mergedTracks = (library.likedSongs + st.likedTracks).distinctBy { it.id }
+                            st.copy(likedTrackIds = mergedIds, likedTracks = mergedTracks)
+                        }
                     }
-                    fetchLyricsFor(nextTrack)
-                    refreshTrackExtras(nextTrack)
                 }
-                state.copy(
-                    ytmHome = rawHome.copy(
-                        quickPicks = ContentFilter.apply(rawHome.quickPicks, state.store),
-                        trending = ContentFilter.apply(rawHome.trending, state.store),
-                        shelves = filterShelves(rawHome.shelves, state.store),
-                    ),
-                    ytmHomeLoading = false,
-                    ytmExplore = rawExplore.copy(
-                        tracks = ContentFilter.apply(rawExplore.tracks, state.store),
-                        shelves = filterShelves(rawExplore.shelves, state.store),
-                        chartShelves = filterShelves(rawExplore.chartShelves, state.store),
-                    ),
-                    ytmExploreLoading = false,
-                    queue = nextQueue,
-                    currentTrack = nextTrack,
-                    durationMs = nextTrack?.durationMs ?: state.durationMs,
-                    isLoadingMusic = false,
-                    isHomeRefreshing = false,
-                    isExploreRefreshing = false,
-                    loadError = if (filteredTracks.isEmpty()) {
-                        "Could not load live music charts. Check your connection and retry."
-                    } else null,
-                )
+                applyContentFilters()
+                _uiState.update { state ->
+                    val hasCurrent = state.currentTrack != null
+                    val filteredTracks = state.feedTracks
+                    val nextQueue = if (hasCurrent) state.queue else filteredTracks
+                    val nextTrack = if (hasCurrent) state.currentTrack else filteredTracks.firstOrNull()
+                    if (!hasCurrent && nextTrack != null && !OfflineMode.enabled) {
+                        when {
+                            nextTrack.source == TrackSource.LOCAL || !nextTrack.audioUrl.isNullOrBlank() ->
+                                audioEngine.loadTrack(nextTrack, autoPlay = false, startMs = 0L)
+                            nextTrack.source == TrackSource.YOUTUBE && !nextTrack.youtubeVideoId.isNullOrBlank() ->
+                                resolveAndPlayYouTubeTrack(
+                                    track = nextTrack,
+                                    nextQueue = nextQueue,
+                                    startMs = 0L,
+                                    forceRefresh = false,
+                                    isRefresh = true,
+                                    autoPlay = false,
+                                )
+                        }
+                        fetchLyricsFor(nextTrack)
+                        refreshTrackExtras(nextTrack)
+                    }
+                    state.copy(
+                        ytmHome = rawHome.copy(
+                            quickPicks = ContentFilter.apply(rawHome.quickPicks, state.store),
+                            trending = ContentFilter.apply(rawHome.trending, state.store),
+                            shelves = filterShelves(rawHome.shelves, state.store),
+                        ),
+                        ytmExplore = rawExplore.copy(
+                            tracks = ContentFilter.apply(rawExplore.tracks, state.store),
+                            shelves = filterShelves(rawExplore.shelves, state.store),
+                            chartShelves = filterShelves(rawExplore.chartShelves, state.store),
+                        ),
+                        queue = nextQueue,
+                        currentTrack = nextTrack,
+                        durationMs = nextTrack?.durationMs ?: state.durationMs,
+                        loadError = if (filteredTracks.isEmpty()) {
+                            "Could not load live music charts. Check your connection and retry."
+                        } else null,
+                    )
+                }
+            } finally {
+                _uiState.update {
+                    it.copy(
+                        ytmHomeLoading = false,
+                        ytmExploreLoading = false,
+                        isLoadingMusic = false,
+                        isHomeRefreshing = false,
+                    )
+                }
             }
         }
-    }
-
-    fun selectExploreCountry(countryCode: String, isPullRefresh: Boolean = false) {
-        val normalized = countryCode.trim().uppercase().ifBlank { "ZZ" }
-        val prev = _uiState.value.store.settings.exploreCountryCode
-        if (!prev.equals(normalized, ignoreCase = true)) {
-            persistStore { st ->
-                st.copy(settings = st.settings.copy(exploreCountryCode = normalized))
-            }
-        }
-        if (OfflineMode.enabled) {
-            _uiState.update { it.copy(isExploreRefreshing = false, ytmExploreLoading = false) }
-            showNotice("Offline mode enabled — showing saved music.")
-            return
-        }
-        exploreCountryJob?.cancel()
-        _uiState.update {
-            it.copy(
-                ytmExploreLoading = !isPullRefresh,
-                isExploreRefreshing = isPullRefresh,
-                ytmExplore = it.ytmExplore.copy(countryCode = normalized, error = null),
-            )
-        }
-        exploreCountryJob = viewModelScope.launch {
-            val explored = ytmClient.fetchExplore(normalized)
-            rawExplore = explored
-            val store = _uiState.value.store
-            _uiState.update { st ->
-                st.copy(
-                    ytmExplore = explored.copy(
-                        tracks = ContentFilter.apply(explored.tracks, store),
-                        shelves = filterShelves(explored.shelves, store),
-                        chartShelves = filterShelves(explored.chartShelves, store),
-                    ),
-                    ytmExploreLoading = false,
-                    isExploreRefreshing = false,
-                )
-            }
-            if (!isPullRefresh && !prev.equals(normalized, ignoreCase = true)) {
-                showNotice("Charts: ${findExploreCountry(normalized).name}")
-            }
-        }
-    }
-
-    fun refreshExplore() {
-        selectExploreCountry(_uiState.value.store.settings.exploreCountryCode, isPullRefresh = true)
     }
 
     fun refreshTimeOfDayMix() {
@@ -1556,8 +1549,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         refreshSimilarToShelves(forceRefresh = false, explicitSeed = nextSeed)
     }
 
-    fun selectYtmMood(category: YtmMoodCategory) {
-        if (_uiState.value.ytmSelectedMood?.label == category.label) {
+    fun selectYtmMood(category: YtmMoodCategory, forceRefresh: Boolean = false) {
+        if (!forceRefresh && _uiState.value.ytmSelectedMood?.label == category.label) {
             clearYtmMood()
             return
         }
@@ -1565,7 +1558,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 ytmSelectedMood = category,
-                ytmMoodShelves = emptyList(),
+                ytmMoodShelves = if (forceRefresh) it.ytmMoodShelves else emptyList(),
                 ytmMoodLoading = true,
                 ytmMoodError = null,
             )
@@ -1574,9 +1567,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val res = ytmClient.fetchMoodShelves(category.browseId, category.params)
             res.fold(
                 onSuccess = { shelves ->
+                    val store = _uiState.value.store
                     _uiState.update {
                         it.copy(
-                            ytmMoodShelves = shelves,
+                            ytmMoodShelves = filterShelves(shelves, store),
                             ytmMoodLoading = false,
                             ytmMoodError = if (shelves.isEmpty()) "No YouTube Music shelves returned for ${category.label}." else null,
                         )
@@ -3605,7 +3599,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         ytmMoodJob?.cancel()
         homeMoodJob?.cancel()
         similarToJob?.cancel()
-        exploreCountryJob?.cancel()
         suggestionJob?.cancel()
         preloadJob?.cancel()
         similarFetchJob?.cancel()

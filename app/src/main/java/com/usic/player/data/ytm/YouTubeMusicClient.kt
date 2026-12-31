@@ -449,49 +449,74 @@ class YouTubeMusicClient(
         val body = res.body ?: return YtmHomeData(
             error = res.errorMessage ?: "Could not load YouTube Music home shelves.",
         )
-        val parsed = InnerTubeParser.parseHomeFeed(body)
-        return if (parsed.shelves.isEmpty() && parsed.quickPicks.isEmpty() && parsed.playlists.isEmpty()) {
-            parsed.copy(error = "YouTube Music returned no home shelves right now.")
-        } else parsed
-    }
+        val first = InnerTubeParser.parseHomeFeed(body, prefix = "home")
+        val allShelves = first.shelves.toMutableList()
+        val seenTitles = allShelves.mapTo(HashSet()) { it.title.trim().lowercase() }
+        val allQuickPicks = first.quickPicks.toMutableList()
+        val allTrending = first.trending.toMutableList()
+        val allPlaylists = first.playlists.toMutableList()
 
-    suspend fun fetchExplore(countryCode: String = "ZZ"): YtmExploreData = coroutineScope {
-        val normalizedCountry = countryCode.trim().uppercase().ifBlank { "ZZ" }
-        val exploreDef = async {
-            postInnerTube(
+        var token = InnerTubeParser.extractContinuationToken(body)
+        var page = 1
+        while (!token.isNullOrBlank() && page <= 2) {
+            val nextRes = postInnerTube(
                 endpoint = "browse",
-                bodyPayload = mapOf("browseId" to "FEmusic_explore"),
+                bodyPayload = mapOf("continuation" to token),
                 profile = webRemixProfile,
                 requireAuth = false,
-                regionCode = normalizedCountry,
             )
-        }
-        val chartsDef = async { fetchChartsShelves(normalizedCountry) }
-
-        val res = exploreDef.await()
-        val chartShelves = chartsDef.await()
-        val body = res.body
-        if (body == null) {
-            return@coroutineScope if (chartShelves.isNotEmpty()) {
-                YtmExploreData(
-                    countryCode = normalizedCountry,
-                    chartShelves = chartShelves,
-                    tracks = chartShelves.flatMap { it.tracks }.distinctBy { it.youtubeVideoId ?: it.id },
-                    playlists = chartShelves.flatMap { it.playlists }.distinctBy { it.id },
-                    albums = chartShelves.flatMap { it.albums }.distinctBy { it.browseId },
-                    artists = chartShelves.flatMap { it.artists }.distinctBy { it.browseId },
-                )
-            } else {
-                YtmExploreData(
-                    countryCode = normalizedCountry,
-                    error = res.errorMessage ?: "Could not load YouTube Music explore shelves.",
-                )
+            val nextBody = nextRes.body ?: break
+            val nextPage = InnerTubeParser.parseHomeFeed(nextBody, prefix = "home_p$page")
+            nextPage.shelves.forEach { shelf ->
+                if (seenTitles.add(shelf.title.trim().lowercase())) {
+                    allShelves.add(shelf)
+                }
             }
+            allPlaylists.addAll(nextPage.playlists)
+            if (allQuickPicks.isEmpty()) allQuickPicks.addAll(nextPage.quickPicks)
+            if (allTrending.isEmpty()) allTrending.addAll(nextPage.trending)
+
+            val nextToken = InnerTubeParser.extractContinuationToken(nextBody)
+            if (nextToken == token) break
+            token = nextToken
+            page++
         }
-        val parsed = InnerTubeParser.parseExploreFeed(body, normalizedCountry).copy(
-            chartShelves = chartShelves,
+
+        val uniqueTracks = allShelves.flatMap { it.tracks }.distinctBy { it.youtubeVideoId ?: it.id }
+        val quickShelf = allShelves.firstOrNull {
+            it.title.contains("quick pick", true) && it.tracks.isNotEmpty()
+        }
+        val trendingShelf = allShelves.firstOrNull {
+            it.title.contains("trending", true) && it.tracks.isNotEmpty()
+        }
+        val merged = YtmHomeData(
+            quickPicks = (quickShelf?.tracks ?: allQuickPicks).ifEmpty { uniqueTracks.take(16) }.take(16),
+            trending = (trendingShelf?.tracks ?: allTrending).ifEmpty {
+                uniqueTracks.drop(16).ifEmpty { uniqueTracks.take(12) }
+            }.take(16),
+            playlists = allPlaylists.distinctBy { it.id }.take(16),
+            shelves = allShelves,
         )
-        if (parsed.shelves.isEmpty() && parsed.chartShelves.isEmpty() && parsed.moodCategories.isEmpty()) {
+        return if (merged.shelves.isEmpty() && merged.quickPicks.isEmpty() && merged.playlists.isEmpty()) {
+            merged.copy(error = "YouTube Music returned no home shelves right now.")
+        } else merged
+    }
+
+    suspend fun fetchExplore(countryCode: String = "ZZ"): YtmExploreData {
+        val normalizedCountry = countryCode.trim().uppercase().ifBlank { "ZZ" }
+        val res = postInnerTube(
+            endpoint = "browse",
+            bodyPayload = mapOf("browseId" to "FEmusic_explore"),
+            profile = webRemixProfile,
+            requireAuth = false,
+            regionCode = normalizedCountry,
+        )
+        val body = res.body ?: return YtmExploreData(
+            countryCode = normalizedCountry,
+            error = res.errorMessage ?: "Could not load YouTube Music explore shelves.",
+        )
+        val parsed = InnerTubeParser.parseExploreFeed(body, normalizedCountry)
+        return if (parsed.shelves.isEmpty() && parsed.moodCategories.isEmpty()) {
             parsed.copy(error = "YouTube Music returned no explore shelves right now.")
         } else {
             parsed

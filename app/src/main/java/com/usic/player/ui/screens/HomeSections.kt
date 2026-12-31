@@ -678,7 +678,7 @@ private fun HomeSongRow(
 }
 
 /**
- * Your daily discover: Bold header + outlined "Play all" pill button,
+ * Your daily discover: Bold header + text-only "Play all" button,
  * large square-ish rounded cards with top-left title + subtitle overlay over artwork.
  */
 @Composable
@@ -716,27 +716,20 @@ internal fun HomeDailyDiscoverSection(
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
+                    .tapScale(pressedScale = 0.94f)
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable { onPlayTrack(tracks.first(), tracks) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag("home_daily_discover_play_all"),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(tokens.text.copy(alpha = 0.08f))
-                        .border(1.dp, tokens.text.copy(alpha = 0.28f), CircleShape)
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Play all",
-                        color = tokens.text,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    text = "Play all",
+                    color = tokens.text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
             }
         }
 

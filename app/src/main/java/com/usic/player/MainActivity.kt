@@ -601,7 +601,6 @@ private fun UsicApp(
                                         onSelectMood = vm::selectHomeMood,
                                         onDownload = vm::enqueueDownload,
                                         onRemoveDownload = vm::removeDownloadedTrack,
-                                        onSelectCountry = { code -> vm.selectExploreCountry(code) },
                                         onSelectYtmMood = vm::selectYtmMood,
                                         onClearYtmMood = vm::clearYtmMood,
                                     )
