@@ -76,6 +76,7 @@ import com.usic.player.data.ytm.YtmAlbumItem
 import com.usic.player.data.ytm.YtmBrowseDetail
 import com.usic.player.model.Track
 import com.usic.player.ui.components.AmbientBackdrop
+import com.usic.player.ui.components.ArtistLoadingSkeleton
 import com.usic.player.ui.components.ArtworkCard
 import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.TrackRowItem
@@ -309,9 +310,9 @@ fun ArtistScreen(
                         if (isLoading && detail == null) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
+                                contentAlignment = Alignment.TopCenter,
                             ) {
-                                CircularProgressIndicator(color = accent)
+                                ArtistLoadingSkeleton(accent = accent)
                             }
                         } else if (!errorMessage.isNullOrBlank() && detail == null) {
                             Box(

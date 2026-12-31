@@ -82,6 +82,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -111,8 +113,11 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1680,6 +1685,7 @@ fun NowPlayingSheet(
                     NowPlayingTab.QUEUE -> {
                         QueuePane(
                             queue = uiState.queue,
+                            autoFetchedQueueIds = uiState.autoFetchedQueueIds,
                             currentTrackId = track.id,
                             isPlaying = uiState.isPlaying,
                             accent = accent,
@@ -2861,6 +2867,7 @@ private fun WordHighlightText(
 @Composable
 private fun QueuePane(
     queue: List<Track>,
+    autoFetchedQueueIds: Set<String>,
     currentTrackId: String,
     isPlaying: Boolean,
     accent: Color,
@@ -2881,6 +2888,11 @@ private fun QueuePane(
         animationSpec = utSpring(0.82f, 440f),
         label = "queue_pull_y",
     )
+
+    // Drag-to-reorder state
+    var draggedIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var rowStepPx by remember(density) { mutableFloatStateOf(with(density) { 62.dp.toPx() }) }
 
     val nestedScrollConnection = remember(queueListState, dismissTriggerPx, onSwipeDownToPlayer) {
         object : NestedScrollConnection {
@@ -2987,15 +2999,22 @@ private fun QueuePane(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AnimatedContent(
-                targetState = queue.size,
-                transitionSpec = {
-                    (fadeIn(tween(180, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
-                        (fadeOut(tween(120)) + slideOutVertically { -it / 3 })
-                },
-                label = "queue_count",
-            ) { count ->
-                Text("Up next · $count", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Column {
+                AnimatedContent(
+                    targetState = queue.size,
+                    transitionSpec = {
+                        (fadeIn(tween(180, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
+                            (fadeOut(tween(120)) + slideOutVertically { -it / 3 })
+                    },
+                    label = "queue_count",
+                ) { count ->
+                    Text("Up next · $count", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "Drag handle to reorder · Swipe left to remove",
+                    color = Color.White.copy(alpha = 0.48f),
+                    fontSize = 11.sp,
+                )
             }
             if (queue.size > 1) {
                 TextButton(onClick = onClear, modifier = Modifier.testTag("queue_clear_button")) {
@@ -3006,18 +3025,25 @@ private fun QueuePane(
 
         LazyColumn(
             state = queueListState,
+            userScrollEnabled = draggedIndex == null,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(
                 items = queue,
-                key = { idx, t -> "q_${idx}_${t.id}" },
+                key = { idx, t -> "q_${t.id}_$idx" },
                 contentType = { _, _ -> "queue_track" },
             ) { idx, track ->
                 val active = track.id == currentTrackId
+                val isAutoSimilar = track.id in autoFetchedQueueIds
+                val isDragged = draggedIndex == idx
                 val qRowBg by animateColorAsState(
-                    targetValue = if (active) accent.copy(alpha = 0.16f) else Color.Transparent,
+                    targetValue = when {
+                        isDragged -> Color.White.copy(alpha = 0.14f)
+                        active -> accent.copy(alpha = 0.16f)
+                        else -> Color.Transparent
+                    },
                     animationSpec = UtColorTween,
                     label = "q_row_bg",
                 )
@@ -3026,54 +3052,176 @@ private fun QueuePane(
                     animationSpec = UtColorTween,
                     label = "q_title_color",
                 )
-                Row(
+                val dismissState = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { value ->
+                        if (value == SwipeToDismissBoxValue.EndToStart && draggedIndex == null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRemove(idx)
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                )
+
+                SwipeToDismissBox(
+                    state = dismissState,
+                    enableDismissFromStartToEnd = false,
+                    enableDismissFromEndToStart = draggedIndex == null,
+                    backgroundContent = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFE11D48).copy(alpha = 0.28f))
+                                .padding(end = 18.dp),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove from queue",
+                                tint = Color(0xFFFDA4AF),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .animateItem()
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(qRowBg)
-                        .clickable { onPlayTrack(track) }
-                        .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .graphicsLayer {
+                            if (isDragged) {
+                                translationY = dragOffsetY
+                                scaleX = 1.02f
+                                scaleY = 1.02f
+                                shadowElevation = 10f
+                            }
+                        }
+                        .onSizeChanged { sz ->
+                            if (sz.height > 0) {
+                                rowStepPx = sz.height + with(density) { 6.dp.toPx() }
+                            }
+                        },
                 ) {
-                    TrackArtwork(
-                        track = track,
-                        isPlaying = active && isPlaying,
-                        showEqBadge = true,
+                    Row(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            color = qTitleColor,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(qRowBg)
+                            .border(
+                                width = if (isDragged) 1.dp else 0.dp,
+                                color = if (isDragged) accent.copy(alpha = 0.55f) else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .clickable { onPlayTrack(track) }
+                            .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TrackArtwork(
+                            track = track,
+                            isPlaying = active && isPlaying,
+                            showEqBadge = true,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp)),
                         )
-                        Text(
-                            text = track.artist,
-                            color = Color.White.copy(0.65f),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (idx > 0) {
-                        IconButton(onClick = { onReorder(idx, idx - 1) }) {
-                            Icon(Icons.Rounded.ArrowUpward, "Move up", tint = Color.White.copy(0.7f), modifier = Modifier.size(18.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = track.title,
+                                color = qTitleColor,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = track.artist,
+                                    color = Color.White.copy(0.65f),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (isAutoSimilar) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(accent.copy(alpha = 0.16f))
+                                            .border(0.6.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = "Auto-fetched similar song",
+                                            tint = accent,
+                                            modifier = Modifier.size(10.dp),
+                                        )
+                                        Text(
+                                            text = "Similar",
+                                            color = accent,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                    if (idx < queue.lastIndex) {
-                        IconButton(onClick = { onReorder(idx, idx + 1) }) {
-                            Icon(Icons.Rounded.ArrowDownward, "Move down", tint = Color.White.copy(0.7f), modifier = Modifier.size(18.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .pointerInput(queue.size, idx) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            draggedIndex = idx
+                                            dragOffsetY = 0f
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        },
+                                        onDragEnd = {
+                                            draggedIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggedIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val curIdx = draggedIndex ?: idx
+                                            dragOffsetY += dragAmount
+                                            val threshold = rowStepPx * 0.55f
+                                            if (dragOffsetY > threshold && curIdx < queue.lastIndex) {
+                                                onReorder(curIdx, curIdx + 1)
+                                                draggedIndex = curIdx + 1
+                                                dragOffsetY -= rowStepPx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (dragOffsetY < -threshold && curIdx > 0) {
+                                                onReorder(curIdx, curIdx - 1)
+                                                draggedIndex = curIdx - 1
+                                                dragOffsetY += rowStepPx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                    )
+                                }
+                                .testTag("queue_drag_handle_$idx"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragHandle,
+                                contentDescription = "Drag to reorder ${track.title}",
+                                tint = if (isDragged) accent else Color.White.copy(0.65f),
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
-                    }
-                    IconButton(onClick = { onRemove(idx) }) {
-                        Icon(Icons.Rounded.Close, "Remove from queue", tint = Color.White.copy(0.65f), modifier = Modifier.size(18.dp))
                     }
                 }
             }

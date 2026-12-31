@@ -76,9 +76,11 @@ import androidx.compose.ui.unit.sp
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ArtworkCard
+import com.usic.player.ui.components.DownloadedBadge
 import com.usic.player.ui.components.EqBarsAlignment
 import com.usic.player.ui.components.PlayingEqBars
 import com.usic.player.ui.components.TrackArtwork
+import com.usic.player.ui.components.TrackOverflowMenuButton
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalAlloFontFamily
@@ -480,6 +482,14 @@ internal fun HomeCompactSongsPagerSection(
     onToggleLike: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     modifier: Modifier = Modifier,
+    downloadedSet: Set<String> = emptySet(),
+    userPlaylists: List<Playlist> = emptyList(),
+    onPlayNext: ((Track) -> Unit)? = null,
+    onAddToQueue: ((Track) -> Unit)? = null,
+    onAddToPlaylist: ((String, String) -> Unit)? = null,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
+    onGoToArtist: ((Track) -> Unit)? = null,
+    onStartRadio: ((Track) -> Unit)? = null,
 ) {
     if (tracks.isEmpty()) return
 
@@ -557,10 +567,18 @@ internal fun HomeCompactSongsPagerSection(
                                 isPlaying = isPlaying,
                                 isLiked = track.id in likedSet,
                                 isPinned = track.id in pinnedSet,
+                                isDownloaded = track.id in downloadedSet,
                                 accent = accent,
+                                userPlaylists = userPlaylists,
                                 onPlay = { onPlayTrack(track, tracks) },
+                                onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                                onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
                                 onToggleLike = { onToggleLike(track.id) },
                                 onTogglePin = { onTogglePin(track.id) },
+                                onAddToPlaylist = onAddToPlaylist,
+                                onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
+                                onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
                             )
                         }
                     }
@@ -577,13 +595,20 @@ private fun HomeSongRow(
     isPlaying: Boolean,
     isLiked: Boolean,
     isPinned: Boolean,
+    isDownloaded: Boolean,
     accent: Color,
+    userPlaylists: List<Playlist>,
     onPlay: () -> Unit,
+    onPlayNext: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
     onToggleLike: () -> Unit,
     onTogglePin: () -> Unit,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onGoToArtist: (() -> Unit)?,
+    onStartRadio: (() -> Unit)?,
 ) {
     val tokens = LocalUsicTokens.current
-    var menuOpen by remember(track.id) { mutableStateOf(false) }
 
     val rowBg by animateColorAsState(
         targetValue = if (isActive) accent.copy(alpha = 0.14f) else Color.Transparent,
@@ -638,6 +663,9 @@ private fun HomeSongRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                if (isDownloaded) {
+                    DownloadedBadge(accent = accent)
+                }
                 if (track.isExplicit) {
                     ExplicitBadge()
                 }
@@ -651,70 +679,23 @@ private fun HomeSongRow(
             }
         }
 
-        Box {
-            IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.testTag("home_song_menu_${track.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "More options for ${track.title}",
-                    tint = tokens.textMuted.copy(alpha = 0.90f),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { menuOpen = false },
-                shape = RoundedCornerShape(18.dp),
-                containerColor = if (tokens.isLight) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.44f),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-                border = BorderStroke(
-                    1.dp,
-                    if (tokens.isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.20f),
-                ),
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Play now", color = tokens.text) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = tokens.text)
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onPlay()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (isLiked) "Remove like" else "Like song", color = tokens.text) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = null,
-                            tint = if (isLiked) accent else tokens.text,
-                        )
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onToggleLike()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (isPinned) "Unpin from Speed dial" else "Pin to Speed dial", color = tokens.text) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = null,
-                            tint = if (isPinned) accent else tokens.text,
-                        )
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onTogglePin()
-                    },
-                )
-            }
-        }
+        TrackOverflowMenuButton(
+            track = track,
+            isLiked = isLiked,
+            isPinned = isPinned,
+            accent = accent,
+            userPlaylists = userPlaylists,
+            onPlayNow = onPlay,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onToggleLike = onToggleLike,
+            onTogglePin = onTogglePin,
+            onAddToPlaylist = onAddToPlaylist,
+            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+            onGoToArtist = onGoToArtist,
+            onStartRadio = onStartRadio,
+            testTag = "home_song_menu_${track.id}",
+        )
     }
 }
 

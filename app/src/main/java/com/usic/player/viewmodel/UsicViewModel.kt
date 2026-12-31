@@ -107,6 +107,8 @@ data class UsicUiState(
     val libraryTab: LibTab = LibTab.SONGS,
 
     val queue: List<Track> = emptyList(),
+    val autoFetchedQueueIds: Set<String> = emptySet(),
+    val isHomeRefreshing: Boolean = false,
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -1276,6 +1278,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshHome() {
+        _uiState.update { it.copy(isHomeRefreshing = true) }
+        loadYtmShelves()
+    }
+
     fun loadYtmShelves() {
         ytmFeedJob?.cancel()
         ytmFeedJob = viewModelScope.launch {
@@ -1334,6 +1341,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     currentTrack = nextTrack,
                     durationMs = nextTrack?.durationMs ?: state.durationMs,
                     isLoadingMusic = false,
+                    isHomeRefreshing = false,
                     loadError = if (filteredTracks.isEmpty()) {
                         "Could not load live music charts. Check your connection and retry."
                     } else null,
@@ -1616,6 +1624,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     fun playTrack(track: Track, nextQueue: List<Track>? = null, useCrossfade: Boolean = false) {
         similarFetchJob?.cancel()
         similarFetchJob = null
+        if (nextQueue != null) {
+            _uiState.update { it.copy(autoFetchedQueueIds = emptySet()) }
+        }
         ensurePlaybackService()
         userExplicitlyPaused = false
         val st = _uiState.value
@@ -2030,11 +2041,13 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val pickPool = fresh.ifEmpty { similar }
             if (pickPool.isNotEmpty()) {
                 val mergedQueue = (existingQueue + fresh).distinctBy { it.id }
+                val nextAutoIds = latest.autoFetchedQueueIds + fresh.map { it.id }
                 playTrack(
                     track = pickPool.first(),
                     nextQueue = mergedQueue,
                     useCrossfade = useCrossfade,
                 )
+                _uiState.update { it.copy(autoFetchedQueueIds = nextAutoIds) }
             } else if (existingQueue.size > 1) {
                 val idx = existingQueue.indexOfFirst { it.id == seedTrack.id }.coerceAtLeast(0)
                 val nextIdx = (idx + 1) % existingQueue.size
@@ -2292,12 +2305,68 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         persistStore { it.copy(playlists = it.playlists.filterNot { p -> p.id == playlistId }) }
     }
 
+    fun playNextInQueue(track: Track) {
+        val st = _uiState.value
+        val cur = st.currentTrack
+        if (cur == null) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val without = st.queue.filterNot { it.id == track.id }.toMutableList()
+        val curIdx = without.indexOfFirst { it.id == cur.id }
+        val insertIdx = if (curIdx >= 0) curIdx + 1 else 0
+        without.add(insertIdx.coerceIn(0, without.size), track)
+        _uiState.update {
+            it.copy(
+                queue = without,
+                autoFetchedQueueIds = it.autoFetchedQueueIds - track.id,
+            )
+        }
+        showNotice("Playing \"${track.title}\" next.")
+    }
+
+    fun addToQueueEnd(track: Track) {
+        val st = _uiState.value
+        if (st.currentTrack == null) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val alreadyQueued = st.queue.any { it.id == track.id }
+        val nextQueue = if (alreadyQueued) st.queue else st.queue + track
+        _uiState.update {
+            it.copy(
+                queue = nextQueue,
+                autoFetchedQueueIds = it.autoFetchedQueueIds - track.id,
+            )
+        }
+        showNotice(if (alreadyQueued) "\"${track.title}\" is already in queue." else "Added \"${track.title}\" to queue.")
+    }
+
+    fun createPlaylistWithTrack(name: String, track: Track) {
+        val trimmed = name.trim().ifBlank { "My Playlist" }
+        val newPl = Playlist(
+            id = "pl-${System.currentTimeMillis()}",
+            name = trimmed,
+            description = "Custom playlist",
+            trackIds = listOf(track.id),
+            tracks = listOf(track),
+        )
+        persistStore { st ->
+            st.copy(playlists = listOf(newPl) + st.playlists)
+        }
+        showNotice("Created \"$trimmed\" with \"${track.title}\".")
+    }
+
     fun addTrackToPlaylist(playlistId: String, trackId: String) {
+        val resolvedTrack = resolveTrackById(trackId)
         persistStore { st ->
             st.copy(
                 playlists = st.playlists.map { p ->
                     if (p.id == playlistId && trackId !in p.trackIds) {
-                        p.copy(trackIds = p.trackIds + trackId)
+                        val nextTracks = if (resolvedTrack != null) {
+                            (p.tracks + resolvedTrack).distinctBy { it.id }
+                        } else p.tracks
+                        p.copy(trackIds = p.trackIds + trackId, tracks = nextTracks)
                     } else p
                 },
             )
@@ -2322,6 +2391,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             if (index !in st.queue.indices) return@update st
             val removed = st.queue[index]
             val next = st.queue.filterIndexed { i, _ -> i != index }
+            val nextAutoIds = st.autoFetchedQueueIds - removed.id
             if (st.currentTrack?.id == removed.id) {
                 val fallback = next.getOrNull(index.coerceAtMost(next.lastIndex.coerceAtLeast(0)))
                 if (fallback != null) {
@@ -2330,9 +2400,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     audioEngine.pause()
                 }
-                st.copy(queue = next, currentTrack = fallback, isPlaying = fallback != null && st.isPlaying)
+                st.copy(
+                    queue = next,
+                    autoFetchedQueueIds = nextAutoIds,
+                    currentTrack = fallback,
+                    isPlaying = fallback != null && st.isPlaying,
+                )
             } else {
-                st.copy(queue = next)
+                st.copy(queue = next, autoFetchedQueueIds = nextAutoIds)
             }
         }
     }
@@ -2340,7 +2415,10 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     fun clearQueue() {
         _uiState.update { st ->
             val cur = st.currentTrack
-            st.copy(queue = if (cur != null) listOf(cur) else emptyList())
+            st.copy(
+                queue = if (cur != null) listOf(cur) else emptyList(),
+                autoFetchedQueueIds = emptySet(),
+            )
         }
         showNotice("Upcoming queue cleared.")
     }

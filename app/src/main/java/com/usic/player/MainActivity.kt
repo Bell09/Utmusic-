@@ -589,6 +589,14 @@ private fun UsicApp(
                                         onRetryLoad = vm::loadMusicFeed,
                                         onRetryYtmShelves = vm::loadYtmShelves,
                                         onScrollDirectionChanged = { scrolled -> fabHidden = scrolled },
+                                        downloadedTrackIds = downloadedSet,
+                                        onRefreshHome = vm::refreshHome,
+                                        onPlayNext = vm::playNextInQueue,
+                                        onAddToQueue = vm::addToQueueEnd,
+                                        onAddToPlaylist = vm::addTrackToPlaylist,
+                                        onCreatePlaylistAndAdd = vm::createPlaylistWithTrack,
+                                        onGoToArtist = { t -> vm.openArtist("", t.artist, t.artworkUrl) },
+                                        onStartRadio = vm::startRadio,
                                     )
 
                                     NavTab.LIBRARY -> LibraryScreen(
@@ -633,6 +641,14 @@ private fun UsicApp(
                                         onToggleLike = vm::toggleLike,
                                         onOpenPlaylist = vm::openPlaylist,
                                         onOpenYtmBrowse = vm::openYtmBrowse,
+                                        downloadedTrackIds = downloadedSet,
+                                        onTogglePin = vm::togglePin,
+                                        onPlayNext = vm::playNextInQueue,
+                                        onAddToQueue = vm::addToQueueEnd,
+                                        onAddToPlaylist = vm::addTrackToPlaylist,
+                                        onCreatePlaylistAndAdd = vm::createPlaylistWithTrack,
+                                        onGoToArtist = { t -> vm.openArtist("", t.artist, t.artworkUrl) },
+                                        onStartRadio = vm::startRadio,
                                     )
 
                                     NavTab.SETTINGS -> SettingsScreen(

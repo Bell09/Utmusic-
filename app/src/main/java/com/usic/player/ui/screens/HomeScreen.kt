@@ -1,5 +1,7 @@
 package com.usic.player.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,15 +11,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -30,11 +42,22 @@ import com.usic.player.model.DialTileStyle
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ApiWarningBanner
+import com.usic.player.ui.components.HomeLoadingSkeleton
+import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
+
+private enum class HomeMoodPill(val label: String, val keywords: List<String>) {
+    ALL("All", emptyList()),
+    CHILL("Chill", listOf("chill", "lofi", "lo-fi", "calm", "soft", "ambient", "acoustic", "late night", "mellow", "relax")),
+    FOCUS("Focus", listOf("focus", "study", "instrumental", "piano", "deep", "minimal", "coding", "work", "lofi")),
+    WORKOUT("Workout", listOf("workout", "gym", "pump", "hype", "run", "power", "trap", "beast", "phonk", "fitness")),
+    ENERGIZE("Energize", listOf("energy", "energize", "upbeat", "happy", "vibe", "summer", "pop", "feel good", "dance")),
+    PARTY("Party", listOf("party", "club", "mix", "remix", "bass", "edm", "night", "hip hop", "hits")),
+}
 
 private data class ResolvedHomeSections(
     val speedDial: List<Track>,
@@ -47,6 +70,7 @@ private data class ResolvedHomeSections(
     val remainingShelves: List<YtmShelf>,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     uiState: UsicUiState,
@@ -63,9 +87,19 @@ fun HomeScreen(
     onRetryYtmShelves: () -> Unit,
     onScrollDirectionChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    downloadedTrackIds: Set<String> = emptySet(),
+    onRefreshHome: () -> Unit = onRetryYtmShelves,
+    onPlayNext: ((Track) -> Unit)? = null,
+    onAddToQueue: ((Track) -> Unit)? = null,
+    onAddToPlaylist: ((String, String) -> Unit)? = null,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)? = null,
+    onGoToArtist: ((Track) -> Unit)? = null,
+    onStartRadio: ((Track) -> Unit)? = null,
 ) {
     val tokens = LocalUsicTokens.current
     val listState = rememberLazyListState()
+    val pullState = rememberPullToRefreshState()
+    var selectedMood by rememberSaveable { mutableStateOf(HomeMoodPill.ALL) }
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
@@ -86,7 +120,7 @@ fun HomeScreen(
     }
     val isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS
 
-    val sections = remember(
+    val baseSections = remember(
         uiState.allTracks,
         uiState.quickPickTracks,
         uiState.trendingTracks,
@@ -100,151 +134,234 @@ fun HomeScreen(
         resolveHomeSections(uiState)
     }
 
+    val sections = remember(baseSections, selectedMood) {
+        if (selectedMood == HomeMoodPill.ALL) {
+            baseSections
+        } else {
+            val kw = selectedMood.keywords
+            fun matchesText(text: String): Boolean = kw.any { text.contains(it, ignoreCase = true) }
+            fun matchesTrack(t: Track): Boolean =
+                matchesText(t.title) || matchesText(t.artist) || matchesText(t.album) || matchesText(t.genre)
+            fun prioritizeTracks(list: List<Track>): List<Track> {
+                val (matched, rest) = list.partition(::matchesTrack)
+                return if (matched.isNotEmpty()) matched + rest else list
+            }
+            val (matchedShelves, otherShelves) = baseSections.remainingShelves.partition { shelf ->
+                matchesText(shelf.title) || shelf.tracks.any(::matchesTrack)
+            }
+            baseSections.copy(
+                quickPicks = prioritizeTracks(baseSections.quickPicks),
+                trending = prioritizeTracks(baseSections.trending),
+                dailyDiscover = prioritizeTracks(baseSections.dailyDiscover),
+                musicVideos = prioritizeTracks(baseSections.musicVideos),
+                remainingShelves = matchedShelves + otherShelves,
+            )
+        }
+    }
+
     val bottomPadding = if (uiState.currentTrack != null) 152.dp else 96.dp
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("home_screen"),
-        contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(26.dp),
+    PullToRefreshBox(
+        isRefreshing = uiState.isHomeRefreshing,
+        onRefresh = onRefreshHome,
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = uiState.isHomeRefreshing,
+                containerColor = if (tokens.isLight) Color.White else Color(0xFF1C1E26),
+                color = accent,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        modifier = modifier.fillMaxSize(),
     ) {
-        item(key = "home_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 24.dp, top = 8.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Home",
-                    style = TextStyle(
-                        color = tokens.textHeading,
-                        fontFamily = LocalAlloFontFamily.current,
-                        fontSize = 36.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.8).sp,
-                        textAlign = TextAlign.End,
-                        shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 14f, alpha = 0.30f),
-                    ),
-                )
-            }
-        }
-
-        if (!uiState.loadError.isNullOrBlank()) {
-            item(key = "home_load_error") {
-                ApiWarningBanner(
-                    message = uiState.loadError,
-                    onRetry = onRetryLoad,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
-        }
-
-        // 1 & 2. Speed dial + Quick picks grouped tightly so dots sit cleanly right above Quick picks
-        if (sections.speedDial.isNotEmpty() || sections.quickPicks.isNotEmpty()) {
-            item(key = "home_speed_dial_and_quick_picks") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (sections.speedDial.isNotEmpty()) {
-                        HomeSpeedDialSection(
-                            tracks = sections.speedDial,
-                            currentTrackId = uiState.currentTrack?.id,
-                            isPlaying = uiState.isPlaying,
-                            pinnedSet = pinnedSet,
-                            accent = accent,
-                            tileCorner = tileCorner,
-                            isGlass = isGlass,
-                            onPlayTrack = onPlayTrack,
-                            onTogglePin = onTogglePin,
-                            onShuffleMix = onShuffleMix,
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("home_screen"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            item(key = "home_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 24.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Home",
+                            style = TextStyle(
+                                color = tokens.textHeading,
+                                fontFamily = LocalAlloFontFamily.current,
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.8).sp,
+                                textAlign = TextAlign.End,
+                                shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 14f, alpha = 0.30f),
+                            ),
                         )
                     }
-                    if (sections.quickPicks.isNotEmpty()) {
-                        HomeCompactSongsPagerSection(
-                            title = "Quick picks",
-                            tracks = sections.quickPicks,
-                            currentTrackId = uiState.currentTrack?.id,
-                            isPlaying = uiState.isPlaying,
-                            likedSet = likedSet,
-                            pinnedSet = pinnedSet,
-                            accent = accent,
-                            sectionTag = "home_quick_picks_section",
-                            onPlayTrack = onPlayTrack,
-                            onToggleLike = onToggleLike,
-                            onTogglePin = onTogglePin,
-                        )
+
+                    // Clean text-only mood filters using dynamic background theme colors (no pills/circles)
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        items(
+                            items = HomeMoodPill.entries,
+                            key = { "mood_${it.name}" },
+                        ) { mood ->
+                            val selected = selectedMood == mood
+                            val textColor by animateColorAsState(
+                                targetValue = if (selected) tokens.textHeading else tokens.textMuted.copy(alpha = 0.78f),
+                                animationSpec = UtColorTween,
+                                label = "mood_text_${mood.name}",
+                            )
+                            Text(
+                                text = mood.label,
+                                style = TextStyle(
+                                    color = textColor,
+                                    fontFamily = LocalAlloFontFamily.current,
+                                    fontSize = if (selected) 15.5.sp else 14.5.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    letterSpacing = if (selected) (-0.2).sp else 0.sp,
+                                    shadow = if (selected) {
+                                        headingGlowShadow(
+                                            accent,
+                                            isLight = tokens.isLight,
+                                            blurRadius = 12f,
+                                            alpha = 0.42f,
+                                        )
+                                    } else null,
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { selectedMood = mood }
+                                    .padding(vertical = 8.dp, horizontal = 2.dp)
+                                    .testTag("home_mood_${mood.name.lowercase()}"),
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (uiState.ytmHomeLoading && uiState.ytmHome.shelves.isEmpty()) {
-            item(key = "home_ytm_loading") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CircularProgressIndicator(
-                        color = accent,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Loading YouTube Music home…",
-                        color = tokens.textMuted,
-                        fontSize = 13.sp,
+            if (!uiState.loadError.isNullOrBlank()) {
+                item(key = "home_load_error") {
+                    ApiWarningBanner(
+                        message = uiState.loadError,
+                        onRetry = onRetryLoad,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
             }
-        } else if (!uiState.ytmHome.error.isNullOrBlank() && uiState.ytmHome.shelves.isEmpty()) {
-            item(key = "home_ytm_error") {
-                ApiWarningBanner(
-                    message = uiState.ytmHome.error,
-                    onRetry = onRetryYtmShelves,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
-        }
 
-        // 3. Your daily discover (hero discovery cards right below Quick picks to break up song rows)
-        if (sections.dailyDiscover.isNotEmpty()) {
-            item(key = "home_daily_discover") {
-                HomeDailyDiscoverSection(
-                    tracks = sections.dailyDiscover,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    accent = accent,
-                    onPlayTrack = onPlayTrack,
-                )
+            // 1 & 2. Speed dial + Quick picks grouped tightly so dots sit cleanly right above Quick picks
+            if (sections.speedDial.isNotEmpty() || sections.quickPicks.isNotEmpty()) {
+                item(key = "home_speed_dial_and_quick_picks") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (sections.speedDial.isNotEmpty()) {
+                            HomeSpeedDialSection(
+                                tracks = sections.speedDial,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                pinnedSet = pinnedSet,
+                                accent = accent,
+                                tileCorner = tileCorner,
+                                isGlass = isGlass,
+                                onPlayTrack = onPlayTrack,
+                                onTogglePin = onTogglePin,
+                                onShuffleMix = onShuffleMix,
+                            )
+                        }
+                        if (sections.quickPicks.isNotEmpty()) {
+                            HomeCompactSongsPagerSection(
+                                title = "Quick picks",
+                                tracks = sections.quickPicks,
+                                currentTrackId = uiState.currentTrack?.id,
+                                isPlaying = uiState.isPlaying,
+                                likedSet = likedSet,
+                                pinnedSet = pinnedSet,
+                                downloadedSet = downloadedTrackIds,
+                                userPlaylists = uiState.allPlaylists,
+                                accent = accent,
+                                sectionTag = "home_quick_picks_section",
+                                onPlayTrack = onPlayTrack,
+                                onPlayNext = onPlayNext,
+                                onAddToQueue = onAddToQueue,
+                                onToggleLike = onToggleLike,
+                                onTogglePin = onTogglePin,
+                                onAddToPlaylist = onAddToPlaylist,
+                                onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                onGoToArtist = onGoToArtist,
+                                onStartRadio = onStartRadio,
+                            )
+                        }
+                    }
+                }
             }
-        }
 
-        // 4. Trending songs for you (4-row vertical column pager)
-        if (sections.trending.isNotEmpty()) {
-            item(key = "home_trending_songs") {
-                HomeCompactSongsPagerSection(
-                    title = "Trending songs for you",
-                    tracks = sections.trending,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    likedSet = likedSet,
-                    pinnedSet = pinnedSet,
-                    accent = accent,
-                    sectionTag = "home_trending_section",
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onTogglePin = onTogglePin,
-                )
+            if (uiState.ytmHomeLoading && uiState.ytmHome.shelves.isEmpty()) {
+                item(key = "home_ytm_loading") {
+                    HomeLoadingSkeleton(accent = accent)
+                }
+            } else if (!uiState.ytmHome.error.isNullOrBlank() && uiState.ytmHome.shelves.isEmpty()) {
+                item(key = "home_ytm_error") {
+                    ApiWarningBanner(
+                        message = uiState.ytmHome.error,
+                        onRetry = onRetryYtmShelves,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
             }
-        }
+
+            // 3. Your daily discover (hero discovery cards right below Quick picks to break up song rows)
+            if (sections.dailyDiscover.isNotEmpty()) {
+                item(key = "home_daily_discover") {
+                    HomeDailyDiscoverSection(
+                        tracks = sections.dailyDiscover,
+                        currentTrackId = uiState.currentTrack?.id,
+                        isPlaying = uiState.isPlaying,
+                        accent = accent,
+                        onPlayTrack = onPlayTrack,
+                    )
+                }
+            }
+
+            // 4. Trending songs for you (4-row vertical column pager)
+            if (sections.trending.isNotEmpty()) {
+                item(key = "home_trending_songs") {
+                    HomeCompactSongsPagerSection(
+                        title = "Trending songs for you",
+                        tracks = sections.trending,
+                        currentTrackId = uiState.currentTrack?.id,
+                        isPlaying = uiState.isPlaying,
+                        likedSet = likedSet,
+                        pinnedSet = pinnedSet,
+                        downloadedSet = downloadedTrackIds,
+                        userPlaylists = uiState.allPlaylists,
+                        accent = accent,
+                        sectionTag = "home_trending_section",
+                        onPlayTrack = onPlayTrack,
+                        onPlayNext = onPlayNext,
+                        onAddToQueue = onAddToQueue,
+                        onToggleLike = onToggleLike,
+                        onTogglePin = onTogglePin,
+                        onAddToPlaylist = onAddToPlaylist,
+                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                        onGoToArtist = onGoToArtist,
+                        onStartRadio = onStartRadio,
+                    )
+                }
+            }
 
         // 5. Albums & singles (square rounded artwork carousel)
         if (sections.albumsAndSingles.isNotEmpty()) {
@@ -298,11 +415,19 @@ fun HomeScreen(
                         isPlaying = uiState.isPlaying,
                         likedSet = likedSet,
                         pinnedSet = pinnedSet,
+                        downloadedSet = downloadedTrackIds,
+                        userPlaylists = uiState.allPlaylists,
                         accent = accent,
                         sectionTag = "h_ytm_${shelf.id}",
                         onPlayTrack = onPlayTrack,
+                        onPlayNext = onPlayNext,
+                        onAddToQueue = onAddToQueue,
                         onToggleLike = onToggleLike,
                         onTogglePin = onTogglePin,
+                        onAddToPlaylist = onAddToPlaylist,
+                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                        onGoToArtist = onGoToArtist,
+                        onStartRadio = onStartRadio,
                         modifier = Modifier.animateItem(),
                     )
                 } else {
@@ -339,6 +464,7 @@ fun HomeScreen(
                 )
             }
         }
+    }
     }
 }
 
