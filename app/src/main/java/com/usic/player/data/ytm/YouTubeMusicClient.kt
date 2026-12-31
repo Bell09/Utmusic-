@@ -483,15 +483,63 @@ class YouTubeMusicClient(
 
     suspend fun fetchBrowseDetail(browseId: String): Result<YtmBrowseDetail> {
         if (browseId.isBlank()) return Result.failure(IllegalArgumentException("Empty browseId"))
-        val res = postInnerTube(
+        val normalizedId = if (browseId.startsWith("MPLAUC")) browseId.removePrefix("MPLA") else browseId
+        val hasAuth = credentialsProvider()?.hasRequiredCookies() == true
+
+        val primaryRes = postInnerTube(
             endpoint = "browse",
-            bodyPayload = mapOf("browseId" to browseId),
+            bodyPayload = mapOf("browseId" to normalizedId),
             profile = webRemixProfile,
-            requireAuth = false,
+            requireAuth = hasAuth && normalizedId.startsWith("VL"),
         )
-        val body = res.body
-            ?: return Result.failure(IOException(res.errorMessage ?: "Failed to load YouTube Music item."))
-        return Result.success(InnerTubeParser.parseBrowseDetail(browseId, body))
+        val primaryDetail = primaryRes.body?.let { InnerTubeParser.parseBrowseDetail(normalizedId, it) }
+
+        val needsFallback = primaryDetail == null || (
+            (normalizedId.startsWith("UC") || browseId.startsWith("MPLAUC")) &&
+                primaryDetail.tracks.isEmpty() &&
+                primaryDetail.albums.isEmpty() &&
+                primaryDetail.singles.isEmpty()
+            )
+        if (!needsFallback) {
+            return Result.success(primaryDetail)
+        }
+
+        if (hasAuth) {
+            val authRes = postInnerTube(
+                endpoint = "browse",
+                bodyPayload = mapOf("browseId" to normalizedId),
+                profile = webRemixProfile,
+                requireAuth = true,
+            )
+            val authDetail = authRes.body?.let { InnerTubeParser.parseBrowseDetail(normalizedId, it) }
+            if (authDetail != null && (authDetail.tracks.isNotEmpty() || authDetail.albums.isNotEmpty() || authDetail.singles.isNotEmpty())) {
+                return Result.success(
+                    authDetail.copy(
+                        title = authDetail.title.takeUnless { it == "YouTube Music" } ?: primaryDetail?.title ?: authDetail.title,
+                        artworkUrl = authDetail.artworkUrl ?: primaryDetail?.artworkUrl,
+                        subtitle = authDetail.subtitle.ifBlank { primaryDetail?.subtitle.orEmpty() },
+                    ),
+                )
+            }
+            if (browseId != normalizedId) {
+                val origRes = postInnerTube(
+                    endpoint = "browse",
+                    bodyPayload = mapOf("browseId" to browseId),
+                    profile = webRemixProfile,
+                    requireAuth = true,
+                )
+                val origDetail = origRes.body?.let { InnerTubeParser.parseBrowseDetail(normalizedId, it) }
+                if (origDetail != null && (origDetail.tracks.isNotEmpty() || origDetail.albums.isNotEmpty() || origDetail.singles.isNotEmpty())) {
+                    return Result.success(origDetail)
+                }
+            }
+        }
+
+        return if (primaryDetail != null) {
+            Result.success(primaryDetail)
+        } else {
+            Result.failure(IOException(primaryRes.errorMessage ?: "Failed to load YouTube Music item."))
+        }
     }
 
     suspend fun fetchLibrary(): YtmLibraryData = coroutineScope {
@@ -528,7 +576,20 @@ class YouTubeMusicClient(
             )
         }
 
-        val allFailed = listOf(plRes, lkRes, arRes, alRes).all { it.body == null }
+        var likedSongs = lkRes.body?.let { InnerTubeParser.parseLibraryTracks(it) }.orEmpty()
+        if (likedSongs.isEmpty()) {
+            // Fallback to the official Liked Music playlist ID (VLLM) which returns liked tracks reliably.
+            val vllmRes = postInnerTube("browse", mapOf("browseId" to "VLLM"), requireAuth = true)
+            if (vllmRes.code == 401 || vllmRes.code == 403) {
+                return@coroutineScope YtmLibraryData(
+                    authExpired = true,
+                    error = "Your YouTube Music session expired. Please sign in again.",
+                )
+            }
+            likedSongs = vllmRes.body?.let { InnerTubeParser.parseLibraryTracks(it) }.orEmpty()
+        }
+
+        val allFailed = listOf(plRes, lkRes, arRes, alRes).all { it.body == null } && likedSongs.isEmpty()
         if (allFailed) {
             return@coroutineScope YtmLibraryData(
                 error = plRes.errorMessage ?: "Could not sync YouTube Music library right now.",
@@ -537,7 +598,7 @@ class YouTubeMusicClient(
 
         YtmLibraryData(
             playlists = plRes.body?.let { InnerTubeParser.parseLibraryPlaylists(it) }.orEmpty(),
-            likedSongs = lkRes.body?.let { InnerTubeParser.parseLibraryTracks(it) }.orEmpty(),
+            likedSongs = likedSongs,
             artists = arRes.body?.let { InnerTubeParser.parseLibraryArtists(it) }.orEmpty(),
             albums = alRes.body?.let { InnerTubeParser.parseLibraryAlbums(it) }.orEmpty(),
             lastSyncedMs = System.currentTimeMillis(),

@@ -202,7 +202,7 @@ data class UsicUiState(
 
     val allTracks: List<Track>
         get() = ContentFilter.apply(
-            (store.localTracks + ytmLibrary.likedSongs + feedTracks + downloads.downloadedTracks)
+            (store.localTracks + store.likedTracks + ytmLibrary.likedSongs + feedTracks + downloads.downloadedTracks)
                 .distinctBy { it.id },
             store,
         )
@@ -1031,7 +1031,23 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             } else if (!data.error.isNullOrBlank()) {
                 showNotice(data.error)
             } else {
-                showNotice("Synced YouTube Music library.")
+                if (data.likedSongs.isNotEmpty()) {
+                    persistStore { st ->
+                        val mergedIds = (data.likedSongs.map { it.id } + st.likedTrackIds).distinct()
+                        val mergedTracks = (data.likedSongs + st.likedTracks).distinctBy { it.id }
+                        st.copy(likedTrackIds = mergedIds, likedTracks = mergedTracks)
+                    }
+                    // If the Liked Songs smart playlist is currently open, refresh it live.
+                    val openPl = _uiState.value.selectedPlaylist
+                    if (openPl?.id == "smart-liked") {
+                        val updatedLiked = SmartPlaylists.build(_uiState.value.allTracks, _uiState.value.store)
+                            .firstOrNull { it.id == "smart-liked" }
+                        if (updatedLiked != null) {
+                            _uiState.update { it.copy(selectedPlaylist = updatedLiked, playlistModalTracks = updatedLiked.tracks) }
+                        }
+                    }
+                }
+                showNotice("Synced YouTube Music library (${data.likedSongs.size} liked, ${data.playlists.size} playlists).")
             }
         }
     }
@@ -1043,6 +1059,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     fun openYtmBrowse(browseId: String, hintName: String? = null, hintArtworkUrl: String? = null) {
         browseJob?.cancel()
         val isArtistTarget = browseId.startsWith("UC") || browseId.startsWith("MPLAUC")
+        val normalizedId = if (browseId.startsWith("MPLAUC")) browseId.removePrefix("MPLA") else browseId
         val current = _uiState.value
         if (!isArtistTarget && current.ytmBrowseOpen && current.ytmBrowseIsArtist && current.ytmBrowseDetail?.kind == "artist") {
             previousArtistDetail = current.ytmBrowseDetail
@@ -1051,7 +1068,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val initialStub = if (isArtistTarget && !hintName.isNullOrBlank()) {
             YtmBrowseDetail(
-                browseId = browseId,
+                browseId = normalizedId,
                 title = hintName,
                 artworkUrl = hintArtworkUrl,
                 kind = "artist",
@@ -1068,12 +1085,52 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         browseJob = viewModelScope.launch {
-            val res = ytmClient.fetchBrowseDetail(browseId)
+            val res = ytmClient.fetchBrowseDetail(normalizedId)
             res.fold(
                 onSuccess = { detail ->
-                    val mergedDetail = if (detail.artworkUrl.isNullOrBlank() && !hintArtworkUrl.isNullOrBlank()) {
-                        detail.copy(artworkUrl = hintArtworkUrl)
-                    } else detail
+                    var mergedDetail = detail.copy(
+                        title = detail.title.takeUnless { it == "YouTube Music" } ?: hintName ?: detail.title,
+                        artworkUrl = detail.artworkUrl ?: hintArtworkUrl,
+                        kind = if (isArtistTarget) "artist" else detail.kind,
+                    )
+                    // If a subscribed artist profile came back empty, search by name for the public UC channel
+                    // and fall back to matching known tracks so the artist page is populated.
+                    val emptyArtist = (mergedDetail.kind == "artist" || isArtistTarget) &&
+                        mergedDetail.tracks.isEmpty() &&
+                        mergedDetail.albums.isEmpty() &&
+                        mergedDetail.singles.isEmpty()
+                    if (emptyArtist) {
+                        val lookupName = hintName?.takeIf { it.isNotBlank() }
+                            ?: mergedDetail.title.takeUnless { it == "YouTube Music" }
+                        if (!lookupName.isNullOrBlank()) {
+                            val searchRes = ytmClient.search(lookupName, YtmSearchFilter.ARTISTS)
+                            val candidate = searchRes.artists.firstOrNull {
+                                it.name.equals(lookupName, ignoreCase = true)
+                            } ?: searchRes.artists.firstOrNull()
+                            if (candidate != null) {
+                                val candId = if (candidate.browseId.startsWith("MPLAUC")) {
+                                    candidate.browseId.removePrefix("MPLA")
+                                } else candidate.browseId
+                                ytmClient.fetchBrowseDetail(candId).onSuccess { fetched ->
+                                    if (fetched.tracks.isNotEmpty() || fetched.albums.isNotEmpty() || fetched.singles.isNotEmpty()) {
+                                        mergedDetail = fetched.copy(
+                                            title = fetched.title.takeUnless { it == "YouTube Music" } ?: lookupName,
+                                            artworkUrl = fetched.artworkUrl ?: candidate.artworkUrl ?: mergedDetail.artworkUrl,
+                                            kind = "artist",
+                                        )
+                                    }
+                                }
+                            }
+                            if (mergedDetail.tracks.isEmpty()) {
+                                val localMatches = _uiState.value.allTracks.filter {
+                                    it.artist.contains(lookupName, ignoreCase = true)
+                                }
+                                if (localMatches.isNotEmpty()) {
+                                    mergedDetail = mergedDetail.copy(tracks = localMatches)
+                                }
+                            }
+                        }
+                    }
                     _uiState.update {
                         it.copy(
                             ytmBrowseLoading = false,
@@ -1083,6 +1140,34 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 },
                 onFailure = { err ->
+                    val lookupName = hintName?.takeIf { it.isNotBlank() }
+                    if (isArtistTarget && !lookupName.isNullOrBlank()) {
+                        val searchRes = ytmClient.search(lookupName, YtmSearchFilter.ARTISTS)
+                        val candidate = searchRes.artists.firstOrNull {
+                            it.name.equals(lookupName, ignoreCase = true)
+                        } ?: searchRes.artists.firstOrNull()
+                        if (candidate != null) {
+                            val candId = if (candidate.browseId.startsWith("MPLAUC")) {
+                                candidate.browseId.removePrefix("MPLA")
+                            } else candidate.browseId
+                            val retry = ytmClient.fetchBrowseDetail(candId)
+                            if (retry.isSuccess) {
+                                val fetched = retry.getOrThrow()
+                                _uiState.update {
+                                    it.copy(
+                                        ytmBrowseLoading = false,
+                                        ytmBrowseIsArtist = true,
+                                        ytmBrowseDetail = fetched.copy(
+                                            artworkUrl = fetched.artworkUrl ?: candidate.artworkUrl ?: hintArtworkUrl,
+                                            kind = "artist",
+                                        ),
+                                        ytmBrowseError = null,
+                                    )
+                                }
+                                return@launch
+                            }
+                        }
+                    }
                     _uiState.update {
                         it.copy(
                             ytmBrowseLoading = false,
@@ -2063,14 +2148,47 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun resolveTrackById(trackId: String): Track? {
+        val st = _uiState.value
+        if (st.currentTrack?.id == trackId) return st.currentTrack
+        st.allTracks.firstOrNull { it.id == trackId }?.let { return it }
+        st.ytmBrowseDetail?.tracks?.firstOrNull { it.id == trackId }?.let { return it }
+        st.playlistModalTracks.firstOrNull { it.id == trackId }?.let { return it }
+        st.queue.firstOrNull { it.id == trackId }?.let { return it }
+        st.searchYtmResults.songs.firstOrNull { it.id == trackId }?.let { return it }
+        st.searchLocalResults.firstOrNull { it.id == trackId }?.let { return it }
+        st.ytmHome.shelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
+        st.ytmExplore.shelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
+        st.ytmMoodShelves.forEach { shelf -> shelf.tracks.firstOrNull { it.id == trackId }?.let { return it } }
+        return st.store.playHistory.firstOrNull { it.track.id == trackId }?.track
+    }
+
     fun toggleLike(trackId: String) {
+        val resolvedTrack = resolveTrackById(trackId)
         persistStore { st ->
-            val next = if (trackId in st.likedTrackIds) {
+            val removing = trackId in st.likedTrackIds
+            val nextIds = if (removing) {
                 st.likedTrackIds.filterNot { it == trackId }
             } else {
                 listOf(trackId) + st.likedTrackIds
             }
-            st.copy(likedTrackIds = next)
+            val nextTracks = if (removing) {
+                st.likedTracks.filterNot { it.id == trackId }
+            } else if (resolvedTrack != null) {
+                (listOf(resolvedTrack) + st.likedTracks).distinctBy { it.id }
+            } else {
+                st.likedTracks
+            }
+            st.copy(likedTrackIds = nextIds, likedTracks = nextTracks)
+        }
+        // Keep the open Liked Songs playlist view live.
+        val openPl = _uiState.value.selectedPlaylist
+        if (openPl?.id == "smart-liked") {
+            val updatedLiked = SmartPlaylists.build(_uiState.value.allTracks, _uiState.value.store)
+                .firstOrNull { it.id == "smart-liked" }
+            if (updatedLiked != null) {
+                _uiState.update { it.copy(selectedPlaylist = updatedLiked, playlistModalTracks = updatedLiked.tracks) }
+            }
         }
         if (trackId == _uiState.value.currentTrack?.id) {
             audioEngine.onSessionStateChanged?.invoke()

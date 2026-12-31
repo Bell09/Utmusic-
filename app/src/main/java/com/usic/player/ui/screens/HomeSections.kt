@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -665,7 +666,14 @@ private fun HomeSongRow(
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                containerColor = if (tokens.isLight) Color(0xF0FFFFFF) else Color(0xE018181F),
+                shape = RoundedCornerShape(18.dp),
+                containerColor = if (tokens.isLight) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.44f),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                border = BorderStroke(
+                    1.dp,
+                    if (tokens.isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.20f),
+                ),
             ) {
                 DropdownMenuItem(
                     text = { Text("Play now", color = tokens.text) },

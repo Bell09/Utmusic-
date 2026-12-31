@@ -804,11 +804,12 @@ object InnerTubeParser {
                 val browseId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
                     ?: continue
                 if (!browseId.startsWith("UC") && !browseId.startsWith("MPLAUC")) continue
+                val cleanId = if (browseId.startsWith("MPLAUC")) browseId.removePrefix("MPLA") else browseId
                 val name = flexColumnText(item, 0).trim()
                 if (name.isBlank()) continue
                 result.add(
                     YtmArtistItem(
-                        browseId = browseId,
+                        browseId = cleanId,
                         name = name,
                         subtitle = flexColumnText(item, 1).trim(),
                         artworkUrl = bestThumbnail(item["thumbnail"]),
@@ -821,11 +822,12 @@ object InnerTubeParser {
                 val browseId = item["navigationEndpoint"].obj()?.get("browseEndpoint").obj()?.get("browseId").str()
                     ?: continue
                 if (!browseId.startsWith("UC") && !browseId.startsWith("MPLAUC")) continue
+                val cleanId = if (browseId.startsWith("MPLAUC")) browseId.removePrefix("MPLA") else browseId
                 val name = runsText(item["title"]).trim()
                 if (name.isBlank()) continue
                 result.add(
                     YtmArtistItem(
-                        browseId = browseId,
+                        browseId = cleanId,
                         name = name,
                         subtitle = runsText(item["subtitle"]).trim(),
                         artworkUrl = bestThumbnail(item["thumbnailRenderer"]),

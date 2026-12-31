@@ -248,6 +248,7 @@ data class PlayHistoryEntry(
 data class StoredState(
     val settings: AppSettingsState = AppSettingsState(),
     val likedTrackIds: List<String> = emptyList(),
+    val likedTracks: List<Track> = emptyList(),
     val speedDialIds: List<String> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val hiddenArtists: List<String> = emptyList(),

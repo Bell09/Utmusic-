@@ -9,15 +9,16 @@ import com.usic.player.model.Track
  * Inspired by Metrolist's smart playlists (GPL-3.0).
  */
 object SmartPlaylists {
-    private const val LIMIT = 40
+    private const val LIMIT = 200
 
     fun build(tracks: List<Track>, store: StoredState): List<Playlist> {
         val byId = tracks.associateBy { it.id }
-        val liked = store.likedTrackIds.mapNotNull { byId[it] }.take(LIMIT)
+        val likedById = store.likedTracks.associateBy { it.id }
+        val liked = store.likedTrackIds.mapNotNull { byId[it] ?: likedById[it] }.distinctBy { it.id }.take(LIMIT)
         val history = store.playHistory.map { it.track }.distinctBy { it.id }.take(LIMIT)
         val mostPlayed = store.playCounts.entries
             .sortedByDescending { it.value }
-            .mapNotNull { (id, _) -> byId[id] ?: history.firstOrNull { it.id == id } }
+            .mapNotNull { (id, _) -> byId[id] ?: likedById[id] ?: history.firstOrNull { it.id == id } }
             .distinctBy { it.id }
             .take(LIMIT)
         val recentlyAdded = store.localTracks.distinctBy { it.id }.take(LIMIT)
