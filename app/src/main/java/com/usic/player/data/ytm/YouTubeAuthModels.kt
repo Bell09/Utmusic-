@@ -87,6 +87,9 @@ object YouTubeCookieUtils {
         "www.google.com",
         "gds.google.com",
     )
+    private val ALLOWED_REGIONAL_GOOGLE_HOST = Regex(
+        """^(?:(?:accounts|consent|myaccount|gds|www)\.)?google\.(?:[a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})$""",
+    )
 
     private val ALLOWED_STREAM_HOST_SUFFIXES = listOf(
         ".googlevideo.com",
@@ -195,6 +198,7 @@ object YouTubeCookieUtils {
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
         if (host in ALLOWED_AUTH_EXACT_HOSTS) return true
+        if (ALLOWED_REGIONAL_GOOGLE_HOST.matches(host)) return true
         return ALLOWED_AUTH_HOST_SUFFIXES.any { host.endsWith(it) }
     }
 
@@ -228,5 +232,25 @@ object YouTubeCookieUtils {
         val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
         return uri.scheme.equals("https", ignoreCase = true) &&
             uri.host?.equals("music.youtube.com", ignoreCase = true) == true
+    }
+
+    /** Checks whether the WebView hit a post-2FA Google/YouTube cookie handoff or YouTube destination. */
+    fun isPostAuthRedirectUrl(rawUrl: String): Boolean {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        val path = uri.path?.lowercase().orEmpty()
+        if (host == "music.youtube.com" || host == "www.youtube.com" || host == "m.youtube.com" || host == "youtube.com") {
+            return true
+        }
+        if (host == "accounts.youtube.com" && (path.contains("setsid") || path.contains("checkconnection"))) {
+            return true
+        }
+        if ((host == "accounts.google.com" || ALLOWED_REGIONAL_GOOGLE_HOST.matches(host)) &&
+            (path.contains("checkcookie") || path.contains("setsid") || path.contains("merge"))
+        ) {
+            return true
+        }
+        return host == "gds.google.com"
     }
 }

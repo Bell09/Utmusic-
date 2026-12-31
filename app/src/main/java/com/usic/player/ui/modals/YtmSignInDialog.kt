@@ -76,11 +76,21 @@ private fun readYtmSessionCookies(): String {
         return musicCookies
     }
     val wwwCookies = runCatching { cm.getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
-    if (wwwCookies.isBlank()) return musicCookies
+    val rootCookies = runCatching { cm.getCookie("https://youtube.com").orEmpty() }.getOrDefault("")
+    if (wwwCookies.isBlank() && rootCookies.isBlank()) return musicCookies
     val merged = LinkedHashMap<String, String>()
+    merged.putAll(YouTubeCookieUtils.parseCookieHeader(rootCookies))
     merged.putAll(YouTubeCookieUtils.parseCookieHeader(wwwCookies))
     merged.putAll(parsedMusic)
     return YouTubeCookieUtils.sanitizeCookiesForRequest(merged).ifBlank { musicCookies }
+}
+
+private fun sessionCookieSignature(rawCookies: String): String {
+    val parsed = YouTubeCookieUtils.parseCookieHeader(rawCookies)
+    if (!YouTubeCookieUtils.hasRequiredSessionCookies(parsed)) return ""
+    val sapisid = parsed["SAPISID"] ?: parsed["__Secure-3PAPISID"] ?: parsed["__Secure-1PAPISID"].orEmpty()
+    val sid = parsed["SID"] ?: parsed["__Secure-3PSID"] ?: parsed["__Secure-1PSID"] ?: parsed["SSID"].orEmpty()
+    return "$sapisid|$sid"
 }
 
 /**
@@ -107,9 +117,12 @@ fun YtmSignInDialog(
     val latestOnCaptureSession by rememberUpdatedState(onCaptureSession)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
+    val initialCookieSig = remember { sessionCookieSignature(readYtmSessionCookies()) }
     var currentUrl by remember { mutableStateOf(YTM_SIGN_IN_URL) }
     var isLoadingPage by remember { mutableStateOf(true) }
     var onYtmHome by remember { mutableStateOf(false) }
+    var sawPostAuthRedirect by remember { mutableStateOf(false) }
+    var hasFreshSessionCookies by remember { mutableStateOf(false) }
     var captureAttempted by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var rendererError by remember { mutableStateOf<String?>(null) }
@@ -174,15 +187,37 @@ fun YtmSignInDialog(
         }
     }
 
-    // Don't wait forever for YouTube Music's heavy SPA onPageFinished: once redirected to
-    // music.youtube.com, poll CookieManager briefly and complete sign-in as soon as cookies land.
-    LaunchedEffect(onYtmHome, isVerifying, captureAttempted) {
-        if (!onYtmHome || isVerifying || captureAttempted) return@LaunchedEffect
-        repeat(45) {
-            if (!onYtmHome || latestIsVerifying || captureAttempted) return@LaunchedEffect
+    // Continuously watch CookieManager so even if Google's 2-Step Verification screen stalls
+    // after approving on the device (or redirects through CheckCookie/SetSID without finishing
+    // SPA load on music.youtube.com), sign-in completes immediately once cookies land.
+    LaunchedEffect(isVerifying, captureAttempted, onYtmHome, sawPostAuthRedirect) {
+        if (isVerifying || captureAttempted) return@LaunchedEffect
+        while (!latestIsVerifying && !captureAttempted) {
+            val cookies = readYtmSessionCookies()
+            val sig = sessionCookieSignature(cookies)
+            val hasValid = sig.isNotEmpty()
+            val isFresh = hasValid && sig != initialCookieSig
+            if (isFresh) {
+                hasFreshSessionCookies = true
+            }
+            val shouldCapture = hasValid && (onYtmHome || sawPostAuthRedirect || isFresh)
+            if (shouldCapture) {
+                attemptCapture(webViewRef, manualTrigger = false)
+                if (captureAttempted || latestIsVerifying) return@LaunchedEffect
+            }
+            delay(if (onYtmHome || sawPostAuthRedirect) 350L else 650L)
+        }
+    }
+
+    // Never let a hung 2FA background XHR spin the loading bar indefinitely.
+    LaunchedEffect(isLoadingPage, currentUrl) {
+        if (!isLoadingPage) return@LaunchedEffect
+        delay(12_000L)
+        isLoadingPage = false
+        val sig = sessionCookieSignature(readYtmSessionCookies())
+        if (sig.isNotEmpty() && (onYtmHome || sawPostAuthRedirect || sig != initialCookieSig)) {
+            hasFreshSessionCookies = true
             attemptCapture(webViewRef, manualTrigger = false)
-            if (captureAttempted || latestIsVerifying) return@LaunchedEffect
-            delay(350L)
         }
     }
 
@@ -258,7 +293,7 @@ fun YtmSignInDialog(
                     )
                 }
             }
-            if (onYtmHome && !isVerifying) {
+            if ((onYtmHome || hasFreshSessionCookies || sawPostAuthRedirect) && !isVerifying) {
                 Button(
                     onClick = { attemptCapture(webViewRef, manualTrigger = true) },
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tokens.textOnAccent),
@@ -325,17 +360,22 @@ fun YtmSignInDialog(
                                 ?: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         }
 
+                        fun handleObservedUrl(view: WebView?, url: String?) {
+                            if (url.isNullOrBlank()) return
+                            currentUrl = url
+                            if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
+                                onYtmHome = true
+                                attemptCapture(view, manualTrigger = false)
+                            } else if (YouTubeCookieUtils.isPostAuthRedirectUrl(url)) {
+                                sawPostAuthRedirect = true
+                                attemptCapture(view, manualTrigger = false)
+                            }
+                        }
+
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 isLoadingPage = newProgress < 88
-                                val url = view?.url
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
-                                        onYtmHome = true
-                                        attemptCapture(view, manualTrigger = false)
-                                    }
-                                }
+                                handleObservedUrl(view, view?.url)
                             }
                         }
 
@@ -344,10 +384,15 @@ fun YtmSignInDialog(
                                 val target = request.url?.toString().orEmpty()
                                 // Block non-HTTPS, external app intents, and non-Google domains.
                                 if (!YouTubeCookieUtils.isAllowedSignInUrl(target)) {
+                                    if (target.startsWith("https://", ignoreCase = true)) {
+                                        isLoadingPage = false
+                                    }
                                     return true
                                 }
                                 if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(target)) {
                                     onYtmHome = true
+                                } else if (YouTubeCookieUtils.isPostAuthRedirectUrl(target)) {
+                                    sawPostAuthRedirect = true
                                 }
                                 return false
                             }
@@ -355,44 +400,20 @@ fun YtmSignInDialog(
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 isLoadingPage = true
                                 rendererError = null
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
-                                        onYtmHome = true
-                                        attemptCapture(view, manualTrigger = false)
-                                    }
-                                }
+                                handleObservedUrl(view, url)
                             }
 
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
-                                        onYtmHome = true
-                                        attemptCapture(view, manualTrigger = false)
-                                    }
-                                }
+                                handleObservedUrl(view, url)
                             }
 
                             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
-                                        onYtmHome = true
-                                        attemptCapture(view, manualTrigger = false)
-                                    }
-                                }
+                                handleObservedUrl(view, url)
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isLoadingPage = false
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    if (YouTubeCookieUtils.isYouTubeMusicHomeUrl(url)) {
-                                        onYtmHome = true
-                                        attemptCapture(view, manualTrigger = false)
-                                    }
-                                }
+                                handleObservedUrl(view, url)
                             }
 
                             override fun onReceivedError(
