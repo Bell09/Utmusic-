@@ -2,18 +2,16 @@ package com.usic.player.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +41,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.DropdownMenu
@@ -65,8 +62,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -78,6 +75,8 @@ import androidx.compose.ui.unit.sp
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ArtworkCard
+import com.usic.player.ui.components.EqBarsAlignment
+import com.usic.player.ui.components.PlayingEqBars
 import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
@@ -172,7 +171,8 @@ private fun ExplicitBadge(
 
 /**
  * Speed dial: HorizontalPager (up to 3 pages) of 3×3 grids.
- * Each page holds up to 8 clean artwork tiles + a 9th bottom-right solid muted 5-dot die tile.
+ * Page 1 shows 8 artwork tiles + the 9th bottom-right 5-dot die tile;
+ * pages 2 and 3 show 9 full artwork tiles each (up to 26 total tracks).
  */
 @Composable
 internal fun HomeSpeedDialSection(
@@ -190,8 +190,15 @@ internal fun HomeSpeedDialSection(
 ) {
     val tokens = LocalUsicTokens.current
     val pages = remember(tracks) {
-        val chunked = tracks.take(24).chunked(8).take(3)
-        if (chunked.isEmpty()) listOf(emptyList()) else chunked
+        val page1Tracks = tracks.take(8)
+        val page1: List<Track?> = page1Tracks.map<Track, Track?> { it } + listOf(null)
+        val page2: List<Track?> = tracks.drop(8).take(9)
+        val page3: List<Track?> = tracks.drop(17).take(9)
+        buildList {
+            add(page1)
+            if (page2.isNotEmpty()) add(page2)
+            if (page3.isNotEmpty()) add(page3)
+        }
     }
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
@@ -211,18 +218,13 @@ internal fun HomeSpeedDialSection(
         HorizontalPager(
             state = pagerState,
             contentPadding = PaddingValues(horizontal = 12.dp),
-            pageSpacing = 12.dp,
+            pageSpacing = 8.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { pageIdx ->
-            val pageTracks = pages[pageIdx]
-            val gridSlots = remember(pageTracks) {
-                val items = pageTracks.map { it as Track? }.toMutableList()
-                // Fill slots up to 8 with null placeholders if short, then place the 5-dot die at slot 9.
-                val padded = items.take(8)
-                (padded + listOf(null)).chunked(3)
-            }
+            val pageSlots = pages[pageIdx]
+            val gridRows = remember(pageSlots) { pageSlots.chunked(3) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                gridSlots.forEach { rowItems ->
+                gridRows.forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -259,43 +261,42 @@ internal fun HomeSpeedDialSection(
         }
 
         if (pages.size > 1) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
+                    .height(10.dp)
+                    .semantics {
+                        contentDescription = "Speed dial page ${pagerState.currentPage + 1} of ${pages.size}"
+                    },
+                contentAlignment = Alignment.Center,
             ) {
-                repeat(pages.size) { idx ->
-                    val selected = pagerState.currentPage == idx
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (selected) 7.dp else 6.dp,
-                        animationSpec = tween(220),
-                        label = "dial_dot_w_$idx",
-                    )
-                    val dotColor by animateColorAsState(
-                        targetValue = if (selected) tokens.text else tokens.textMuted.copy(alpha = 0.42f),
-                        animationSpec = tween(220),
-                        label = "dial_dot_c_$idx",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable(
-                                role = Role.Tab,
-                                onClick = {
-                                    scope.launch { pagerState.animateScrollToPage(idx) }
-                                },
-                            )
-                            .semantics {
-                                contentDescription = "Speed dial page ${idx + 1} of ${pages.size}"
+                Row(
+                    modifier = Modifier
+                        .pointerInput(pages.size) {
+                            detectTapGestures { offset ->
+                                val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 0.999f)
+                                val target = (fraction * pages.size).toInt().coerceIn(0, pages.size - 1)
+                                scope.launch { pagerState.animateScrollToPage(target) }
+                            }
+                        }
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(pages.size) { idx ->
+                        val selected = pagerState.currentPage == idx
+                        val dotColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                if (tokens.isLight) tokens.text else Color.White
+                            } else {
+                                if (tokens.isLight) tokens.textMuted.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.34f)
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
+                            animationSpec = tween(200),
+                            label = "dial_dot_c_$idx",
+                        )
                         Box(
                             modifier = Modifier
-                                .size(dotWidth)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(dotColor),
                         )
@@ -321,10 +322,15 @@ private fun CleanSpeedDialTile(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(cornerDp)
+    val borderWidth = when {
+        isCurrent -> 2.dp
+        isGlass -> 0.75.dp
+        else -> 0.dp
+    }
     val borderColor = when {
         isCurrent -> accent
-        isGlass -> Color.White.copy(alpha = 0.18f)
-        else -> Color.White.copy(alpha = 0.08f)
+        isGlass -> Color.White.copy(alpha = 0.16f)
+        else -> Color.Transparent
     }
 
     Box(
@@ -332,7 +338,9 @@ private fun CleanSpeedDialTile(
             .aspectRatio(1f)
             .tapScale(pressedScale = 0.94f)
             .clip(shape)
-            .border(if (isCurrent) 2.dp else 0.75.dp, borderColor, shape)
+            .then(
+                if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier
+            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -352,31 +360,30 @@ private fun CleanSpeedDialTile(
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.48f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.80f),
+                        0.50f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.82f),
                     ),
                 ),
         )
         AnimatedVisibility(
             visible = isCurrent,
-            enter = fadeIn() + scaleIn(initialScale = 0.65f),
-            exit = fadeOut() + scaleOut(targetScale = 0.65f),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(5.dp),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize(),
         ) {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(accent),
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isPlaying) 0.30f else 0.24f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp),
+                PlayingEqBars(
+                    isPlaying = isPlaying,
+                    alignment = EqBarsAlignment.CENTER,
+                    barWidth = 4.dp,
+                    barGap = 5.5.dp,
+                    maxHeight = 28.dp,
+                    minHeightFraction = 0.30f,
                 )
             }
         }
@@ -416,7 +423,7 @@ private fun CleanSpeedDialTile(
     }
 }
 
-/** 9th Speed dial tile: solid muted dark rounded square with a centered 5-dot die pattern (no text). */
+/** 9th Speed dial tile on page 1: solid muted dark rounded square with a centered 5-dot die pattern (no text). */
 @Composable
 private fun DieShuffleTile(
     cornerDp: Dp,
@@ -426,11 +433,11 @@ private fun DieShuffleTile(
     val tokens = LocalUsicTokens.current
     val shape = RoundedCornerShape(cornerDp)
     val tileBg = if (tokens.isLight) {
-        tokens.surfaceVariant.copy(alpha = 0.86f)
+        tokens.surfaceVariant.copy(alpha = 0.90f)
     } else {
-        Color(0xFF33353A).copy(alpha = 0.82f)
+        Color(0xFF3E3F42).copy(alpha = 0.92f)
     }
-    val pipColor = if (tokens.isLight) tokens.text.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.92f)
+    val pipColor = if (tokens.isLight) tokens.text.copy(alpha = 0.78f) else Color(0xFFD8D9DC)
 
     Box(
         modifier = modifier
@@ -438,15 +445,14 @@ private fun DieShuffleTile(
             .tapScale(pressedScale = 0.94f)
             .clip(shape)
             .background(tileBg)
-            .border(0.75.dp, tokens.text.copy(alpha = 0.12f), shape)
             .clickable(onClick = onClick)
             .semantics { contentDescription = "Shuffle mix" }
             .testTag("speed_dial_shuffle_mix"),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(30.dp)) {
-            val r = size.minDimension * 0.115f
-            val inset = size.minDimension * 0.24f
+        Canvas(modifier = Modifier.fillMaxSize(0.70f)) {
+            val r = size.minDimension * 0.088f
+            val inset = size.minDimension * 0.18f
             val cx = size.width / 2f
             val cy = size.height / 2f
             val pips = listOf(
@@ -833,7 +839,7 @@ internal fun HomeDailyDiscoverSection(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(start = 16.dp, top = 16.dp, end = if (isCurrent) 56.dp else 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
@@ -879,22 +885,17 @@ internal fun HomeDailyDiscoverSection(
                     }
 
                     if (isCurrent) {
-                        Box(
+                        PlayingEqBars(
+                            isPlaying = isPlaying,
+                            alignment = EqBarsAlignment.BOTTOM,
+                            barWidth = 3.5.dp,
+                            barGap = 5.dp,
+                            maxHeight = 22.dp,
+                            minHeightFraction = 0.28f,
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp)
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(accent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlaying) "Playing" else "Paused",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                                .align(Alignment.TopEnd)
+                                .padding(top = 18.dp, end = 16.dp),
+                        )
                     }
                 }
             }
@@ -971,11 +972,36 @@ internal fun HomeVideoCarouselSection(
                     ) {
                         TrackArtwork(
                             track = track,
-                            isPlaying = isCurrent && isPlaying,
-                            showEqBadge = true,
+                            isPlaying = false,
+                            showEqBadge = false,
                             iconSize = 34.dp,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        if (isCurrent) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.radialGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Black.copy(alpha = 0.34f),
+                                                1.0f to Color.Black.copy(alpha = 0.14f),
+                                            ),
+                                        ),
+                                    ),
+                            )
+                            PlayingEqBars(
+                                isPlaying = isPlaying,
+                                alignment = EqBarsAlignment.BOTTOM,
+                                barWidth = 4.dp,
+                                barGap = 4.5.dp,
+                                maxHeight = 20.dp,
+                                minHeightFraction = 0.30f,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 12.dp, bottom = 10.dp),
+                            )
+                        }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(

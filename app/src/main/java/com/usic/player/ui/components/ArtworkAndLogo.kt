@@ -1,6 +1,6 @@
 package com.usic.player.ui.components
 
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -34,8 +34,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint as AndroidPaint
+import android.os.Build
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -153,10 +158,21 @@ fun ArtworkCard(
         }
 
         if (isPlaying && showEqBadge) {
-            EqPulseBadge(
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp),
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f)),
+            )
+            PlayingEqBars(
+                isPlaying = true,
+                alignment = EqBarsAlignment.BOTTOM,
+                barWidth = 3.dp,
+                barGap = 3.5.dp,
+                maxHeight = 16.dp,
+                minHeightFraction = 0.26f,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 5.dp),
             )
         }
     }
@@ -258,34 +274,144 @@ fun TrackArtwork(
     )
 }
 
-@Composable
-private fun EqPulseBadge(modifier: Modifier = Modifier) {
-    val inf = rememberInfiniteTransition(label = "eq_badge")
-    val b1 by inf.animateFloat(0.32f, 1f, infiniteRepeatable(tween(425, easing = LinearEasing), RepeatMode.Reverse), label = "b1")
-    val b2 by inf.animateFloat(0.32f, 1f, infiniteRepeatable(tween(325, delayMillis = 80, easing = LinearEasing), RepeatMode.Reverse), label = "b2")
-    val b3 by inf.animateFloat(0.32f, 1f, infiniteRepeatable(tween(475, delayMillis = 160, easing = LinearEasing), RepeatMode.Reverse), label = "b3")
+enum class EqBarsAlignment { CENTER, BOTTOM }
 
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(Color.Black.copy(alpha = 0.65f))
-            .padding(horizontal = 4.dp, vertical = 3.dp)
-            .height(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        listOf(b1, b2, b3).forEach { scale ->
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        scaleY = scale
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+/**
+ * Clean 3-bar white rounded-pill audio visualizer with no background box.
+ * - CENTER: symmetric vertical bars expanding up & down from the midline (Speed dial style).
+ * - BOTTOM: baseline-aligned bars rising upward (Quick picks / shelves / Discover / Video style).
+ */
+@Composable
+fun PlayingEqBars(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    alignment: EqBarsAlignment = EqBarsAlignment.BOTTOM,
+    color: Color = Color.White,
+    glowColor: Color = color,
+    barWidth: Dp = 3.dp,
+    barGap: Dp = 4.dp,
+    maxHeight: Dp = 18.dp,
+    minHeightFraction: Float = 0.28f,
+) {
+    val totalWidth = barWidth * 3 + barGap * 2
+    val glowPaintWide = remember {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL }
+    }
+    val glowPaintCore = remember {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL }
+    }
+    val cachedBlurState = remember { FloatArray(1) { -1f } }
+
+    val f1: Float
+    val f2: Float
+    val f3: Float
+    if (isPlaying) {
+        val inf = rememberInfiniteTransition(label = "playing_eq_bars")
+        val b1 by inf.animateFloat(
+            initialValue = minHeightFraction,
+            targetValue = 0.88f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 460, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "eq_b1",
+        )
+        val b2 by inf.animateFloat(
+            initialValue = 1.0f,
+            targetValue = minHeightFraction,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 370, delayMillis = 120, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "eq_b2",
+        )
+        val b3 by inf.animateFloat(
+            initialValue = minHeightFraction + 0.08f,
+            targetValue = 0.92f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 520, delayMillis = 220, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "eq_b3",
+        )
+        f1 = b1
+        f2 = b2
+        f3 = b3
+    } else {
+        f1 = minHeightFraction
+        f2 = (minHeightFraction + 0.12f).coerceAtMost(0.46f)
+        f3 = minHeightFraction
+    }
+
+    Canvas(modifier = modifier.width(totalWidth).height(maxHeight)) {
+        val bw = barWidth.toPx()
+        val gap = barGap.toPx()
+        val r = bw / 2f
+        val rad = CornerRadius(r, r)
+        val heights = listOf(f1, f2, f3)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (cachedBlurState[0] != bw) {
+                cachedBlurState[0] = bw
+                glowPaintWide.maskFilter = BlurMaskFilter((bw * 2.4f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+                glowPaintCore.maskFilter = BlurMaskFilter((bw * 0.95f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+            }
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                heights.forEachIndexed { idx, frac ->
+                    val h = (size.height * frac).coerceIn(bw, size.height)
+                    val x = idx * (bw + gap)
+                    val y = when (alignment) {
+                        EqBarsAlignment.CENTER -> (size.height - h) / 2f
+                        EqBarsAlignment.BOTTOM -> size.height - h
                     }
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White),
+                    val energy = if (isPlaying) 0.58f + 0.42f * frac else 0.40f
+                    glowPaintWide.color = glowColor.copy(alpha = 0.55f * energy).toArgb()
+                    native.drawRoundRect(x, y, x + bw, y + h, r, r, glowPaintWide)
+                    glowPaintCore.color = glowColor.copy(alpha = 0.85f * energy).toArgb()
+                    native.drawRoundRect(x, y, x + bw, y + h, r, r, glowPaintCore)
+                }
+            }
+        } else {
+            val spreadLayers = listOf(
+                bw * 1.10f to if (isPlaying) 0.10f else 0.06f,
+                bw * 0.65f to if (isPlaying) 0.20f else 0.12f,
+                bw * 0.30f to if (isPlaying) 0.36f else 0.22f,
+            )
+            heights.forEachIndexed { idx, frac ->
+                val h = (size.height * frac).coerceIn(bw, size.height)
+                val x = idx * (bw + gap)
+                val y = when (alignment) {
+                    EqBarsAlignment.CENTER -> (size.height - h) / 2f
+                    EqBarsAlignment.BOTTOM -> size.height - h
+                }
+                spreadLayers.forEach { (pad, alpha) ->
+                    val pr = (bw + pad * 2f) / 2f
+                    drawRoundRect(
+                        color = glowColor.copy(alpha = alpha),
+                        topLeft = Offset(x - pad, y - pad),
+                        size = Size(bw + pad * 2f, h + pad * 2f),
+                        cornerRadius = CornerRadius(pr, pr),
+                    )
+                }
+            }
+        }
+
+        // Crisp core white pill bars
+        heights.forEachIndexed { idx, frac ->
+            val h = (size.height * frac).coerceIn(bw, size.height)
+            val x = idx * (bw + gap)
+            val y = when (alignment) {
+                EqBarsAlignment.CENTER -> (size.height - h) / 2f
+                EqBarsAlignment.BOTTOM -> size.height - h
+            }
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, y),
+                size = Size(bw, h),
+                cornerRadius = rad,
             )
         }
     }
 }
+

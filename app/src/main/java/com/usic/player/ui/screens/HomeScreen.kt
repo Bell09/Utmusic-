@@ -80,7 +80,7 @@ fun HomeScreen(
     val pinnedSet = remember(uiState.store.speedDialIds) { uiState.store.speedDialIds.toSet() }
 
     val tileCorner = when (uiState.store.settings.dialTileStyle) {
-        DialTileStyle.EDGE -> 10.dp
+        DialTileStyle.EDGE -> 12.dp
         DialTileStyle.GLASS -> 16.dp
         DialTileStyle.NONE -> 0.dp
     }
@@ -143,40 +143,43 @@ fun HomeScreen(
             }
         }
 
-        // 1. Speed dial (3×3 horizontal pager with 5-dot die shuffle tile & dots)
-        if (sections.speedDial.isNotEmpty()) {
-            item(key = "home_speed_dial") {
-                HomeSpeedDialSection(
-                    tracks = sections.speedDial,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    pinnedSet = pinnedSet,
-                    accent = accent,
-                    tileCorner = tileCorner,
-                    isGlass = isGlass,
-                    onPlayTrack = onPlayTrack,
-                    onTogglePin = onTogglePin,
-                    onShuffleMix = onShuffleMix,
-                )
-            }
-        }
-
-        // 2. Quick picks (header + circular '>' pill + 4-row column pager)
-        if (sections.quickPicks.isNotEmpty()) {
-            item(key = "home_quick_picks") {
-                HomeCompactSongsPagerSection(
-                    title = "Quick picks",
-                    tracks = sections.quickPicks,
-                    currentTrackId = uiState.currentTrack?.id,
-                    isPlaying = uiState.isPlaying,
-                    likedSet = likedSet,
-                    pinnedSet = pinnedSet,
-                    accent = accent,
-                    sectionTag = "home_quick_picks_section",
-                    onPlayTrack = onPlayTrack,
-                    onToggleLike = onToggleLike,
-                    onTogglePin = onTogglePin,
-                )
+        // 1 & 2. Speed dial + Quick picks grouped tightly so dots sit cleanly right above Quick picks
+        if (sections.speedDial.isNotEmpty() || sections.quickPicks.isNotEmpty()) {
+            item(key = "home_speed_dial_and_quick_picks") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (sections.speedDial.isNotEmpty()) {
+                        HomeSpeedDialSection(
+                            tracks = sections.speedDial,
+                            currentTrackId = uiState.currentTrack?.id,
+                            isPlaying = uiState.isPlaying,
+                            pinnedSet = pinnedSet,
+                            accent = accent,
+                            tileCorner = tileCorner,
+                            isGlass = isGlass,
+                            onPlayTrack = onPlayTrack,
+                            onTogglePin = onTogglePin,
+                            onShuffleMix = onShuffleMix,
+                        )
+                    }
+                    if (sections.quickPicks.isNotEmpty()) {
+                        HomeCompactSongsPagerSection(
+                            title = "Quick picks",
+                            tracks = sections.quickPicks,
+                            currentTrackId = uiState.currentTrack?.id,
+                            isPlaying = uiState.isPlaying,
+                            likedSet = likedSet,
+                            pinnedSet = pinnedSet,
+                            accent = accent,
+                            sectionTag = "home_quick_picks_section",
+                            onPlayTrack = onPlayTrack,
+                            onToggleLike = onToggleLike,
+                            onTogglePin = onTogglePin,
+                        )
+                    }
+                }
             }
         }
 
@@ -315,7 +318,7 @@ private fun resolveHomeSections(uiState: UsicUiState): ResolvedHomeSections {
     val allTracks = uiState.allTracks.distinctBy { it.id }
     val pinned = uiState.store.speedDialIds.mapNotNull { id -> allTracks.find { it.id == id } }
     val speedDialRest = allTracks.filter { track -> pinned.none { it.id == track.id } }
-    val speedDial = (pinned + speedDialRest).take(24)
+    val speedDial = (pinned + speedDialRest).take(26)
 
     val combinedShelves = (uiState.ytmHome.shelves + uiState.ytmExplore.shelves).distinctBy { it.id }
     val consumedIds = mutableSetOf<String>()
