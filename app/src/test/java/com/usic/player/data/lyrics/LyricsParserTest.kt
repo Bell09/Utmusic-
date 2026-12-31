@@ -569,4 +569,106 @@ class LyricsParserTest {
         assertEquals("&lt; ' ’ 🎵", root.getAttribute("title"))
         assertEquals("&lt; ' ’ 🎵&amp;&#xD800;&#1114112;", root.textContent)
     }
+
+    // ---------- Word boundary regressions ----------
+
+    @Test
+    fun limusicWithoutTrailingSpacesRecoversWordBoundariesFromLineText() {
+        val response =
+            """
+            {
+              "video_id":"vid123",
+              "lines":[
+                {
+                  "time_ms":1000,"end_time_ms":3000,
+                  "text":"Wait, 50 Gon a jet",
+                  "words":[
+                    {"text":"Wait,","start_ms":1000,"end_ms":1300},
+                    {"text":"50","start_ms":1300,"end_ms":1600},
+                    {"text":"Gon","start_ms":1600,"end_ms":2000},
+                    {"text":"a","start_ms":2000,"end_ms":2400},
+                    {"text":"jet","start_ms":2400,"end_ms":3000}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val mlx = assertNonNull(limusicToMlx(response, "vid123", "Song", "Artist", false))
+        val parsed = MlxParser.parse(mlx)
+        val line = parsed.lines.single()
+        assertEquals("Wait, 50 Gon a jet", line.text)
+        assertEquals(listOf(true, true, true, true, false), line.words.orEmpty().map { it.hasTrailingSpace })
+        val uiLine = parsed.toParsedDocument().toLyricLines(10_000L).lines.single()
+        assertEquals(listOf("Wait,", "50", "Gon", "a", "jet"), uiLine.words.map { it.text })
+    }
+
+    @Test
+    fun mlxStandaloneSpaceAndLeadingSpaceSegmentsPreserveWordBreaks() {
+        val line = MlxParser.parse("[00:01.00]<00:01.00>Wait,<00:01.20> <00:01.30>50<00:01.50> Gon<00:01.80>").lines.single()
+        val words = assertNonNull(line.words)
+        assertEquals("Wait, 50 Gon", line.text)
+        assertEquals(listOf("Wait,", "50", "Gon"), words.map { it.text })
+        assertEquals(listOf(true, true, false), words.map { it.hasTrailingSpace })
+    }
+
+    @Test
+    fun ttmlMixedParagraphsKeepNewlineWordSpacesPerParagraph() {
+        val ttml =
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body>
+                <div>
+                  <p begin="00:01.000" end="00:03.000">
+                    <span begin="00:01.000" end="00:01.500">First</span>
+                    <span begin="00:01.500" end="00:02.000">line</span>
+                    <span begin="00:02.000" end="00:03.000">here</span>
+                  </p>
+                  <p begin="00:04.000" end="00:06.000"><span begin="00:04.000" end="00:05.000">Second </span><span begin="00:05.000" end="00:06.000">line</span></p>
+                </div>
+              </body>
+            </tt>
+            """.trimIndent()
+        val doc = assertNonNull(parseTtmlDocument(ttml, "Title", "Artist", "Test"))
+        assertEquals(2, doc.lines.size)
+        assertEquals("First line here", doc.lines[0].text)
+        assertEquals("Second line", doc.lines[1].text)
+        val firstUi = doc.toLyricLines(10_000L).lines[0]
+        assertEquals(listOf("First", "line", "here"), firstUi.words.map { it.text })
+    }
+
+    @Test
+    fun paxsenixContentRespectsPartFlagAndLeadingSpacesWhenSeparatingWords() {
+        val json =
+            """
+            {
+              "type":"Word",
+              "content":[
+                {
+                  "timestamp":1000,"endtime":3000,
+                  "text":[
+                    {"text":"Can't","timestamp":1000,"endtime":1400,"part":false},
+                    {"text":"af","timestamp":1400,"endtime":1800,"part":true},
+                    {"text":"ford","timestamp":1800,"endtime":2300,"part":false},
+                    {"text":"time","timestamp":2300,"endtime":3000,"part":false}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val mlx = assertNonNull(paxsenixLyricsJsonToMlx(json, "Song", "Artist"))
+        val parsed = MlxParser.parse(mlx)
+        val line = parsed.lines.single()
+        assertEquals("Can't afford time", line.text)
+        val uiWords = parsed.toParsedDocument().toLyricLines(10_000L).lines.single().words
+        assertEquals(listOf("Can't", "afford", "time"), uiWords.map { it.text })
+        assertEquals(listOf("af", "ford"), uiWords[1].syllables.map { it.text })
+    }
+
+    @Test
+    fun lrcToMlxAcceptsColonMillisecondTimestamps() {
+        val mlx = assertNonNull(lrcToMlx("[00:12:340]Hello world", "Song", "Artist"))
+        val line = MlxParser.parse(mlx).lines.single()
+        assertEquals(12_340L, line.time)
+        assertEquals("Hello world", line.text)
+    }
 }

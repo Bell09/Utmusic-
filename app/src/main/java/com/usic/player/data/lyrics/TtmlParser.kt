@@ -464,13 +464,15 @@ private fun isLineBreak(char: Char?) = char == '\n' || char == '\r'
 
 /**
  * Indented files put a line break between all spans, whether they are words or syllables. The breaks only separate words when
- * the file marks no word boundary with a real space.
+ * the container marks no word boundary with a real space.
  */
-private fun newlinesSeparateWords(root: XmlElement): Boolean {
+private fun newlinesSeparateWords(root: XmlElement): Boolean = newlinesSeparateWordsIn(root) ?: false
+
+private fun newlinesSeparateWordsIn(element: XmlElement): Boolean? {
     var hasLineBreaks = false
 
-    fun hasExplicitSpaces(element: XmlElement): Boolean {
-        for (child in element.children) {
+    fun hasExplicitSpaces(node: XmlElement): Boolean {
+        for (child in node.children) {
             if (child.localName == "span" && !isAside(child) && timingAttr(child, "begin").isNotEmpty()) {
                 val text = child.textContent
                 if (text.startsWith(' ') || text.endsWith(' ')) return true
@@ -484,7 +486,8 @@ private fun newlinesSeparateWords(root: XmlElement): Boolean {
         }
         return false
     }
-    return !hasExplicitSpaces(root) && hasLineBreaks
+    if (hasExplicitSpaces(element)) return false
+    return if (hasLineBreaks) true else null
 }
 
 private fun isUnspacedScript(char: Char?): Boolean =
@@ -596,9 +599,27 @@ private fun parseWords(
     spans: List<XmlElement> = container.children.filter { it.localName == "span" && !isAside(it) },
 ): List<TtmlWord> {
     val containerEnd = context.end(container, context.begin(container))
+    val localNewlinesSeparateWords = newlinesSeparateWordsIn(container) ?: context.newlinesSeparateWords
     val words = mutableListOf<TtmlWord>()
-    spans.forEach { parseWordSpan(it, context, words, containerEnd) }
-    return if (words.any { it.endSec.isNaN() }) emptyList() else words.filter { it.text.isNotEmpty() }
+    spans.forEach { parseWordSpan(it, context, localNewlinesSeparateWords, words, containerEnd) }
+    if (words.any { it.endSec.isNaN() }) return emptyList()
+    val normalized = mutableListOf<TtmlWord>()
+    for (word in words) {
+        if (word.text.isBlank()) {
+            if ((word.hasTrailingSpace || word.text.isNotEmpty()) && normalized.isNotEmpty()) {
+                normalized[normalized.lastIndex] = normalized.last().copy(hasTrailingSpace = true)
+            }
+            continue
+        }
+        if (word.text.first().isWhitespace() && normalized.isNotEmpty()) {
+            normalized[normalized.lastIndex] = normalized.last().copy(hasTrailingSpace = true)
+        }
+        val clean = word.text.trimStart()
+        if (clean.isNotEmpty()) {
+            normalized.add(word.copy(text = clean))
+        }
+    }
+    return normalized
 }
 
 /** A word without an end lasts until the next one starts, or until its line ends. */
@@ -619,6 +640,7 @@ private fun inheritedEnd(
 private fun parseWordSpan(
     span: XmlElement,
     context: TtmlContext,
+    newlinesSeparateWords: Boolean,
     out: MutableList<TtmlWord>,
     containerEnd: Double?,
 ) {
@@ -635,27 +657,29 @@ private fun parseWordSpan(
     if (start == null || end == null) {
         val firstNew = out.size
         for (child in span.children) {
-            if (child.localName == "span" && !isAside(child)) parseWordSpan(child, context, out, containerEnd)
+            if (child.localName == "span" && !isAside(child)) {
+                parseWordSpan(child, context, newlinesSeparateWords, out, containerEnd)
+            }
         }
         if (out.size > firstNew &&
-            separatorAfter(span, context).startsWith(' ')
+            separatorAfter(span, newlinesSeparateWords).startsWith(' ')
         ) {
             out[out.lastIndex] = out.last().copy(hasTrailingSpace = true)
         }
         return
     }
     val text = visibleText(span).let { if (isRuby) it.trim() else it }
-    val fullText = (text + separatorAfter(span, context)).replace(ttmlWhitespace, " ")
+    val fullText = (text + separatorAfter(span, newlinesSeparateWords)).replace(ttmlWhitespace, " ")
     out.add(TtmlWord(fullText.removeSuffix(" "), start, end, hasTrailingSpace = fullText.endsWith(' ')))
 }
 
 private fun separatorAfter(
     span: XmlElement,
-    context: TtmlContext,
+    newlinesSeparateWords: Boolean,
 ): String {
     val separator = span.nextSibling as? XmlText ?: return ""
     if (separator.value.isNotBlank() || !isLineBreak(separator.value.first())) return separator.value.replace(ttmlWhitespace, " ")
-    if (!context.newlinesSeparateWords) return ""
+    if (!newlinesSeparateWords) return ""
     val next = separator.nextSibling as? XmlElement ?: return ""
     val touchesUnspacedScript =
         isUnspacedScript(visibleText(span).trim().lastOrNull()) || isUnspacedScript(visibleText(next).trim().firstOrNull())

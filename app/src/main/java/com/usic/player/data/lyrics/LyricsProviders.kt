@@ -784,8 +784,28 @@ private data class LimusicWord(
     @SerialName("start_ms") val start: Long,
     @SerialName("end_ms") val end: Long,
     val bg: Boolean = false,
-) {
-    fun toMlxWord() = MlxWord(text, start, end, hasTrailingSpace = false)
+)
+
+private fun List<LimusicWord>.toMlxWords(lineText: String): List<MlxWord> {
+    if (isEmpty()) return emptyList()
+    val hasLineSpaces = lineText.any { it.isWhitespace() }
+    var cursor = 0
+    return mapIndexedNotNull { index, word ->
+        val raw = word.text
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return@mapIndexedNotNull null
+        var alignedSpace = false
+        if (hasLineSpaces) {
+            val matchIdx = lineText.indexOf(trimmed, cursor)
+            if (matchIdx >= 0 && matchIdx - cursor <= 24) {
+                cursor = matchIdx + trimmed.length
+                alignedSpace = lineText.getOrNull(cursor)?.isWhitespace() == true
+            }
+        }
+        val nextStartsWithSpace = getOrNull(index + 1)?.text?.firstOrNull()?.isWhitespace() == true
+        val hasTrailingSpace = raw.last().isWhitespace() || nextStartsWithSpace || alignedSpace
+        MlxWord(trimmed, word.start, word.end, hasTrailingSpace = hasTrailingSpace)
+    }
 }
 
 internal fun limusicToMlx(
@@ -819,10 +839,12 @@ internal fun limusicToMlx(
             words.isEmpty() -> builder.line(start, end, line.text, line.agent)
             else -> {
                 val (backing, lead) = words.partition { it.bg }
+                val leadWords = lead.ifEmpty { backing }.toMlxWords(line.text)
+                val bgWords = backing.takeIf { lead.isNotEmpty() }?.toMlxWords(line.text)
                 builder.line(
                     start, end, line.agent,
-                    words = lead.ifEmpty { backing }.map { it.toMlxWord() },
-                    backgroundWords = backing.takeIf { lead.isNotEmpty() }?.map { it.toMlxWord() },
+                    words = leadWords,
+                    backgroundWords = bgWords,
                     isBackground = lead.isEmpty(),
                 )
             }
@@ -835,14 +857,15 @@ internal fun limusicToMlx(
         } else {
             repeat(skippedReadings.remove(time) ?: 0) { builder.romanLine(time, "") }
             if (start != null && end != null && romanWords.isNotEmpty()) {
+                val romanSource = line.romanized.orEmpty()
                 val (backing, lead) = romanWords.partition { it.bg }
                 builder.romanLine(
                     start, end, line.agent,
-                    words = lead.ifEmpty { backing }.map { it.toMlxWord() },
-                    backgroundWords = backing.takeIf { lead.isNotEmpty() }?.map { it.toMlxWord() },
+                    words = lead.ifEmpty { backing }.toMlxWords(romanSource),
+                    backgroundWords = backing.takeIf { lead.isNotEmpty() }?.toMlxWords(romanSource),
                 )
             } else {
-                builder.romanLine(time, line.romanized?.takeIf(String::isNotBlank) ?: romanWords.joinToString("") { it.text })
+                builder.romanLine(time, line.romanized?.takeIf(String::isNotBlank) ?: romanWords.joinToString(" ") { it.text.trim() })
             }
         }
     }
@@ -1311,12 +1334,19 @@ private fun contentToMlx(content: List<PaxsenixLyricsContent>, title: String, ar
     return builder.build().takeIf { hasLyrics }
 }
 
-private fun List<PaxsenixLyricText>.toMlxWords(): List<MlxWord> =
-    mapIndexedNotNull { _, word ->
-        val rawText = word.text.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
-        val hasSpace = rawText.endsWith(' ')
-        MlxWord(if (hasSpace) rawText.dropLast(1) else rawText, word.timestamp, word.endtime, hasSpace)
+private fun List<PaxsenixLyricText>.toMlxWords(): List<MlxWord> {
+    val nonBlank = filter { it.text.isNotBlank() }
+    val anyExplicitSpace = nonBlank.any { it.text.first().isWhitespace() || it.text.last().isWhitespace() }
+    return nonBlank.mapIndexed { index, word ->
+        val rawText = word.text
+        val nextStartsWithSpace = nonBlank.getOrNull(index + 1)?.text?.firstOrNull()?.isWhitespace() == true
+        val hasSpace =
+            rawText.last().isWhitespace() ||
+                nextStartsWithSpace ||
+                (!anyExplicitSpace && !word.part && index < nonBlank.lastIndex)
+        MlxWord(rawText.trim(), word.timestamp, word.endtime, hasSpace)
     }
+}
 
 private fun List<MlxWord>.toPlainText(): String =
     joinToString("") { word -> word.text + if (word.hasTrailingSpace) " " else "" }.trim()

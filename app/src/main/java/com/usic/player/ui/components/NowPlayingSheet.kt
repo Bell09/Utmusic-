@@ -2624,7 +2624,11 @@ private fun PopUpLyricLineRow(
             val wx = wordX[activeWordIdx]
             val ww = wordW[activeWordIdx]
             if (wx >= 0) {
-                val target = (wx - (viewportWidthPx - ww) / 2).coerceIn(0, scrollState.maxValue)
+                val target = if (ww > viewportWidthPx) {
+                    wx.coerceIn(0, scrollState.maxValue)
+                } else {
+                    (wx - (viewportWidthPx - ww) / 2).coerceIn(0, scrollState.maxValue)
+                }
                 scrollState.animateScrollTo(target, tween(340, easing = FastOutSlowInEasing))
             }
         } else if (activeWordIdx < 0 && scrollState.value > 0) {
@@ -2675,13 +2679,14 @@ private fun PopUpLyricLineRow(
                         }
                     }
                     .horizontalScroll(scrollState)
-                    .padding(top = 6.dp, bottom = 2.dp),
+                    .padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.5.dp),
             ) {
                 line.words.forEachIndexed { idx, w ->
                     val current = idx == activeWordIdx
                     val reached = positionMs >= w.startMs
+                    val isWideToken = viewportWidthPx > 0 && wordW[idx] > (viewportWidthPx * 0.65f).toInt()
 
                     val popY by animateFloatAsState(
                         targetValue = if (current) -1.6f else 0f,
@@ -2692,7 +2697,7 @@ private fun PopUpLyricLineRow(
                         label = "lyric_word_y_$idx",
                     )
                     val popScale by animateFloatAsState(
-                        targetValue = if (current) 1.045f else 1.0f,
+                        targetValue = if (current && !isWideToken) 1.045f else 1.0f,
                         animationSpec = spring(
                             dampingRatio = 0.78f,
                             stiffness = 700f,
@@ -2834,11 +2839,13 @@ private fun WordHighlightText(
         findActiveWordIndex(line.words, positionMs)
     }
 
+    val wordGap = (fontSize * 0.30f).dp.coerceIn(5.dp, 11.dp)
+
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, flowHorizontal),
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(wordGap, flowHorizontal),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         line.words.forEachIndexed { idx, w ->

@@ -277,9 +277,10 @@ class MlxBuilder {
         ms: Long,
         agentId: String? = null,
     ): String {
-        val m = ms / 60_000L
-        val s = (ms % 60_000L) / 1_000L
-        val mil = ms % 1_000L
+        val safeMs = ms.coerceAtLeast(0L)
+        val m = safeMs / 60_000L
+        val s = (safeMs % 60_000L) / 1_000L
+        val mil = safeMs % 1_000L
         return buildString {
             append('[')
             append(m.toString().padStart(2, '0'))
@@ -296,9 +297,10 @@ class MlxBuilder {
     }
 
     private fun wts(ms: Long): String {
-        val m = ms / 60_000L
-        val s = (ms % 60_000L) / 1_000L
-        val mil = ms % 1_000L
+        val safeMs = ms.coerceAtLeast(0L)
+        val m = safeMs / 60_000L
+        val s = (safeMs % 60_000L) / 1_000L
+        val mil = safeMs % 1_000L
         return buildString {
             append('<')
             append(m.toString().padStart(2, '0'))
@@ -316,12 +318,14 @@ class MlxBuilder {
         agentId: String?,
     ): String =
         buildString {
-            val m1 = startMs / 60_000L
-            val s1 = (startMs % 60_000L) / 1_000L
-            val ms1 = startMs % 1_000L
-            val m2 = endMs / 60_000L
-            val s2 = (endMs % 60_000L) / 1_000L
-            val ms2 = endMs % 1_000L
+            val safeStart = startMs.coerceAtLeast(0L)
+            val safeEnd = endMs.coerceAtLeast(safeStart)
+            val m1 = safeStart / 60_000L
+            val s1 = (safeStart % 60_000L) / 1_000L
+            val ms1 = safeStart % 1_000L
+            val m2 = safeEnd / 60_000L
+            val s2 = (safeEnd % 60_000L) / 1_000L
+            val ms2 = safeEnd % 1_000L
             append('[')
             append(m1.toString().padStart(2, '0'))
             append(':')
@@ -343,9 +347,10 @@ class MlxBuilder {
 
     companion object {
         fun formatMs(ms: Long): String {
-            val m = ms / 60_000L
-            val s = (ms % 60_000L) / 1_000L
-            val mil = ms % 1_000L
+            val safeMs = ms.coerceAtLeast(0L)
+            val m = safeMs / 60_000L
+            val s = (safeMs % 60_000L) / 1_000L
+            val mil = safeMs % 1_000L
             return "${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}.${mil.toString().padStart(3,'0')}"
         }
     }

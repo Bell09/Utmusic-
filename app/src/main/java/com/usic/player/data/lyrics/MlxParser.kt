@@ -568,12 +568,24 @@ object MlxParser {
         var pendingStartMs = 0L
         pendingText?.let(textBuf::append)
 
-        fun flushPending(endMs: Long) {
-            val raw = pendingText ?: return
+        fun markLastWordHasSpace() {
+            if (words.isNotEmpty() && !words.last().hasTrailingSpace) {
+                words[words.lastIndex] = words.last().copy(hasTrailingSpace = true)
+            }
+        }
+
+        fun flushPending(endMs: Long, forceTrailingSpace: Boolean = false) {
+            val raw = pendingText ?: run {
+                if (forceTrailingSpace) markLastWordHasSpace()
+                return
+            }
             pendingText = null
-            if (raw.isEmpty()) return
-            val hasTrailingSpace = raw.endsWith(' ')
-            val syllableText = if (hasTrailingSpace) raw.dropLast(1) else raw
+            if (raw.isBlank()) {
+                if (raw.isNotEmpty() || forceTrailingSpace) markLastWordHasSpace()
+                return
+            }
+            val hasTrailingSpace = forceTrailingSpace || raw.last().isWhitespace()
+            val syllableText = raw.trimEnd()
             words.add(
                 WordTimestamp(
                     text = syllableText,
@@ -602,9 +614,15 @@ object MlxParser {
                 continue
             }
 
-            flushPending(markerMs)
+            val startsWithSpace = rawSeg.first().isWhitespace()
+            flushPending(markerMs, forceTrailingSpace = startsWithSpace)
 
-            pendingText = rawSeg
+            if (rawSeg.isBlank()) {
+                markLastWordHasSpace()
+                continue
+            }
+
+            pendingText = rawSeg.trimStart()
             pendingStartMs = markerMs
         }
 

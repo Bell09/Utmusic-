@@ -515,7 +515,7 @@ fun InlineSyncedLyricsPanel(
                                     blendMode = BlendMode.DstIn,
                                 )
                             },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 56.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 56.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
                         if (activeIndex < 0 && lyrics.first().startMs > 1800L) {
@@ -739,11 +739,13 @@ private fun InlineActiveWordLine(
         findInlineWordIndex(line.words, positionMs)
     }
 
+    val wordGap = (fontSize * 0.30f).dp.coerceIn(5.dp, 11.dp)
+
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, flowHorizontal),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(wordGap, flowHorizontal),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         line.words.forEachIndexed { idx, w ->

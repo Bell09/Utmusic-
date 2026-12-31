@@ -1,5 +1,7 @@
 package com.usic.player.data.lyrics
 
+import com.usic.player.model.LyricLine
+import com.usic.player.model.LyricWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -239,5 +241,75 @@ class LyricsModelsTest {
         assertEquals(0L, converted.lines[0].startMs)
         assertEquals(10_000L, converted.lines[1].startMs)
         assertEquals(20_000L, converted.lines[1].endMs)
+    }
+
+    @Test
+    fun wordSyncedConversionRecoversWordSpacesFromLineTextWhileKeepingSyllables() {
+        val words =
+            listOf(
+                word("Wait,", 1_000L, 1_200L, space = false),
+                word("50", 1_200L, 1_350L, space = false),
+                word("Gon", 1_350L, 1_500L, space = false),
+                word("a", 1_500L, 1_600L, space = false),
+                word("jet,", 1_600L, 1_800L, space = false),
+                word("but", 1_800L, 1_950L, space = false),
+                word("I", 1_950L, 2_050L, space = false),
+                word("can't", 2_050L, 2_250L, space = false),
+                word("af", 2_250L, 2_400L, space = false),
+                word("ford", 2_400L, 2_600L, space = false),
+                word("the", 2_600L, 2_750L, space = false),
+                word("time", 2_750L, 3_000L, space = false),
+            )
+        val doc = ParsedDocument(lines = listOf(line(1_000L, "Wait, 50 Gon a jet, but I can't afford the time", words)))
+        val converted = doc.toLyricLines(10_000L).lines.single()
+        assertEquals(
+            listOf("Wait,", "50", "Gon", "a", "jet,", "but", "I", "can't", "afford", "the", "time"),
+            converted.words.map { it.text },
+        )
+        val afford = converted.words[8]
+        assertEquals("afford", afford.text)
+        assertEquals(listOf("af", "ford"), afford.syllables.map { it.text })
+    }
+
+    @Test
+    fun buildUiWordsTreatsWhitespaceOnlyAndLeadingWhitespaceTokensAsWordBreaks() {
+        val uiWords =
+            buildUiWords(
+                listOf(
+                    word("First", 100L, 200L, space = false),
+                    word(" ", 200L, 250L, space = false),
+                    word("second", 250L, 400L, space = false),
+                    word(" third", 400L, 600L, space = false),
+                ),
+            )
+        assertEquals(listOf("First", "second", "third"), uiWords.map { it.text })
+    }
+
+    @Test
+    fun withSanitizedWordsSplitsMergedSingleWordCacheLineIntoWords() {
+        val merged =
+            LyricLine(
+                startMs = 1_000L,
+                endMs = 3_000L,
+                text = "Wait, 50 Gon a jet",
+                words =
+                    listOf(
+                        LyricWord(
+                            text = "Wait,50Gonajet",
+                            startMs = 1_000L,
+                            endMs = 3_000L,
+                            syllables =
+                                listOf(
+                                    LyricWord("Wait,", 1_000L, 1_300L),
+                                    LyricWord("50", 1_300L, 1_600L),
+                                    LyricWord("Gon", 1_600L, 2_000L),
+                                    LyricWord("a", 2_000L, 2_400L),
+                                    LyricWord("jet", 2_400L, 3_000L),
+                                ),
+                        ),
+                    ),
+            )
+        val sanitized = merged.withSanitizedWords()
+        assertEquals(listOf("Wait,", "50", "Gon", "a", "jet"), sanitized.words.map { it.text })
     }
 }

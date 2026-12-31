@@ -139,7 +139,8 @@ class LyricsRepository(context: Context) {
             if (force) null else disk.entries[track.id]
         }
         if (cached != null && cached.cacheVersion >= CACHE_VERSION) {
-            val resolved = if (cached.wordSynced) cached.lines else cached.lines.map { LyricTiming.retime(it) }
+            val resolved = (if (cached.wordSynced) cached.lines else cached.lines.map { LyricTiming.retime(it) })
+                .map { it.withSanitizedWords() }
             return@withContext LyricsFetchResult(resolved, cached.provider, getOffset(track.id))
         }
 
@@ -249,7 +250,7 @@ class LyricsRepository(context: Context) {
 
         val selected = bestDoc
         val converted = selected?.toLyricLines(durationMs)
-        val finalLines = converted?.lines.orEmpty()
+        val finalLines = converted?.lines.orEmpty().map { it.withSanitizedWords() }
         val finalWordSynced = converted?.wordSynced == true
         val providerLabel = selected?.providerLabel()?.takeIf { it.isNotBlank() }.orEmpty()
 
@@ -338,7 +339,7 @@ class LyricsRepository(context: Context) {
 
     private companion object {
         const val MAX_CACHE_ENTRIES = 200
-        const val CACHE_VERSION = 4
+        const val CACHE_VERSION = 5
         const val PROVIDER_TIMEOUT_MS = 10_000L
     }
 }

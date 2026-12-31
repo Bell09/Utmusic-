@@ -161,7 +161,7 @@ internal object LyricsUtils {
 }
 
 private val lrcTimeTag = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
-private val lrcTimestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]""")
+private val lrcTimestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]""")
 
 internal fun lrcToMlx(
     lrc: String,
@@ -180,6 +180,16 @@ internal fun lrcToMlx(
         var offset = 0
         val times = mutableListOf<Long>()
         while (true) {
+            while (offset < line.length && line[offset].isWhitespace() && times.isNotEmpty()) {
+                var nonWs = offset
+                while (nonWs < line.length && line[nonWs].isWhitespace()) nonWs++
+                if (nonWs < line.length && lrcTimestampRegex.matchAt(line, nonWs) != null) {
+                    offset = nonWs
+                    break
+                } else {
+                    break
+                }
+            }
             val match = lrcTimestampRegex.matchAt(line, offset) ?: break
             val minutes = match.groupValues[1].toLong()
             val seconds = match.groupValues[2].toLong()
@@ -269,32 +279,48 @@ private fun parsePaxsenixWords(
 ): List<MlxWord> {
     val timestampMatches = wordTimestampRegex.findAll(content).toList()
     if (timestampMatches.isNotEmpty()) {
-        return timestampMatches.mapIndexedNotNull { index, match ->
+        val out = mutableListOf<MlxWord>()
+        timestampMatches.forEachIndexed { index, match ->
             val start = MlxParser.tsToMs(match.groupValues[1])
             val segmentStart = match.range.last + 1
             val segmentEnd = timestampMatches.getOrNull(index + 1)?.range?.first ?: content.length
             val raw = content.substring(segmentStart, segmentEnd)
-            val hasSpace = raw.endsWith(' ')
-            val text = if (hasSpace) raw.dropLast(1) else raw
-            if (text.isEmpty() && !hasSpace) return@mapIndexedNotNull null
+            if (raw.isEmpty()) return@forEachIndexed
+            if (raw.first().isWhitespace() && out.isNotEmpty()) {
+                out[out.lastIndex] = out.last().copy(hasTrailingSpace = true)
+            }
+            val text = raw.trim()
+            if (text.isEmpty()) return@forEachIndexed
+            val hasSpace = raw.last().isWhitespace()
             val end =
                 timestampMatches
                     .getOrNull(index + 1)
                     ?.groupValues
                     ?.get(1)
                     ?.let { MlxParser.tsToMs(it) } ?: nextStartMs?.takeIf { it > start } ?: (start + 500L)
-            MlxWord(text, start, end, hasSpace)
+            out += MlxWord(text, start, end, hasSpace)
         }
+        return out
     }
-    return paxsenixPackedWordRegex
-        .findAll(content)
-        .mapNotNull { match ->
-            val text = match.groupValues[1]
-            val start = (match.groupValues[2].toDoubleOrNull()?.times(1000))?.toLong() ?: return@mapNotNull null
-            val end = (match.groupValues[3].toDoubleOrNull()?.times(1000))?.toLong() ?: return@mapNotNull null
-            val hasSpace = text.endsWith(' ')
-            MlxWord(if (hasSpace) text.dropLast(1) else text, start, end, hasSpace)
-        }.toList()
+    val packedMatches = paxsenixPackedWordRegex.findAll(content).toList()
+    val out = mutableListOf<MlxWord>()
+    packedMatches.forEach { match ->
+        val raw = match.groupValues[1]
+        val start = (match.groupValues[2].toDoubleOrNull()?.times(1000))?.toLong() ?: return@forEach
+        val end = (match.groupValues[3].toDoubleOrNull()?.times(1000))?.toLong() ?: return@forEach
+        if (raw.isBlank()) {
+            if (raw.isNotEmpty() && out.isNotEmpty()) {
+                out[out.lastIndex] = out.last().copy(hasTrailingSpace = true)
+            }
+            return@forEach
+        }
+        if (raw.first().isWhitespace() && out.isNotEmpty()) {
+            out[out.lastIndex] = out.last().copy(hasTrailingSpace = true)
+        }
+        val text = raw.trim()
+        out += MlxWord(text, start, end, raw.last().isWhitespace())
+    }
+    return out
 }
 
 private fun stripWordMarkers(content: String): String =

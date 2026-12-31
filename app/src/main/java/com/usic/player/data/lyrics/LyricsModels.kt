@@ -141,7 +141,7 @@ internal fun ParsedDocument.toLyricLines(durationMs: Long): ConvertedLyrics {
                         ?: leadWords.maxOfOrNull { it.endMs }?.takeIf { it > start }
                         ?: nextStart?.takeIf { it > start }
                         ?: (start + 4_000L)
-                    val words = buildUiWords(leadWords)
+                    val words = buildUiWords(leadWords, line.text)
                     val text = line.text.ifBlank { words.joinToString(" ") { it.text } }
                     result += LyricLine(start.coerceAtLeast(0L), max(start + 1L, end), text, words)
                 } else {
@@ -193,20 +193,20 @@ internal fun ParsedDocument.toLyricLines(durationMs: Long): ConvertedLyrics {
     }
 }
 
-private fun buildUiWords(words: List<ParsedWord>): List<LyricWord> {
-    val clean = words.filter { it.text.isNotBlank() || it.text.isNotEmpty() }
-    if (clean.isEmpty()) return emptyList()
+internal fun buildUiWords(
+    words: List<ParsedWord>,
+    lineText: String = "",
+): List<LyricWord> {
+    if (words.isEmpty()) return emptyList()
     val result = mutableListOf<LyricWord>()
-    var group = mutableListOf<ParsedWord>()
+    var group = mutableListOf<LyricWord>()
 
     fun emit() {
         if (group.isEmpty()) return
-        val chunks = group.map { word ->
-            val start = word.startMs.coerceAtLeast(0L)
-            val end = word.endMs.coerceAtLeast(start)
-            // Parsers carry trailing whitespace as a flag, but tolerate providers that also put it in text.
-            LyricWord(text = word.text.trimEnd(), startMs = start, endMs = end)
-        }.filter { it.text.isNotEmpty() }
+        val chunks = group.mapNotNull { w ->
+            val cleanText = w.text.trim()
+            if (cleanText.isEmpty()) null else w.copy(text = cleanText)
+        }
         group = mutableListOf()
         if (chunks.isEmpty()) return
         val text = chunks.joinToString("") { it.text }.trim()
@@ -221,12 +221,74 @@ private fun buildUiWords(words: List<ParsedWord>): List<LyricWord> {
         )
     }
 
-    clean.forEach { word ->
-        group += word
-        if (word.hasTrailingSpace || word.text.endsWith(' ')) emit()
+    val hasLineSpaces = lineText.any { it.isWhitespace() }
+    var cursor = 0
+
+    for (rawWord in words) {
+        val rawText = rawWord.text
+        val trimmed = rawText.trim()
+        // A whitespace-only token acts as an explicit boundary between surrounding words.
+        if (trimmed.isEmpty()) {
+            if (rawWord.hasTrailingSpace || rawText.any { it.isWhitespace() }) {
+                emit()
+            }
+            continue
+        }
+
+        // If this token starts with whitespace, flush whatever preceded it before starting a new word.
+        if (rawText.first().isWhitespace() && group.isNotEmpty()) {
+            emit()
+        }
+
+        var alignedTrailingSpace = false
+        if (hasLineSpaces) {
+            val matchIdx = lineText.indexOf(trimmed, cursor)
+            if (matchIdx >= 0 && matchIdx - cursor <= 24) {
+                val gap = lineText.substring(cursor, matchIdx)
+                if (gap.all { it.isWhitespace() || !it.isLetterOrDigit() }) {
+                    if (gap.any { it.isWhitespace() } && group.isNotEmpty()) {
+                        emit()
+                    }
+                    cursor = matchIdx + trimmed.length
+                    alignedTrailingSpace = lineText.getOrNull(cursor)?.isWhitespace() == true
+                }
+            }
+        }
+
+        val start = rawWord.startMs.coerceAtLeast(0L)
+        val end = rawWord.endMs.coerceAtLeast(start)
+        group += LyricWord(text = trimmed, startMs = start, endMs = end)
+
+        val explicitTrailingSpace = rawWord.hasTrailingSpace || rawText.last().isWhitespace()
+        if (explicitTrailingSpace || alignedTrailingSpace) {
+            emit()
+        }
     }
     emit()
     return result
+}
+
+internal fun LyricLine.withSanitizedWords(): LyricLine {
+    if (words.isEmpty()) return this
+    val cleanedText = text.trim()
+    val hasTextSpaces = cleanedText.any { it.isWhitespace() }
+    if (words.size == 1 && hasTextSpaces) {
+        val single = words.single()
+        val splitSyllables =
+            if (single.syllables.size > 1) {
+                splitByLineText(cleanedText, single.syllables)
+            } else {
+                emptyList()
+            }
+        if (splitSyllables.size > 1 &&
+            splitSyllables.joinToString("") { it.text }.replace(WHITESPACE_REGEX, "") ==
+            cleanedText.replace(WHITESPACE_REGEX, "")
+        ) {
+            return copy(words = splitSyllables)
+        }
+        return copy(words = LyricTiming.estimate(cleanedText, startMs, endMs))
+    }
+    return copy(words = words.mapNotNull { w -> w.text.trim().takeIf { it.isNotEmpty() }?.let { w.copy(text = it) } })
 }
 
 internal fun ParsedDocument.withProvider(
