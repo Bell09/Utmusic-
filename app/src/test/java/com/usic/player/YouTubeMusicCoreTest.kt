@@ -145,6 +145,28 @@ class YouTubeMusicCoreTest {
     }
 
     @Test
+    fun parsePlayerStreamFallsBackToValidatedHlsManifest() {
+        val hlsJson = """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "videoDetails": {"lengthSeconds": "195"},
+              "streamingData": {
+                "adaptiveFormats": [
+                  {"mimeType": "audio/mp4", "signatureCipher": "s=abc&url=https://rr1.googlevideo.com/x"}
+                ],
+                "hlsManifestUrl": "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1900000000/playlist/index.m3u8"
+              }
+            }
+        """.trimIndent()
+        val res = InnerTubeParser.parsePlayerStream("vid1", hlsJson, "IOS")
+        assertTrue(res is StreamResolutionResult.Success)
+        val stream = (res as StreamResolutionResult.Success).stream
+        assertEquals(com.usic.player.data.ytm.StreamTransport.HLS, stream.transport)
+        assertEquals("application/x-mpegURL", stream.mimeType)
+        assertEquals(195_000L, stream.durationMs)
+    }
+
+    @Test
     fun parseAccountMenuExtractsProfile() {
         val raw = """
             {

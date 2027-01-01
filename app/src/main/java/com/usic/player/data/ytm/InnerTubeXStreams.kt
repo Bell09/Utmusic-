@@ -1,7 +1,11 @@
 package com.usic.player.data.ytm
 
 import android.content.Context
+import android.util.Log
 import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.InnerTubeLogEvent
+import com.metrolist.innertubex.InnerTubeLogLevel
+import com.metrolist.innertubex.InnerTubeLogger
 import com.metrolist.innertubex.TranscriptCue
 import com.metrolist.innertubex.bodyAsJsonObjectLimited
 import com.metrolist.innertubex.fetchCaptionText
@@ -20,14 +24,23 @@ import com.metrolist.innertubex.sabr.ExperimentalSabrApi
 import com.metrolist.innertubex.sabr.SabrAudioStream
 import com.metrolist.innertubex.sabr.SabrProtocolException
 import com.metrolist.innertubex.sabr.requireAllowedSabrUrl
+import com.usic.player.data.OfflineMode
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.compression.ContentEncoding
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import okhttp3.ConnectionPool
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Resolves playable audio through InnerTubeX (client fallback, player cipher handling,
@@ -39,26 +52,68 @@ class InnerTubeXStreams(
 ) {
     private val appContext = context.applicationContext
 
+    private val innerTubeLogger = InnerTubeLogger { event ->
+        if (event.level == InnerTubeLogLevel.WARN || event.level == InnerTubeLogLevel.ERROR) {
+            val safeMessage = redactUrlsAndSecrets(event.message)
+            val tag = "InnerTubeX:${event.tag.take(20)}"
+            if (event.level == InnerTubeLogLevel.ERROR) {
+                Log.e(tag, safeMessage)
+            } else {
+                Log.w(tag, safeMessage)
+            }
+        }
+    }
+
     // Shared by every SABR playback session; never create an HTTP client per stream open.
+    // ContentNegotiation & ContentEncoding must be installed here because InnerTube's
+    // authenticatedPostClient derives directly from this HttpClient via .config { ... }.
     internal val httpClient = HttpClient(OkHttp) {
+        expectSuccess = false
+        engine {
+            config {
+                retryOnConnectionFailure(true)
+                connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+                addInterceptor { chain ->
+                    if (OfflineMode.enabled) throw IOException("Offline mode is enabled")
+                    chain.proceed(chain.request())
+                }
+            }
+        }
+        install(ContentNegotiation) {
+            json(Json { ignoreUnknownKeys = true })
+        }
+        install(ContentEncoding) {
+            gzip()
+            deflate()
+        }
         install(HttpTimeout) {
             requestTimeoutMillis = 60_000
-            connectTimeoutMillis = 10_000
-            socketTimeoutMillis = 15_000
+            connectTimeoutMillis = 15_000
+            socketTimeoutMillis = 30_000
         }
     }
     private val tokenProvider = WebViewPoTokenProvider(appContext)
-    private val innerTube = InnerTube(httpClient = httpClient)
+    private val innerTube = InnerTube(
+        httpClient = httpClient,
+        logger = innerTubeLogger,
+    )
     private val configStore = RemotePlayerConfigStore(
         httpClient = httpClient,
         repository = PlayerConfigRepository.disabled(),
     )
     private val cipher = YouTubeCipherService(httpClient, configStore)
     private val extractor = InnerTubeExtractor(
-        configParser = YtConfigParserImpl(httpClient, innerTube, configStore, cipherService = cipher),
+        configParser = YtConfigParserImpl(
+            httpClient = httpClient,
+            innerTube = innerTube,
+            remotePlayerConfigStore = configStore,
+            logger = innerTubeLogger,
+            cipherService = cipher,
+        ),
         cipherService = cipher,
         innerTube = innerTube,
         tokenProvider = tokenProvider,
+        logger = innerTubeLogger,
     )
 
     private var appliedSession: SanitizedSession? = null
@@ -141,6 +196,9 @@ class InnerTubeXStreams(
         videoId: String,
         audioQuality: AudioQuality = AudioQuality.HIGH,
     ): StreamResolutionResult = withContext(Dispatchers.IO) {
+        if (OfflineMode.enabled) {
+            return@withContext failure("OFFLINE", "Offline mode is enabled.", retryable = false)
+        }
         try {
             syncSession()
             val stream = extractor.extract(
@@ -204,6 +262,21 @@ class InnerTubeXStreams(
         } catch (e: CancellationException) {
             throw e
         } catch (e: StreamResolveException) {
+            val rootCause = e.cause
+            val attemptSummary = e.diagnostics?.attempts
+                ?.joinToString(", ") { "${it.clientName}:${redactUrlsAndSecrets(it.outcome)}" }
+                .orEmpty()
+            Log.w(
+                TAG,
+                "Stream resolve failed reason=${e.reason.name} cause=${rootCause?.javaClass?.simpleName ?: "none"} attempts=[$attemptSummary]",
+            )
+            if (e.reason == StreamResolveException.Reason.NETWORK && rootCause != null && !isNetworkThrowable(rootCause)) {
+                return@withContext failure(
+                    reason = "EXTRACTION_ERROR",
+                    message = "Couldn't load this song from YouTube Music.",
+                    retryable = true,
+                )
+            }
             val retryable =
                 when (e.reason) {
                     StreamResolveException.Reason.NETWORK,
@@ -214,9 +287,11 @@ class InnerTubeXStreams(
                 }
             failure(e.reason.name, userMessageFor(e.reason), retryable = retryable)
         } catch (e: SabrProtocolException) {
+            Log.w(TAG, "SABR protocol failure kind=${e.kind}")
             failure("UNSAFE_STREAM_URL", "YouTube didn't return a playable stream for this song.", retryable = false)
         } catch (e: Exception) {
             // Only the type is kept: messages can contain signed URLs.
+            Log.w(TAG, "Unexpected stream resolve failure type=${e.javaClass.simpleName}")
             failure(e.javaClass.simpleName, "Couldn't load this song from YouTube Music.", retryable = true)
         }
     }
@@ -272,8 +347,26 @@ class InnerTubeXStreams(
     )
 
     companion object {
+        private const val TAG = "InnerTubeXStreams"
         private const val DEFAULT_BITRATE_BPS = 128_000
         private const val MAX_LYRICS_JSON_BYTES = 4 * 1024 * 1024
+        private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+
+        internal fun redactUrlsAndSecrets(raw: String): String =
+            URL_REGEX.replace(raw, "[url]").take(240)
+
+        internal fun isNetworkThrowable(error: Throwable?): Boolean {
+            var current: Throwable? = error
+            var depth = 0
+            while (current != null && depth < 6) {
+                if (current is IOException || current is HttpRequestTimeoutException) {
+                    return true
+                }
+                current = current.cause
+                depth++
+            }
+            return false
+        }
 
         internal val HINTS =
             ContentHints(wantVideo = false).withStreamCapabilities(

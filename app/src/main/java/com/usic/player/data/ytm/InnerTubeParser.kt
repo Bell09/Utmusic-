@@ -268,6 +268,26 @@ object InnerTubeParser {
                 )
             }
 
+            // Fall back to HLS manifest URL (commonly returned by IOS client) when direct audio URLs are unavailable.
+            val hlsUrl = streamingData["hlsManifestUrl"].str()
+            if (!hlsUrl.isNullOrBlank() && YouTubeCookieUtils.isValidStreamUrl(hlsUrl)) {
+                val durMs = root["videoDetails"].obj()?.get("lengthSeconds").str()?.toLongOrNull()?.times(1000L) ?: 0L
+                val expiresAtMs = YouTubeCookieUtils.extractStreamExpiryMs(hlsUrl)
+                return StreamResolutionResult.Success(
+                    ResolvedStream(
+                        videoId = videoId,
+                        audioUrl = hlsUrl,
+                        mimeType = "application/x-mpegURL",
+                        bitrateBps = 128_000,
+                        durationMs = durMs,
+                        expiresAtMs = expiresAtMs,
+                        clientUsed = clientUsed,
+                        qualityLabel = "YTM HLS",
+                        transport = StreamTransport.HLS,
+                    ),
+                )
+            }
+
             if (sawCipheredAudio) {
                 return StreamResolutionResult.Error(
                     reason = "CIPHERED_STREAM_ONLY",

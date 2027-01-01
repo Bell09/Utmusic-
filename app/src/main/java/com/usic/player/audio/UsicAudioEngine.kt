@@ -809,9 +809,15 @@ class UsicAudioEngine(context: Context) {
         val needsCustomDataSource =
             isHttp && (requestHeaders.isNotEmpty() || rangeChunkBytes != null || transport == StreamTransport.HLS)
         if (needsCustomDataSource) {
+            val resolvedUserAgent = requestHeaders.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?: "UtmusicAndroid/1.0"
+            val filteredHeaders = requestHeaders.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(requestHeaders["User-Agent"] ?: "UtmusicAndroid/1.0")
-                .setDefaultRequestProperties(requestHeaders)
+                .setUserAgent(resolvedUserAgent)
+                .setDefaultRequestProperties(filteredHeaders)
                 .setConnectTimeoutMs(12_000)
                 .setReadTimeoutMs(18_000)
                 .setAllowCrossProtocolRedirects(true)

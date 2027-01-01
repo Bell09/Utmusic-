@@ -177,4 +177,20 @@ class StreamResolutionSupportTest {
         ranges.addMergedRange(LongRange.EMPTY)
         assertEquals(listOf(10L..39L, 45L..59L), ranges)
     }
+
+    @Test
+    fun classifiesNetworkThrowablesAndRedactsUrls() {
+        assertTrue(InnerTubeXStreams.isNetworkThrowable(java.io.IOException("reset")))
+        assertTrue(InnerTubeXStreams.isNetworkThrowable(java.net.SocketTimeoutException("timeout")))
+        assertTrue(InnerTubeXStreams.isNetworkThrowable(RuntimeException("wrapped", java.io.IOException("offline"))))
+        assertFalse(InnerTubeXStreams.isNetworkThrowable(IllegalStateException("missing content negotiation")))
+        assertFalse(InnerTubeXStreams.isNetworkThrowable(null))
+
+        val redacted = InnerTubeXStreams.redactUrlsAndSecrets(
+            "failed fetching https://rr1---sn.googlevideo.com/videoplayback?sig=secret&expire=123 timeout",
+        )
+        assertFalse(redacted.contains("googlevideo"))
+        assertFalse(redacted.contains("secret"))
+        assertTrue(redacted.contains("[url]"))
+    }
 }
