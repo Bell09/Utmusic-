@@ -101,6 +101,7 @@ data class LyricLine(
     val endMs: Long,
     val text: String,
     val words: List<LyricWord> = emptyList(),
+    val backgroundText: String? = null,
 )
 
 @Serializable
@@ -231,6 +232,11 @@ data class AppSettingsState(
     val lyricsKeepScreenOn: Boolean = false,
     val lyricsRomanize: Boolean = false,
     val lyricsTranslationLanguage: String = "",
+    val lyricsTextPosition: String = "CENTER",
+    val lyricsClickToSeek: Boolean = true,
+    val lyricsProgressiveBlur: Boolean = false,
+    val lyricsShowTranslations: Boolean = true,
+    val lyricsShowBackgroundLines: Boolean = false,
     val exploreCountryCode: String = "ZZ",
 )
 

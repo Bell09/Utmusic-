@@ -22,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -191,6 +192,10 @@ private const val SUPPRESS_TAIL_MS = 250L
 private const val DEFAULT_FLIP_DURATION_MS = 400L
 private const val MIN_FLIP_DISTANCE_PX = 0.5f
 private const val SCROLL_DELAY_INCREMENT_RATIO = 0.1f
+private const val SHIFT_RING = 32
+private const val LYRICS_FORCED_SCROLL_MS = 500L
+private const val MAX_PRE_CENTER_STAGGER_LINES = 6
+private const val FORCED_LEAD_VIEWPORT_RATIO = 0.35f
 
 /** Step counter used by [LyricsScrollStagger]. */
 class LyricsScrollStagger(
@@ -232,6 +237,8 @@ class LyricsItemFlip {
     var lastIndex = 0
     var stagedOffset by mutableFloatStateOf(0f)
     var seenResetSeq = 0L
+    var seenShiftSeq = 0L
+    var lastHeightPx = Float.NaN
     private var layers by mutableStateOf<List<FlipLayer>>(emptyList())
 
     private class FlipLayer(
@@ -302,6 +309,10 @@ class LyricsScrollShifter {
     private var lastZeta = 0.78f
     private var resetSeq by mutableLongStateOf(0L)
     private val stagedFlips = LinkedHashSet<LyricsItemFlip>()
+    private val shiftIndex = IntArray(SHIFT_RING) { -1 }
+    private val shiftDelta = FloatArray(SHIFT_RING)
+    private val shiftSeqAt = LongArray(SHIFT_RING)
+    private var shiftSeq = 0L
 
     /** When true, flips snap (no animation). Synced from [rememberLyricsScrollFlip]. */
     var reducedMotion: Boolean = false
@@ -406,17 +417,52 @@ class LyricsScrollShifter {
                 lyPlusSpringFor(stagger.durationMs, stagger.zeta).totalMs
     }
 
+    fun recordLayoutShift(index: Int, flip: LyricsItemFlip, heightPx: Float) {
+        val prev = flip.lastHeightPx
+        flip.lastHeightPx = heightPx
+        if (prev.isNaN()) return
+        val delta = heightPx - prev
+        if (abs(delta) < MIN_FLIP_DISTANCE_PX) return
+        shiftSeq++
+        val slot = (shiftSeq % SHIFT_RING).toInt()
+        shiftIndex[slot] = index
+        shiftDelta[slot] = delta
+        shiftSeqAt[slot] = shiftSeq
+    }
+
+    private fun consumeLayoutShift(index: Int, seenSeq: Long): Float {
+        var sum = 0f
+        for (slot in 0 until SHIFT_RING) {
+            if (shiftSeqAt[slot] > seenSeq && shiftIndex[slot] in 0 until index) {
+                sum += shiftDelta[slot]
+            }
+        }
+        return sum
+    }
+
     fun onPlacedWhileScrolling(
         flip: LyricsItemFlip,
         index: Int,
         top: Float,
+        heightPx: Float,
     ) {
+        val shift = consumeLayoutShift(index, flip.seenShiftSeq)
+        flip.seenShiftSeq = shiftSeq
         flip.lastTop = top
         flip.lastIndex = index
         flip.seenResetSeq = resetSeq
         if (flip.stagedOffset != 0f) {
             flip.stagedOffset = 0f
             stagedFlips.remove(flip)
+        }
+        val sc = scope ?: return
+        if (!reducedMotion && abs(shift) >= MIN_FLIP_DISTANCE_PX && !isStaging) {
+            flip.add(
+                scope = sc,
+                offset = -shift,
+                delayMs = 0f,
+                spring = lyPlusSpringFor(lastDurationMs, lastZeta),
+            )
         }
     }
 
@@ -437,9 +483,12 @@ class LyricsScrollShifter {
         index: Int,
         top: Float,
         enabled: Boolean,
+        heightPx: Float,
     ) {
         val now = nowMs()
         flip.seenResetSeq = resetSeq
+        flip.seenShiftSeq = shiftSeq
+        flip.lastHeightPx = heightPx
         flip.lastIndex = index
         if (!enabled || reducedMotion || now < suppressedUntilMs) {
             stagedFlips.remove(flip)
@@ -516,10 +565,12 @@ fun Modifier.lyricsScrollFlipItem(
     return this
         .onPlaced { coords ->
             val top = coords.positionInParent().y
+            val heightPx = coords.size.height.toFloat()
             if (currentAutoScroll) {
-                shifter.onPlaced(flip, currentIndex, top, enabled = true)
+                shifter.onPlaced(flip, currentIndex, top, enabled = true, heightPx = heightPx)
             } else {
-                shifter.onPlacedWhileScrolling(flip, currentIndex, top)
+                shifter.recordLayoutShift(currentIndex, flip, heightPx)
+                shifter.onPlacedWhileScrolling(flip, currentIndex, top, heightPx)
             }
         }
         .graphicsLayer {
@@ -610,12 +661,32 @@ fun LyricsAutoScrollEffect(
             if (centeredIndex == Int.MIN_VALUE) listState.firstVisibleItemIndex else centeredIndex
         val distance = abs(activeIndex - reference)
 
-        if (needsInitialSnap || distance > 5) {
+        if (needsInitialSnap) {
             val offset = -(viewportH * anchor).roundToInt()
-            shifter.suppress(300L)
+            shifter.suppress(0L)
             listState.scrollToItem(index = activeIndex, scrollOffset = offset)
             centeredIndex = activeIndex
             needsInitialSnap = false
+        } else if (distance > 5) {
+            val delta = listState.targetScrollDelta(activeIndex, anchor)
+            if (reduced || delta == null || abs(delta) <= 0.5f) {
+                val offset = -(viewportH * anchor).roundToInt()
+                shifter.suppress(0L)
+                listState.scrollToItem(index = activeIndex, scrollOffset = offset)
+            } else {
+                val direction = if (delta >= 0f) 1f else -1f
+                val leadPx = direction * viewportH * FORCED_LEAD_VIEWPORT_RATIO
+                listState.scrollBy(delta - leadPx)
+                shifter.suppress(LYRICS_FORCED_SCROLL_MS)
+                listState.animateScrollBy(
+                    value = leadPx,
+                    animationSpec = tween(
+                        durationMillis = LYRICS_FORCED_SCROLL_MS.toInt(),
+                        easing = LyPlusScrollEasing,
+                    ),
+                )
+            }
+            centeredIndex = activeIndex
         } else if (centeredIndex != activeIndex) {
             val delta = listState.targetScrollDelta(activeIndex, anchor)
             if (delta != null && abs(delta) > 0.5f) {
@@ -626,12 +697,21 @@ fun LyricsAutoScrollEffect(
                     val scrollingDown =
                         activeIndex > centeredIndex ||
                             (centeredIndex == Int.MIN_VALUE && delta > 0f)
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                    val firstVisible = visible.firstOrNull()?.index ?: activeIndex
+                    val lastVisible = visible.lastOrNull()?.index ?: activeIndex
+                    val boundedFirst =
+                        maxOf(firstVisible, activeIndex - MAX_PRE_CENTER_STAGGER_LINES)
+                    val boundedLast =
+                        minOf(lastVisible, activeIndex + MAX_PRE_CENTER_STAGGER_LINES)
+                    val staggerReference =
+                        if (scrollingDown) boundedFirst else boundedLast
                     val dur = durationFor(distance)
                     val zeta = if (abs(delta) > viewportH * 0.5f) 0.85f else 0.78f
                     val stagger = LyricsScrollStagger(
                         scrollingDown = scrollingDown,
-                        referenceIndex = activeIndex,
-                        staggerAfterIndex = activeIndex,
+                        referenceIndex = staggerReference,
+                        staggerAfterIndex = boundedFirst,
                         durationMs = dur.toLong(),
                         delayIncrementMs = dur * SCROLL_DELAY_INCREMENT_RATIO,
                         linesBefore = linesBefore,
@@ -662,10 +742,16 @@ fun LyricsAutoScrollEffect(
             if (position > lyrics[next].endMs + 500L) break
             val delta = listState.targetScrollDelta(next, anchor)
             if (delta != null && abs(delta) > 0.5f) {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val firstVisible = visible.firstOrNull()?.index ?: next
+                val lastVisible = visible.lastOrNull()?.index ?: next
+                val boundedFirst = maxOf(firstVisible, next - MAX_PRE_CENTER_STAGGER_LINES)
+                val boundedLast = minOf(lastVisible, next + MAX_PRE_CENTER_STAGGER_LINES)
+                val scrollingDown = next > centeredIndex
                 val stagger = LyricsScrollStagger(
-                    scrollingDown = delta >= 0f,
-                    referenceIndex = next,
-                    staggerAfterIndex = next,
+                    scrollingDown = scrollingDown,
+                    referenceIndex = if (scrollingDown) boundedFirst else boundedLast,
+                    staggerAfterIndex = boundedFirst,
                     durationMs = dur.toLong(),
                     delayIncrementMs = dur * SCROLL_DELAY_INCREMENT_RATIO,
                     linesBefore = linesBefore,

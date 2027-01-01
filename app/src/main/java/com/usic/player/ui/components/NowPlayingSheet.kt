@@ -365,25 +365,16 @@ fun NowPlayingSheet(
     val progress = (effectivePosMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
     val isTrackLoadingAtStart = uiState.isBuffering && uiState.positionMs == 0L
 
-    // Display-rate interpolated playback clock anchored to ExoPlayer's position for smooth
-    // 60-120fps word-by-word lyric sweeps without drifting ahead during stalls or buffering.
-    var smoothPosMs by remember(track.id) { mutableLongStateOf(uiState.positionMs) }
-    LaunchedEffect(track.id, uiState.positionMs, uiState.isPlaying, uiState.isBuffering, uiState.activeFx.speed) {
-        val anchorPos = uiState.positionMs
-        smoothPosMs = anchorPos
-        if (uiState.isPlaying && !uiState.isBuffering) {
-            val anchorFrameMs = withFrameMillis { it }
-            val speed = uiState.activeFx.speed.coerceIn(0.2f, 2.0f)
-            while (true) {
-                val frameMs = withFrameMillis { it }
-                val elapsed = ((frameMs - anchorFrameMs) * speed).toLong().coerceIn(0L, 180L)
-                smoothPosMs = (anchorPos + elapsed).coerceAtMost(durMs)
-            }
-        }
-    }
-
-    val leadMs = if (uiState.isPlaying && !uiState.isBuffering) LYRIC_LEAD_MS else 0L
-    val syncedPosMs = if (isTrackLoadingAtStart) -1L else smoothPosMs + uiState.lyricOffsetMs + leadMs
+    val smoothedPosMs = rememberLyricsSmoothedPosition(
+        rawPositionMs = uiState.positionMs,
+        isPlaying = uiState.isPlaying,
+        isBuffering = uiState.isBuffering,
+        speed = uiState.activeFx.speed,
+        durationMs = durMs,
+        offsetMs = uiState.lyricOffsetMs,
+        leadMs = LYRIC_LEAD_MS,
+    )
+    val syncedPosMs = if (isTrackLoadingAtStart) -1L else smoothedPosMs
 
     val activeLyricIndex = remember(uiState.lyrics, syncedPosMs, isTrackLoadingAtStart) {
         if (uiState.lyrics.isEmpty() || isTrackLoadingAtStart) -1
@@ -1307,6 +1298,7 @@ fun NowPlayingSheet(
                                             fontSizeSp = (15.5f * (settings.lyricsTextSizeSp / LYRICS_TEXT_SIZE_DEFAULT_SP))
                                                 .coerceIn(13f, 20f),
                                             lineSpacing = settings.lyricsLineSpacing,
+                                            showBackgroundLines = settings.lyricsShowBackgroundLines,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(Color.Transparent)
@@ -1729,6 +1721,21 @@ fun NowPlayingSheet(
                             onSetLineSpacing = { z ->
                                 onUpdateSettings { s -> s.copy(lyricsLineSpacing = z) }
                             },
+                            textPosition = settings.lyricsTextPosition,
+                            clickToSeek = settings.lyricsClickToSeek,
+                            progressiveBlur = settings.lyricsProgressiveBlur,
+                            showTranslations = settings.lyricsShowTranslations,
+                            backgroundLines = settings.lyricsShowBackgroundLines,
+                            translationLanguage = settings.lyricsTranslationLanguage,
+                            onSetTextPosition = { v -> onUpdateSettings { it.copy(lyricsTextPosition = v) } },
+                            onSetClickToSeek = { v -> onUpdateSettings { it.copy(lyricsClickToSeek = v) } },
+                            onSetProgressiveBlur = { v -> onUpdateSettings { it.copy(lyricsProgressiveBlur = v) } },
+                            onSetShowTranslations = { v -> onUpdateSettings { it.copy(lyricsShowTranslations = v) } },
+                            onSetBackgroundLines = { v -> onUpdateSettings { it.copy(lyricsShowBackgroundLines = v) } },
+                            onSelectTranslationLanguage = { code ->
+                                onUpdateSettings { it.copy(lyricsTranslationLanguage = code) }
+                            },
+                            onSaveLyrics = null,
                         )
                     }
 
@@ -2057,12 +2064,28 @@ private fun LyricsPane(
     lineSpacing: Float = 1.28f,
     onSetTextSizeSp: (Float) -> Unit = {},
     onSetLineSpacing: (Float) -> Unit = {},
+    textPosition: String = LYRICS_TEXT_POSITION_CENTER,
+    clickToSeek: Boolean = true,
+    progressiveBlur: Boolean = false,
+    showTranslations: Boolean = true,
+    backgroundLines: Boolean = false,
+    translationLanguage: String = "",
+    onSetTextPosition: (String) -> Unit = {},
+    onSetClickToSeek: (Boolean) -> Unit = {},
+    onSetProgressiveBlur: (Boolean) -> Unit = {},
+    onSetShowTranslations: (Boolean) -> Unit = {},
+    onSetBackgroundLines: (Boolean) -> Unit = {},
+    onSelectTranslationLanguage: (String) -> Unit = {},
+    onSaveLyrics: ((List<LyricLine>) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var autoScroll by remember(autoScrollDefault) { mutableStateOf(autoScrollDefault) }
     var showDisplayControls by remember { mutableStateOf(false) }
     var quoteStartIndex by remember(track.id) { mutableStateOf<Int?>(null) }
+    val selection = rememberLyricsSelectionState()
+    val context = LocalContext.current
+    var showEditor by remember(track.id) { mutableStateOf(false) }
     val reducedMotion = rememberLyricsReducedMotion()
     val scrollShifter = rememberLyricsScrollFlip(lyrics)
     var pinchZoom by remember { mutableStateOf(1f) }
@@ -2116,6 +2139,7 @@ private fun LyricsPane(
         enabled = autoScroll && !loading,
         shifter = scrollShifter,
         reducedMotion = reducedMotion,
+        anchorFraction = lyricsTextPositionAnchor(textPosition),
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -2387,6 +2411,38 @@ private fun LyricsPane(
                     onLineSpacingChange = onSetLineSpacing,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                 )
+                LyricsLayoutControls(
+                    textPosition = textPosition,
+                    clickToSeek = clickToSeek,
+                    progressiveBlur = progressiveBlur,
+                    showTranslations = showTranslations,
+                    showBackgroundLines = backgroundLines,
+                    accent = accent,
+                    onSelectTextPosition = onSetTextPosition,
+                    onToggleClickToSeek = onSetClickToSeek,
+                    onToggleProgressiveBlur = onSetProgressiveBlur,
+                    onToggleShowTranslations = onSetShowTranslations,
+                    onToggleBackgroundLines = onSetBackgroundLines,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                )
+                LyricsTranslationControl(
+                    currentLanguage = translationLanguage,
+                    showTranslations = showTranslations,
+                    accent = accent,
+                    onSelectLanguage = onSelectTranslationLanguage,
+                    onToggleShow = onSetShowTranslations,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                )
+                if (onSaveLyrics != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = { showEditor = true }) {
+                            Text("Edit lyrics", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
                 }
             }
 
@@ -2409,6 +2465,7 @@ private fun LyricsPane(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .lyricsProgressiveBlur(enabled = progressiveBlur && !loading)
                             .lyricsPinchZoom(
                                 enabled = !loading,
                                 onZoomDelta = { delta -> pinchZoom = (pinchZoom * delta).coerceIn(0.7f, 1.8f) },
@@ -2487,8 +2544,10 @@ private fun LyricsPane(
                         ) { idx, line ->
                             val isActive = idx == activeIndex
                             val dist = if (activeIndex >= 0) abs(idx - activeIndex) else 1
-                            val translated = translations.getOrNull(idx)?.trim()
-                                ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
+                            val translated = if (showTranslations) {
+                                translations.getOrNull(idx)?.trim()
+                                    ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
+                            } else null
                             val romanized = romanizations.getOrNull(idx)?.trim()
                                 ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) && it != translated }
                             val originX = when (alignment) {
@@ -2499,6 +2558,11 @@ private fun LyricsPane(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .background(
+                                        if (idx in selection.selected) accent.copy(alpha = 0.16f)
+                                        else Color.Transparent,
+                                        RoundedCornerShape(10.dp),
+                                    )
                                     .lyricsScrollFlipItem(
                                         shifter = scrollShifter,
                                         index = idx,
@@ -2513,11 +2577,16 @@ private fun LyricsPane(
                                     .clip(RoundedCornerShape(10.dp))
                                     .combinedClickable(
                                         onClick = {
-                                            onSeekFraction((line.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f))
-                                            autoScroll = true
+                                            if (clickToSeek) {
+                                                onSeekFraction(
+                                                    (line.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                                                )
+                                                autoScroll = true
+                                            }
                                         },
                                         onLongClick = {
-                                            quoteStartIndex = idx
+                                            if (selection.isActive) selection.toggle(idx)
+                                            else selection.enter(idx)
                                         },
                                     )
                                     .padding(vertical = 4.dp),
@@ -2551,7 +2620,7 @@ private fun LyricsPane(
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         if (isActive) {
-                                            AnimatedWordLyrics(
+                                            AnimatedGlyphLyrics(
                                                 line = line,
                                                 positionMs = syncedPosMs,
                                                 accent = accent,
@@ -2560,6 +2629,7 @@ private fun LyricsPane(
                                                 style = wordStyle,
                                                 maxLines = LYRICS_AUTOSIZE_MAX_LINES,
                                                 lineHeightMultiplier = clampedLineSpacing,
+                                                backgroundText = if (backgroundLines) line.backgroundText else null,
                                             )
                                         } else {
                                             Text(
@@ -2648,6 +2718,28 @@ private fun LyricsPane(
                 Text("Re-sync", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
+        if (selection.isActive) {
+            LyricsSelectionBar(
+                count = selection.selected.size,
+                accent = accent,
+                onCopy = { copyLyricsToClipboard(context, selection.selectedText(lyrics)) },
+                onShare = { shareLyricsText(context, selection.selectedText(lyrics)) },
+                onClose = { selection.clear() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 72.dp),
+            )
+        }
+        if (showEditor && onSaveLyrics != null) {
+            LyricsEditorDialog(
+                lyrics = lyrics,
+                onDismiss = { showEditor = false },
+                onSave = { edited ->
+                    onSaveLyrics(edited)
+                    showEditor = false
+                },
+            )
+        }
         if (quoteStartIndex != null && lyrics.isNotEmpty()) {
             LyricQuoteShareDialog(
                 track = track,
@@ -2672,6 +2764,7 @@ private fun InlinePopUpLyricBar(
     wordStyle: LyricsAnimationStyle = LyricsAnimationStyle.APPLE,
     fontSizeSp: Float = 15.5f,
     lineSpacing: Float = 1.28f,
+    showBackgroundLines: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val isInstrumentalBreak = activeIndex in lyrics.indices &&
@@ -2809,6 +2902,7 @@ private fun InlinePopUpLyricBar(
                         style = wordStyle,
                         fontSize = fontSizeSp,
                         lineSpacing = lineSpacing,
+                        backgroundText = if (showBackgroundLines) line.backgroundText else null,
                     )
                 }
                 else -> {
@@ -2844,13 +2938,14 @@ private fun PopUpLyricLineRow(
     style: LyricsAnimationStyle,
     fontSize: Float,
     lineSpacing: Float,
+    backgroundText: String? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
     ) {
-        AnimatedWordLyrics(
+        AnimatedGlyphLyrics(
             line = line,
             positionMs = positionMs,
             accent = accent,
@@ -2860,6 +2955,7 @@ private fun PopUpLyricLineRow(
             maxLines = 2,
             lineHeightMultiplier = lineSpacing,
             fillWidth = false,
+            backgroundText = backgroundText,
             modifier = Modifier.weight(1f, fill = false),
         )
         Spacer(Modifier.width(6.dp))

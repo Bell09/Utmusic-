@@ -162,6 +162,7 @@ fun InlineSyncedLyricsPanel(
         enabled = autoScroll && !loading,
         shifter = scrollShifter,
         reducedMotion = reducedMotion,
+        anchorFraction = lyricsTextPositionAnchor(settings.lyricsTextPosition),
     )
 
     val alignment = settings.lyricsAlignment
@@ -434,6 +435,31 @@ fun InlineSyncedLyricsPanel(
                     onLineSpacingChange = { sp -> onUpdateSettings { it.copy(lyricsLineSpacing = sp) } },
                 )
 
+                LyricsLayoutControls(
+                    textPosition = settings.lyricsTextPosition,
+                    clickToSeek = settings.lyricsClickToSeek,
+                    progressiveBlur = settings.lyricsProgressiveBlur,
+                    showTranslations = settings.lyricsShowTranslations,
+                    showBackgroundLines = settings.lyricsShowBackgroundLines,
+                    accent = accent,
+                    onSelectTextPosition = { v -> onUpdateSettings { it.copy(lyricsTextPosition = v) } },
+                    onToggleClickToSeek = { v -> onUpdateSettings { it.copy(lyricsClickToSeek = v) } },
+                    onToggleProgressiveBlur = { v -> onUpdateSettings { it.copy(lyricsProgressiveBlur = v) } },
+                    onToggleShowTranslations = { v -> onUpdateSettings { it.copy(lyricsShowTranslations = v) } },
+                    onToggleBackgroundLines = { v -> onUpdateSettings { it.copy(lyricsShowBackgroundLines = v) } },
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+                LyricsTranslationControl(
+                    currentLanguage = settings.lyricsTranslationLanguage,
+                    showTranslations = settings.lyricsShowTranslations,
+                    accent = accent,
+                    onSelectLanguage = { code ->
+                        onUpdateSettings { it.copy(lyricsTranslationLanguage = code) }
+                    },
+                    onToggleShow = { v -> onUpdateSettings { it.copy(lyricsShowTranslations = v) } },
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -549,6 +575,7 @@ fun InlineSyncedLyricsPanel(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .lyricsProgressiveBlur(enabled = settings.lyricsProgressiveBlur && !loading)
                             .lyricsPinchZoom(
                                 enabled = !loading,
                                 onZoomDelta = { delta -> pinchZoom = (pinchZoom * delta).coerceIn(0.7f, 1.8f) },
@@ -594,8 +621,10 @@ fun InlineSyncedLyricsPanel(
                         ) { idx, line ->
                             val isActive = idx == activeIndex
                             val dist = if (activeIndex >= 0) abs(idx - activeIndex) else idx + 1
-                            val translated = translations.getOrNull(idx)?.trim()
-                                ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
+                            val translated = if (settings.lyricsShowTranslations) {
+                                translations.getOrNull(idx)?.trim()
+                                    ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
+                            } else null
                             val romanized = romanizations.getOrNull(idx)?.trim()
                                 ?.takeIf {
                                     it.isNotEmpty() &&
@@ -618,10 +647,16 @@ fun InlineSyncedLyricsPanel(
                                         label = "il_line_$idx",
                                     )
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onSeekFraction((line.startMs.toFloat() / safeDurMs.toFloat()).coerceIn(0f, 1f))
-                                        autoScroll = true
-                                    }
+                                    .then(
+                                        if (settings.lyricsClickToSeek) {
+                                            Modifier.clickable {
+                                                onSeekFraction(
+                                                    (line.startMs.toFloat() / safeDurMs.toFloat()).coerceIn(0f, 1f),
+                                                )
+                                                autoScroll = true
+                                            }
+                                        } else Modifier,
+                                    )
                                     .padding(vertical = 3.dp)
                                     .testTag("inline_lyrics_line_$idx"),
                                 contentAlignment = boxAlign,
@@ -656,7 +691,7 @@ fun InlineSyncedLyricsPanel(
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         if (isActive) {
-                                            AnimatedWordLyrics(
+                                            AnimatedGlyphLyrics(
                                                 line = line,
                                                 positionMs = syncedPosMs,
                                                 accent = accent,
@@ -665,6 +700,9 @@ fun InlineSyncedLyricsPanel(
                                                 style = wordStyle,
                                                 maxLines = LYRICS_AUTOSIZE_MAX_LINES,
                                                 lineHeightMultiplier = lineSpacing,
+                                                backgroundText = if (settings.lyricsShowBackgroundLines) {
+                                                    line.backgroundText
+                                                } else null,
                                             )
                                         } else {
                                             Text(
