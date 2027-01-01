@@ -1017,7 +1017,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                showNotice("Synced YouTube Music library (${data.likedSongs.size} liked, ${data.playlists.size} playlists).")
             }
         }
     }
