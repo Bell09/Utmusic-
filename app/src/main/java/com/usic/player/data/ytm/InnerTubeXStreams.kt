@@ -42,6 +42,7 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -142,6 +143,7 @@ class InnerTubeXStreams(
     @Synchronized
     private fun syncSession() {
         val safe = YouTubeCookieUtils.sanitizeSessionCredentials(credentialsProvider())
+        PlaybackSessionFingerprint.update(safe)
         if (sessionInitialized && safe == appliedSession) return
         innerTube.cookie = safe?.cookieHeader
         innerTube.visitorData = safe?.visitorData
@@ -267,12 +269,10 @@ class InnerTubeXStreams(
                 .flatMap { listOf(it, it.substringBefore("__")) }
                 .filter { it.isNotBlank() }
                 .toSet()
-            val stream = extractor.extract(
-                videoId,
-                HINTS,
-                normalizedExcluded,
-                audioQuality,
-                generateClientPlaybackNonce(),
+            val stream = extractWithResilientFallback(
+                videoId = videoId,
+                audioQuality = audioQuality,
+                excludeProfiles = normalizedExcluded,
             ) ?: return@withContext failure("NO_PLAYABLE_STREAM", "No playable audio for this track.")
 
             val transport = transportFor(stream)
@@ -353,7 +353,13 @@ class InnerTubeXStreams(
                     -> true
                     else -> false
                 }
-            failure(e.reason.name, userMessageFor(e.reason), retryable = retryable)
+            failure(
+                reason = e.reason.name,
+                message = userMessageFor(e.reason),
+                retryable = retryable,
+                requiresAuth = e.reason == StreamResolveException.Reason.AGE_RESTRICTED &&
+                    appliedSession?.cookieHeader.isNullOrBlank(),
+            )
         } catch (e: SabrProtocolException) {
             Log.w(TAG, "SABR protocol failure kind=${e.kind}")
             failure("UNSAFE_STREAM_URL", "YouTube didn't return a playable stream for this song.", retryable = false)
@@ -364,17 +370,118 @@ class InnerTubeXStreams(
         }
     }
 
+    private suspend fun extractWithResilientFallback(
+        videoId: String,
+        audioQuality: AudioQuality,
+        excludeProfiles: Set<String>,
+    ): ExtractedStream? {
+        var lastFailure: Throwable? = null
+
+        suspend fun attempt(
+            overrideClient: String?,
+            excluded: Set<String>,
+        ): ExtractedStream? =
+            try {
+                val hints =
+                    if (overrideClient == null) HINTS
+                    else HINTS.copy(playbackClientOverrideId = overrideClient)
+                extractor.extract(
+                    videoId,
+                    hints,
+                    excluded,
+                    audioQuality,
+                    generateClientPlaybackNonce(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastFailure = e
+                null
+            }
+
+        fun isExcluded(client: String): Boolean =
+            excludeProfiles.any {
+                it.equals(client, ignoreCase = true) ||
+                    it.equals("${client}__nopo", ignoreCase = true) ||
+                    it.equals("${client}__po", ignoreCase = true)
+            }
+
+        fun tokenlessAllowedAfter(error: Throwable?): Boolean =
+            when ((error as? StreamResolveException)?.reason) {
+                StreamResolveException.Reason.NETWORK,
+                StreamResolveException.Reason.AGE_RESTRICTED,
+                StreamResolveException.Reason.UNAVAILABLE,
+                StreamResolveException.Reason.NO_MUSIC_VIDEO,
+                -> false
+                else -> true
+            }
+
+        suspend fun tokenlessAttempt(): ExtractedStream? {
+            val clients = buildList {
+                add(WebPoTokenHealth.TOKENLESS_AUDIO_CLIENT)
+                if (HINTS.allowProgressive) add(WebPoTokenHealth.TOKENLESS_PROGRESSIVE_CLIENT)
+            }
+            for (client in clients) {
+                if (isExcluded(client)) continue
+                val found =
+                    try {
+                        withTimeoutOrNull(TOKENLESS_ATTEMPT_TIMEOUT_MS) {
+                            attempt(client, emptySet())
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastFailure = e
+                        null
+                    }
+                if (found != null) return found
+                if (!tokenlessAllowedAfter(lastFailure)) return null
+            }
+            return null
+        }
+
+        if (WebPoTokenHealth.tokensRejected()) {
+            tokenlessAttempt()?.let {
+                Log.i(TAG, "Resolved with tokenless client profile=${it.profileId}")
+                return it
+            }
+        }
+
+        val normal = attempt(null, excludeProfiles)
+        if (normal != null) return normal
+        if (!tokenlessAllowedAfter(lastFailure)) {
+            lastFailure?.let { throw it }
+            return null
+        }
+
+        tokenlessAttempt()?.let {
+            Log.i(TAG, "Resolved with tokenless fallback profile=${it.profileId}")
+            return it
+        }
+        lastFailure?.let { throw it }
+        return null
+    }
+
     @OptIn(ExperimentalSabrApi::class)
     private fun buildSabrHandle(stream: ExtractedStream): SabrStreamHandle? {
         val bootstrap = stream.sabrBootstrap ?: return null
         runCatching { requireAllowedSabrUrl(bootstrap.serverAbrStreamingUrl) }
             .getOrElse { return null }
-        val tokenSupplier = streamingTokenSupplier(
-            bootstrap = bootstrap,
-            profileId = stream.profileId,
-            innerTube = innerTube,
-            provider = tokenProvider,
-        )
+        val tokenlessProfile =
+            stream.profileId.endsWith("__nopo", ignoreCase = true) ||
+                stream.profileId.startsWith(WebPoTokenHealth.TOKENLESS_AUDIO_CLIENT, ignoreCase = true) ||
+                stream.profileId.startsWith(WebPoTokenHealth.TOKENLESS_PROGRESSIVE_CLIENT, ignoreCase = true)
+        val tokenSupplier =
+            if (tokenlessProfile) {
+                null
+            } else {
+                streamingTokenSupplier(
+                    bootstrap = bootstrap,
+                    profileId = stream.profileId,
+                    innerTube = innerTube,
+                    provider = tokenProvider,
+                )
+            }
         return SabrStreamHandle(
             bootstrap = bootstrap,
             tokenSupplier = tokenSupplier,
@@ -407,16 +514,18 @@ class InnerTubeXStreams(
         reason: String,
         message: String,
         retryable: Boolean = true,
+        requiresAuth: Boolean = false,
     ) = StreamResolutionResult.Error(
         reason = reason,
         userMessage = message,
-        requiresAuth = false,
+        requiresAuth = requiresAuth,
         retryable = retryable,
     )
 
     companion object {
         private const val TAG = "InnerTubeXStreams"
         private const val DEFAULT_BITRATE_BPS = 128_000
+        private const val TOKENLESS_ATTEMPT_TIMEOUT_MS = 8_000L
         private const val MAX_LYRICS_JSON_BYTES = 4 * 1024 * 1024
         private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 

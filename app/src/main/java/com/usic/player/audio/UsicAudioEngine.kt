@@ -37,8 +37,11 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.usic.player.data.ytm.PlaybackFailureCategory
+import com.usic.player.data.ytm.PlaybackFailureClassifier
 import com.usic.player.data.ytm.SabrStreamHandle
 import com.usic.player.data.ytm.StreamTransport
+import com.usic.player.data.ytm.WebPoTokenHealth
 import com.usic.player.model.AudioFx
 import com.usic.player.model.CrossfadeCurve
 import com.usic.player.model.EQ_FREQUENCIES
@@ -71,6 +74,7 @@ data class StreamFailureContext(
     val transport: StreamTransport? = null,
     val httpStatusCode: Int? = null,
     val refreshAttempt: Int = 0,
+    val category: PlaybackFailureCategory = PlaybackFailureCategory.UNKNOWN,
 )
 
 class UsicAudioEngine(context: Context) {
@@ -490,9 +494,20 @@ class UsicAudioEngine(context: Context) {
                         else -> PlaybackFailureKind.OTHER
                     }
                 val httpStatus = findHttpStatusCode(error)
+                val failureCategory = PlaybackFailureClassifier.fromHttpStatusAndError(error, httpStatus)
+                if (failureCategory == PlaybackFailureCategory.SABR_ATTESTATION ||
+                    (
+                        failureCategory in setOf(
+                            PlaybackFailureCategory.CDN_FORBIDDEN,
+                            PlaybackFailureCategory.TOKEN,
+                        ) && deck.streamProfileId?.endsWith("__po") == true
+                    )
+                ) {
+                    WebPoTokenHealth.recordRejection()
+                }
                 Log.w(
                     TAG,
-                    "Playback error code=${error.errorCode} http=$httpStatus kind=$kind " +
+                    "Playback error code=${error.errorCode} http=$httpStatus kind=$kind category=$failureCategory " +
                         "client=${deck.streamClientUsed} profile=${deck.streamProfileId} " +
                         "transport=${deck.streamTransport} attempt=$refreshAttempts",
                 )
@@ -512,6 +527,7 @@ class UsicAudioEngine(context: Context) {
                     transport = deck.streamTransport,
                     httpStatusCode = httpStatus,
                     refreshAttempt = refreshAttempts + 1,
+                    category = failureCategory,
                 )
                 if (decision.recovery != PlaybackRecovery.REPORT_ERROR && !recoveryBudget.acquire()) {
                     onPlayStateChange?.invoke(false)
