@@ -26,8 +26,8 @@ class YouTubeMusicCoreTest {
         val missingSapisid = YouTubeCookieUtils.parseCookieHeader("SID=abc123; PREF=hl=en")
         assertFalse(YouTubeCookieUtils.hasRequiredSessionCookies(missingSapisid))
 
-        val missingSid = YouTubeCookieUtils.parseCookieHeader("SAPISID=xyz789; PREF=hl=en")
-        assertFalse(YouTubeCookieUtils.hasRequiredSessionCookies(missingSid))
+        val sapisidOnly = YouTubeCookieUtils.parseCookieHeader("SAPISID=xyz789; PREF=hl=en")
+        assertTrue(YouTubeCookieUtils.hasRequiredSessionCookies(sapisidOnly))
     }
 
     @Test

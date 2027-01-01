@@ -64,7 +64,6 @@ data class SanitizedSession(
 
 object YouTubeCookieUtils {
     private val REQUIRED_SAPISID_KEYS = listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
-    private val REQUIRED_SID_KEYS = listOf("SID", "__Secure-3PSID", "__Secure-1PSID", "SSID")
     private const val MAX_SESSION_HEADER_LENGTH = 4096
 
     private val ALLOWED_AUTH_HOST_SUFFIXES = listOf(
@@ -123,9 +122,7 @@ object YouTubeCookieUtils {
     }
 
     fun hasRequiredSessionCookies(cookies: Map<String, String>): Boolean {
-        val hasApiSid = REQUIRED_SAPISID_KEYS.any { !cookies[it].isNullOrBlank() }
-        val hasSid = REQUIRED_SID_KEYS.any { !cookies[it].isNullOrBlank() }
-        return hasApiSid && hasSid
+        return REQUIRED_SAPISID_KEYS.any { !cookies[it].isNullOrBlank() }
     }
 
     internal fun isHeaderSafeValue(value: String): Boolean {

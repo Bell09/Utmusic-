@@ -117,7 +117,7 @@ class StreamingTokenAndAuthTest {
                 YtmSessionCredentials(cookieHeader = "SID=abc; PREF=hl=en"),
             ),
         )
-        assertNull(
+        assertNotNull(
             YouTubeCookieUtils.sanitizeSessionCredentials(
                 YtmSessionCredentials(cookieHeader = "SAPISID=xyz; PREF=hl=en"),
             ),
@@ -139,6 +139,30 @@ class StreamingTokenAndAuthTest {
         assertEquals("SID=abc; SAPISID=xyz", sanitized?.cookieHeader)
         assertNull(sanitized?.visitorData)
         assertNull(sanitized?.dataSyncId)
+    }
+
+    @Test
+    fun acceptsSupportedSapisidFamilyCookiesWithoutSid() {
+        val cookies = listOf(
+            "SAPISID=abc",
+            "__Secure-3PAPISID=abc",
+            "__Secure-1PAPISID=abc",
+        )
+
+        for (cookie in cookies) {
+            assertTrue(
+                "Should accept supported authentication cookie: ${cookie.substringBefore('=')}",
+                YouTubeCookieUtils.hasRequiredSessionCookies(
+                    YouTubeCookieUtils.parseCookieHeader(cookie),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun rejectsSidOnlySession() {
+        val cookies = YouTubeCookieUtils.parseCookieHeader("SID=abc; PREF=hl=en")
+        assertFalse(YouTubeCookieUtils.hasRequiredSessionCookies(cookies))
     }
 
     @Test
