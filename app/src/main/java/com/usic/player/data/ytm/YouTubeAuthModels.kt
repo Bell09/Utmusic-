@@ -171,6 +171,16 @@ object YouTubeCookieUtils {
         )
     }
 
+    /** Returns true if both credential objects represent the exact same non-empty sanitized session. */
+    fun sameSessionSnapshot(
+        first: YtmSessionCredentials?,
+        second: YtmSessionCredentials?,
+    ): Boolean {
+        val s1 = sanitizeSessionCredentials(first) ?: return false
+        val s2 = sanitizeSessionCredentials(second) ?: return false
+        return s1 == s2
+    }
+
     /**
      * Generates YouTube InnerTube SAPISIDHASH Authorization header:
      * `SAPISIDHASH <timestampSec>_<sha1(timestampSec + " " + sapisid + " " + origin)>`

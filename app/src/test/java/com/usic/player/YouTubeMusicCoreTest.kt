@@ -139,9 +139,13 @@ class YouTubeMusicCoreTest {
               "playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"}
             }
         """.trimIndent()
-        val loginRes = InnerTubeParser.parsePlayerStream("ghi", loginJson, "IOS")
-        assertTrue(loginRes is StreamResolutionResult.Error)
-        assertTrue((loginRes as StreamResolutionResult.Error).requiresAuth)
+        val anonLoginRes = InnerTubeParser.parsePlayerStream("ghi", loginJson, "IOS", authenticatedRequest = false)
+        assertTrue(anonLoginRes is StreamResolutionResult.Error)
+        assertFalse((anonLoginRes as StreamResolutionResult.Error).requiresAuth)
+
+        val authLoginRes = InnerTubeParser.parsePlayerStream("ghi", loginJson, "ANDROID_MUSIC", authenticatedRequest = true)
+        assertTrue(authLoginRes is StreamResolutionResult.Error)
+        assertTrue((authLoginRes as StreamResolutionResult.Error).requiresAuth)
     }
 
     @Test

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -37,6 +38,7 @@ object InnerTubeParser {
     private fun JsonElement?.obj(): JsonObject? = this as? JsonObject
     private fun JsonElement?.arr(): JsonArray? = this as? JsonArray
     private fun JsonElement?.str(): String? = runCatching { this?.jsonPrimitive?.contentOrNull }.getOrNull()
+    private fun JsonElement?.boolVal(): Boolean? = runCatching { this?.jsonPrimitive?.booleanOrNull }.getOrNull()
     private fun JsonElement?.intVal(): Int? = runCatching { this?.jsonPrimitive?.intOrNull }.getOrNull()
     private fun JsonElement?.longVal(): Long? = runCatching { this?.jsonPrimitive?.longOrNull }.getOrNull()
 
@@ -127,31 +129,53 @@ object InnerTubeParser {
         }
     }
 
-    /** Returns true if an InnerTube payload indicates the user session is missing/expired. */
-    fun isLoginRequired(rawJson: String): Boolean {
+    /**
+     * Strictly checks whether InnerTube indicates the global Google/YouTube session is logged out:
+     * true ONLY when `responseContext.mainAppWebResponseContext.loggedOut == true` or
+     * a `GFEEDBACK` entry in `responseContext.serviceTrackingParams` has `logged_in == "0"`.
+     * Never uses playabilityStatus, signInEndpoint, musicSignInPromoRenderer, or generic params.
+     */
+    fun isYouTubeLoggedOut(rawJson: String): Boolean {
+        if (rawJson.isBlank()) return false
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
-            val loggedOut = root["responseContext"].obj()?.get("serviceTrackingParams").arr()?.any { st ->
-                st.obj()?.get("params").arr()?.any { p ->
-                    val k = p.obj()?.get("key").str()
-                    val v = p.obj()?.get("value").str()
-                    k == "logged_in" && v == "0"
+            val responseContext = root["responseContext"].obj() ?: return false
+            val webLoggedOut = responseContext["mainAppWebResponseContext"].obj()
+                ?.get("loggedOut").boolVal() == true
+            if (webLoggedOut) return true
+            responseContext["serviceTrackingParams"].arr()?.any { st ->
+                val obj = st.obj() ?: return@any false
+                if (!obj["service"].str().equals("GFEEDBACK", ignoreCase = true)) return@any false
+                obj["params"].arr()?.any { p ->
+                    val param = p.obj() ?: return@any false
+                    param["key"].str() == "logged_in" && param["value"].str() == "0"
                 } == true
             } == true
-            val playabilityStatus = root["playabilityStatus"].obj()?.get("status").str()
-            val errorCode = root["error"].obj()?.get("code").intVal()
-            val errorStatus = root["error"].obj()?.get("status").str()
-            val hasSignInPromo = loggedOut &&
-                root["actions"] == null &&
-                findFirstObjectByKey(root, "musicSignInPromoRenderer") != null
-            val hasSignInButton = loggedOut &&
-                root["actions"] == null &&
-                findFirstObjectByKey(root, "signInEndpoint") != null
-            playabilityStatus == "LOGIN_REQUIRED" ||
-                errorCode == 401 ||
-                errorStatus == "UNAUTHENTICATED" ||
-                hasSignInPromo ||
-                hasSignInButton
+        }.getOrDefault(false)
+    }
+
+    /** Returns true when a response looks like an HTML error/address-block page instead of InnerTube JSON. */
+    fun isHtmlErrorResponse(contentType: String?, body: String?): Boolean {
+        if (contentType?.contains("text/html", ignoreCase = true) == true) return true
+        val trimmed = body?.trimStart() ?: return false
+        if (trimmed.isEmpty() || trimmed.startsWith("{") || trimmed.startsWith("[")) return false
+        val prefix = trimmed.take(512).lowercase()
+        return prefix.startsWith("<!doctype") ||
+            prefix.startsWith("<html") ||
+            prefix.startsWith("<head") ||
+            prefix.startsWith("<body") ||
+            "<html" in prefix ||
+            "</html>" in prefix
+    }
+
+    /** Checks if a JSON payload explicitly contains a top-level UNAUTHENTICATED / 401 error object (used on account_menu). */
+    fun hasUnauthenticatedJsonError(rawJson: String): Boolean {
+        if (rawJson.isBlank()) return false
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val errorObj = root["error"].obj() ?: return false
+            errorObj["code"].intVal() == 401 ||
+                errorObj["status"].str().equals("UNAUTHENTICATED", ignoreCase = true)
         }.getOrDefault(false)
     }
 
@@ -178,13 +202,14 @@ object InnerTubeParser {
 
     /**
      * Parses InnerTube `/player` JSON and selects the best unencrypted HTTPS audio-only stream.
-     * Never returns fake URLs; reports `signatureCipher`-only or `LOGIN_REQUIRED` explicitly.
+     * Never returns fake URLs; only sets `requiresAuth = true` when [authenticatedRequest] is true.
      */
     fun parsePlayerStream(
         videoId: String,
         rawJson: String,
         clientUsed: String,
         preferHls: Boolean = false,
+        authenticatedRequest: Boolean = false,
     ): StreamResolutionResult {
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
@@ -193,11 +218,34 @@ object InnerTubeParser {
             val reason = playability?.get("reason").str().orEmpty()
 
             if (status.equals("LOGIN_REQUIRED", ignoreCase = true)) {
+                return if (authenticatedRequest) {
+                    StreamResolutionResult.Error(
+                        reason = reason.ifBlank { "LOGIN_REQUIRED" },
+                        userMessage = "Sign in to YouTube Music to stream this track.",
+                        requiresAuth = true,
+                        retryable = false,
+                    )
+                } else {
+                    StreamResolutionResult.Error(
+                        reason = reason.ifBlank { "LOGIN_REQUIRED" },
+                        userMessage = reason.ifBlank { "This track is unavailable with the current client." },
+                        requiresAuth = false,
+                        retryable = false,
+                    )
+                }
+            }
+            val topErrorCode = root["error"].obj()?.get("code").intVal()
+            val topErrorStatus = root["error"].obj()?.get("status").str().orEmpty()
+            if (topErrorCode == 401 || topErrorStatus.equals("UNAUTHENTICATED", ignoreCase = true)) {
                 return StreamResolutionResult.Error(
-                    reason = reason.ifBlank { "LOGIN_REQUIRED" },
-                    userMessage = "Sign in to YouTube Music to stream this track.",
-                    requiresAuth = true,
-                    retryable = false,
+                    reason = topErrorStatus.ifBlank { "UNAUTHENTICATED" },
+                    userMessage = if (authenticatedRequest) {
+                        "Sign in to YouTube Music to stream this track."
+                    } else {
+                        "This track is unavailable with the current client."
+                    },
+                    requiresAuth = authenticatedRequest,
+                    retryable = !authenticatedRequest,
                 )
             }
             if (status.isNotEmpty() && !status.equals("OK", ignoreCase = true)) {

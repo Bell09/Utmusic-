@@ -223,3 +223,26 @@ object TokenlessStreamRenewal {
         return !nearEnd
     }
 }
+
+internal data class TrackPlaybackErrorOutcome(
+    val notice: String,
+    val shouldAutoSkip: Boolean,
+    val expiresGlobalSession: Boolean = false,
+)
+
+/**
+ * Playback stream resolution errors are strictly track-scoped. Even when a client returns
+ * `LOGIN_REQUIRED` / `requiresAuth`, the user's global YouTube Music session must never be
+ * marked expired from playback failures.
+ */
+internal fun handleTrackResolutionError(
+    error: StreamResolutionResult.Error,
+    autoSkipOnError: Boolean,
+    isRefresh: Boolean,
+    consecutiveAutoSkips: Int,
+    maxConsecutiveAutoSkips: Int = 5,
+): TrackPlaybackErrorOutcome = TrackPlaybackErrorOutcome(
+    notice = error.userMessage,
+    shouldAutoSkip = autoSkipOnError && !isRefresh && consecutiveAutoSkips < maxConsecutiveAutoSkips,
+    expiresGlobalSession = false,
+)

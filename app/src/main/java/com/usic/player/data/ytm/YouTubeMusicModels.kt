@@ -222,3 +222,9 @@ sealed interface StreamResolutionResult {
         val retryable: Boolean = false,
     ) : StreamResolutionResult
 }
+
+sealed interface AccountVerifyOutcome {
+    data class Valid(val profile: YtmAccountProfile) : AccountVerifyOutcome
+    data class Rejected(val reason: String, val code: Int = 401) : AccountVerifyOutcome
+    data class TransientFailure(val message: String, val cause: Throwable? = null) : AccountVerifyOutcome
+}

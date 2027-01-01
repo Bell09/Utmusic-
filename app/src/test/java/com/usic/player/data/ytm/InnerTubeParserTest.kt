@@ -259,7 +259,60 @@ class InnerTubeParserTest {
         assertEquals(2024, parsed.videos[0].year)
         assertEquals(true, parsed.videos[0].isExplicit)
         assertEquals("https://lh3.googleusercontent.com/abc=w720-h405", parsed.videos[0].artworkUrl)
-        // Song title containing "Sign in" must NOT falsely flag auth expiration
-        assertEquals(false, InnerTubeParser.isLoginRequired(json))
+        // Song title containing "Sign in" must NOT falsely flag global logout
+        assertEquals(false, InnerTubeParser.isYouTubeLoggedOut(json))
+    }
+
+    @Test
+    fun isYouTubeLoggedOut_strictlyChecksMainAppLoggedOutAndGfeedbackOnly() {
+        assertEquals(
+            true,
+            InnerTubeParser.isYouTubeLoggedOut(
+                """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}""",
+            ),
+        )
+        assertEquals(
+            true,
+            InnerTubeParser.isYouTubeLoggedOut(
+                """
+                {
+                  "responseContext": {
+                    "mainAppWebResponseContext": {"loggedOut": false},
+                    "serviceTrackingParams": [
+                      {"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "0"}]}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        // Non-GFEEDBACK serviceTrackingParams logged_in=0, playabilityStatus=LOGIN_REQUIRED,
+        // signInEndpoint, and musicSignInPromoRenderer must NOT count as global logout.
+        val nonLogoutSignals = """
+            {
+              "playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm"},
+              "responseContext": {
+                "mainAppWebResponseContext": {"loggedOut": false},
+                "serviceTrackingParams": [
+                  {"service": "CSI", "params": [{"key": "logged_in", "value": "0"}]},
+                  {"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "1"}]}
+                ]
+              },
+              "contents": {
+                "musicSignInPromoRenderer": {},
+                "signInEndpoint": {}
+              }
+            }
+        """.trimIndent()
+        assertEquals(false, InnerTubeParser.isYouTubeLoggedOut(nonLogoutSignals))
+        assertEquals(false, InnerTubeParser.isYouTubeLoggedOut("{}"))
+        assertEquals(false, InnerTubeParser.isYouTubeLoggedOut("<!DOCTYPE html><html>403</html>"))
+    }
+
+    @Test
+    fun isHtmlErrorResponse_detectsHtmlBlockPagesAndIgnoresJson() {
+        assertEquals(true, InnerTubeParser.isHtmlErrorResponse("text/html; charset=utf-8", "Error 403"))
+        assertEquals(true, InnerTubeParser.isHtmlErrorResponse(null, "<!DOCTYPE html><html><body>Forbidden</body></html>"))
+        assertEquals(false, InnerTubeParser.isHtmlErrorResponse("application/json", """{"error":{"code":403}}"""))
     }
 }

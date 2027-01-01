@@ -41,9 +41,10 @@ import java.io.IOException
  */
 class YouTubeMusicClient(
     private val credentialsProvider: () -> YtmSessionCredentials?,
-    private val onSessionExpired: (String) -> Unit,
+    private val onSessionSuspectedExpired: suspend (YtmSessionCredentials?, String) -> Boolean = { _, _ -> false },
     val streamCache: StreamUrlCache = StreamUrlCache(),
     private val appContext: Context? = null,
+    private val httpClient: okhttp3.OkHttpClient = AppHttpClient.client,
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -129,6 +130,8 @@ class YouTubeMusicClient(
         val code: Int,
         val body: String?,
         val errorMessage: String? = null,
+        val isHtmlBlocked: Boolean = false,
+        val sessionExpiryConfirmed: Boolean = false,
     )
 
     private fun buildContextJson(
@@ -218,21 +221,53 @@ class YouTubeMusicClient(
                 }
             }
 
+            val sendsAuth = profile.sendCookies && creds != null && creds.hasRequiredCookies()
+
             try {
-                AppHttpClient.client.newCall(reqBuilder.build()).execute().use { res ->
+                httpClient.newCall(reqBuilder.build()).execute().use { res ->
                     val responseBody = res.body?.string()
+                    val contentType = res.header("Content-Type")
                     if (res.isSuccessful && responseBody != null) {
-                        if (requireAuth && InnerTubeParser.isLoginRequired(responseBody)) {
-                            onSessionExpired("Your YouTube Music session has expired. Please sign in again.")
-                            return@withContext HttpResult(401, responseBody, "Session expired")
+                        if (requireAuth && sendsAuth && endpoint != "account/account_menu" &&
+                            InnerTubeParser.isYouTubeLoggedOut(responseBody)
+                        ) {
+                            val confirmed = onSessionSuspectedExpired(
+                                creds,
+                                "Your YouTube Music session has expired. Please sign in again.",
+                            )
+                            return@withContext HttpResult(
+                                code = 401,
+                                body = responseBody,
+                                errorMessage = if (confirmed) "Session expired" else "Logged-out response unconfirmed",
+                                sessionExpiryConfirmed = confirmed,
+                            )
                         }
                         return@withContext HttpResult(res.code, responseBody)
                     }
+                    val htmlBlock = res.code == 403 && InnerTubeParser.isHtmlErrorResponse(contentType, responseBody)
                     if (res.code == 401 || res.code == 403) {
-                        if (requireAuth) {
-                            onSessionExpired("Your YouTube Music session is no longer valid. Please sign in again.")
+                        if (htmlBlock) {
+                            return@withContext HttpResult(
+                                code = res.code,
+                                body = responseBody,
+                                errorMessage = "HTTP ${res.code}",
+                                isHtmlBlocked = true,
+                            )
                         }
-                        return@withContext HttpResult(res.code, responseBody, "HTTP ${res.code}")
+                        val confirmed = if (requireAuth && sendsAuth && endpoint != "account/account_menu") {
+                            onSessionSuspectedExpired(
+                                creds,
+                                "Your YouTube Music session is no longer valid. Please sign in again.",
+                            )
+                        } else {
+                            false
+                        }
+                        return@withContext HttpResult(
+                            code = res.code,
+                            body = responseBody,
+                            errorMessage = "HTTP ${res.code}",
+                            sessionExpiryConfirmed = confirmed,
+                        )
                     }
                     if (res.code in 500..599 && attempt < maxRetries) {
                         lastError = "Server error (${res.code})"
@@ -252,11 +287,13 @@ class YouTubeMusicClient(
         HttpResult(-1, null, lastError ?: "Request failed")
     }
 
-    /** Verifies whether the supplied (or stored) session cookies are live and returns the real profile. */
-    suspend fun verifyAccount(overrideCredentials: YtmSessionCredentials? = null): Result<YtmAccountProfile> {
+    /** Calls `account/account_menu` and classifies the outcome into valid, rejected, or transient failure. */
+    suspend fun verifyAccountWithOutcome(
+        overrideCredentials: YtmSessionCredentials? = null,
+    ): AccountVerifyOutcome {
         val creds = overrideCredentials ?: credentialsProvider()
         if (creds == null || !creds.hasRequiredCookies()) {
-            return Result.failure(IllegalStateException("Missing YouTube Music session cookies."))
+            return AccountVerifyOutcome.TransientFailure("Missing YouTube Music session cookies.")
         }
         val res = postInnerTube(
             endpoint = "account/account_menu",
@@ -266,17 +303,47 @@ class YouTubeMusicClient(
             overrideCredentials = creds,
             maxRetries = 1,
         )
+        if (res.isHtmlBlocked) {
+            return AccountVerifyOutcome.TransientFailure(
+                "YouTube Music returned an HTML block page (HTTP ${res.code}).",
+            )
+        }
         if (res.code == 401 || res.code == 403) {
-            return Result.failure(SecurityException("Session rejected by YouTube Music (HTTP ${res.code})."))
+            return AccountVerifyOutcome.Rejected(
+                reason = "Session rejected by YouTube Music (HTTP ${res.code}).",
+                code = res.code,
+            )
+        }
+        if (res.code == -1 || res.code == 408 || res.code == 425 || res.code == 429 || res.code in 500..599) {
+            return AccountVerifyOutcome.TransientFailure(res.errorMessage ?: "HTTP ${res.code}")
         }
         val body = res.body
-            ?: return Result.failure(IOException(res.errorMessage ?: "Could not reach YouTube Music."))
-        if (InnerTubeParser.isLoginRequired(body)) {
-            return Result.failure(SecurityException("YouTube Music reported the session is signed out or expired."))
+            ?: return AccountVerifyOutcome.TransientFailure(res.errorMessage ?: "Could not reach YouTube Music.")
+        if (InnerTubeParser.isHtmlErrorResponse(null, body)) {
+            return AccountVerifyOutcome.TransientFailure("YouTube Music returned an HTML error response.")
+        }
+        if (InnerTubeParser.isYouTubeLoggedOut(body) || InnerTubeParser.hasUnauthenticatedJsonError(body)) {
+            return AccountVerifyOutcome.Rejected(
+                reason = "YouTube Music reported the session is signed out or expired.",
+                code = 401,
+            )
         }
         val profile = InnerTubeParser.parseAccountMenu(body)
-            ?: return Result.failure(IllegalStateException("Could not verify Google account profile on YouTube Music."))
-        return Result.success(profile)
+            ?: return AccountVerifyOutcome.TransientFailure("Could not verify Google account profile on YouTube Music.")
+        return AccountVerifyOutcome.Valid(profile)
+    }
+
+    /** Verifies whether the supplied (or stored) session cookies are live and returns the real profile. */
+    suspend fun verifyAccount(overrideCredentials: YtmSessionCredentials? = null): Result<YtmAccountProfile> {
+        val creds = overrideCredentials ?: credentialsProvider()
+        if (creds == null || !creds.hasRequiredCookies()) {
+            return Result.failure(IllegalStateException("Missing YouTube Music session cookies."))
+        }
+        return when (val outcome = verifyAccountWithOutcome(creds)) {
+            is AccountVerifyOutcome.Valid -> Result.success(outcome.profile)
+            is AccountVerifyOutcome.Rejected -> Result.failure(SecurityException(outcome.reason))
+            is AccountVerifyOutcome.TransientFailure -> Result.failure(IOException(outcome.message, outcome.cause))
+        }
     }
 
     suspend fun search(
@@ -856,7 +923,6 @@ class YouTubeMusicClient(
         val creds = credentialsProvider()
         if (creds == null || !creds.hasRequiredCookies()) {
             return@coroutineScope YtmLibraryData(
-                authExpired = true,
                 error = "Sign in to YouTube Music to sync your library.",
             )
         }
@@ -878,28 +944,37 @@ class YouTubeMusicClient(
         val arRes = artistsDef.await()
         val alRes = albumsDef.await()
 
-        val authExpired = listOf(plRes, lkRes, arRes, alRes).any { it.code == 401 || it.code == 403 }
-        if (authExpired) {
+        val initialResults = listOf(plRes, lkRes, arRes, alRes)
+        if (initialResults.any { it.sessionExpiryConfirmed }) {
             return@coroutineScope YtmLibraryData(
                 authExpired = true,
                 error = "Your YouTube Music session expired. Please sign in again.",
             )
         }
 
-        var likedSongs = lkRes.body?.let { InnerTubeParser.parseLibraryTracks(it) }.orEmpty()
+        var likedSongs = lkRes.body?.takeIf { !lkRes.isHtmlBlocked && !InnerTubeParser.isYouTubeLoggedOut(it) }
+            ?.let { InnerTubeParser.parseLibraryTracks(it) }.orEmpty()
         if (likedSongs.isEmpty()) {
             // Fallback to the official Liked Music playlist ID (VLLM) which returns liked tracks reliably.
             val vllmRes = postInnerTube("browse", mapOf("browseId" to "VLLM"), requireAuth = true)
-            if (vllmRes.code == 401 || vllmRes.code == 403) {
+            if (vllmRes.sessionExpiryConfirmed) {
                 return@coroutineScope YtmLibraryData(
                     authExpired = true,
                     error = "Your YouTube Music session expired. Please sign in again.",
                 )
             }
-            likedSongs = vllmRes.body?.let { InnerTubeParser.parseLibraryTracks(it) }.orEmpty()
+            likedSongs = vllmRes.body?.takeIf { !vllmRes.isHtmlBlocked && !InnerTubeParser.isYouTubeLoggedOut(it) }
+                ?.let { InnerTubeParser.parseLibraryTracks(it) }.orEmpty()
         }
 
-        val allFailed = listOf(plRes, lkRes, arRes, alRes).all { it.body == null } && likedSongs.isEmpty()
+        val playlists = plRes.body?.takeIf { !plRes.isHtmlBlocked && !InnerTubeParser.isYouTubeLoggedOut(it) }
+            ?.let { InnerTubeParser.parseLibraryPlaylists(it) }.orEmpty()
+        val artists = arRes.body?.takeIf { !arRes.isHtmlBlocked && !InnerTubeParser.isYouTubeLoggedOut(it) }
+            ?.let { InnerTubeParser.parseLibraryArtists(it) }.orEmpty()
+        val albums = alRes.body?.takeIf { !alRes.isHtmlBlocked && !InnerTubeParser.isYouTubeLoggedOut(it) }
+            ?.let { InnerTubeParser.parseLibraryAlbums(it) }.orEmpty()
+
+        val allFailed = initialResults.all { it.body == null || it.code !in 200..299 } && likedSongs.isEmpty()
         if (allFailed) {
             return@coroutineScope YtmLibraryData(
                 error = plRes.errorMessage ?: "Could not sync YouTube Music library right now.",
@@ -907,10 +982,10 @@ class YouTubeMusicClient(
         }
 
         YtmLibraryData(
-            playlists = plRes.body?.let { InnerTubeParser.parseLibraryPlaylists(it) }.orEmpty(),
+            playlists = playlists,
             likedSongs = likedSongs,
-            artists = arRes.body?.let { InnerTubeParser.parseLibraryArtists(it) }.orEmpty(),
-            albums = alRes.body?.let { InnerTubeParser.parseLibraryAlbums(it) }.orEmpty(),
+            artists = artists,
+            albums = albums,
             lastSyncedMs = System.currentTimeMillis(),
         )
     }
@@ -992,7 +1067,7 @@ class YouTubeMusicClient(
      * Direct OkHttp `/youtubei/v1/player` fallback across client profiles when InnerTubeX
      * encounters a transient client/config/network extraction failure or when a client URL was rejected.
      */
-    private suspend fun resolveAudioStreamFallback(
+    internal suspend fun resolveAudioStreamFallback(
         videoId: String,
         excludeProfiles: Set<String> = emptySet(),
         preferHls: Boolean = false,
@@ -1007,7 +1082,8 @@ class YouTubeMusicClient(
         val normalizedExcluded = excludeProfiles
             .flatMap { listOf(it.uppercase(), it.substringBefore("__").uppercase()) }
             .toSet()
-        val hasSignedInSession = credentialsProvider()?.hasRequiredCookies() == true
+        val creds = credentialsProvider()
+        val hasSignedInSession = creds != null && creds.hasRequiredCookies()
         val orderedProfiles = buildList {
             if (preferHls) {
                 add(iosPlayerProfile)
@@ -1026,6 +1102,7 @@ class YouTubeMusicClient(
         var lastError: StreamResolutionResult.Error? = null
         var authError: StreamResolutionResult.Error? = null
         for (profile in filtered) {
+            val sentCookies = profile.sendCookies && hasSignedInSession
             val res = postInnerTube(
                 endpoint = "player",
                 bodyPayload = mapOf(
@@ -1035,11 +1112,12 @@ class YouTubeMusicClient(
                 ),
                 profile = profile,
                 requireAuth = false,
+                overrideCredentials = creds,
                 maxRetries = 1,
             )
             val body = res.body
             if (body.isNullOrBlank()) {
-                Log.w("YouTubeMusicClient", "Fallback /player failed client=${profile.name} code=${res.code}")
+                runCatching { Log.w("YouTubeMusicClient", "Fallback /player failed client=${profile.name} code=${res.code}") }
                 continue
             }
             when (
@@ -1048,6 +1126,7 @@ class YouTubeMusicClient(
                     rawJson = body,
                     clientUsed = profile.name,
                     preferHls = preferHls && profile.name == "IOS",
+                    authenticatedRequest = sentCookies,
                 )
             ) {
                 is StreamResolutionResult.Success -> {
@@ -1060,8 +1139,12 @@ class YouTubeMusicClient(
                     return StreamResolutionResult.Success(enriched)
                 }
                 is StreamResolutionResult.Error -> {
-                    Log.w("YouTubeMusicClient", "Fallback parse failed client=${profile.name} reason=${parsed.reason}")
-                    if (parsed.requiresAuth) authError = parsed
+                    runCatching { Log.w("YouTubeMusicClient", "Fallback parse failed client=${profile.name} reason=${parsed.reason}") }
+                    // Only treat requiresAuth from an actually authenticated profile; never let
+                    // anonymous client LOGIN_REQUIRED/auth errors override real errors.
+                    if (sentCookies && parsed.requiresAuth) {
+                        authError = parsed
+                    }
                     lastError = parsed
                 }
             }

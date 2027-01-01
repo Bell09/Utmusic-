@@ -46,6 +46,7 @@ import com.usic.player.data.ytm.TokenlessStreamRenewal
 import com.usic.player.data.ytm.WebPoTokenHealth
 import com.usic.player.data.ytm.TimeOfDayMix
 import com.usic.player.data.ytm.YtmAuthStatus
+import com.usic.player.data.ytm.handleTrackResolutionError
 import com.usic.player.data.ytm.YtmBrowseDetail
 import com.usic.player.data.ytm.YtmExploreData
 import com.usic.player.data.ytm.YtmHomeData
@@ -1032,7 +1033,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val data = ytmClient.fetchLibrary()
             _uiState.update { it.copy(ytmLibrary = data, ytmLibrarySyncing = false) }
             if (data.authExpired) {
-                ytmAuthManager.markExpired(data.error ?: "Your YouTube Music session expired.")
                 showNotice("YouTube Music session expired. Sign in again.")
             } else if (!data.error.isNullOrBlank()) {
                 showNotice(data.error)
@@ -2344,10 +2344,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                             } else state
                         }
                     }
-                    showNotice(result.userMessage)
-                    if (result.requiresAuth) {
-                        ytmAuthManager.markExpired(result.userMessage)
-                    } else if (st.store.settings.autoSkipOnError && !isRefresh && consecutiveAutoSkips < 5) {
+                    val outcome = handleTrackResolutionError(
+                        error = result,
+                        autoSkipOnError = st.store.settings.autoSkipOnError,
+                        isRefresh = isRefresh,
+                        consecutiveAutoSkips = consecutiveAutoSkips,
+                    )
+                    showNotice(outcome.notice)
+                    if (outcome.shouldAutoSkip) {
                         consecutiveAutoSkips++
                         handleNext()
                     }
