@@ -184,6 +184,7 @@ object InnerTubeParser {
         videoId: String,
         rawJson: String,
         clientUsed: String,
+        preferHls: Boolean = false,
     ): StreamResolutionResult {
         return runCatching {
             val root = json.parseToJsonElement(rawJson).jsonObject
@@ -214,6 +215,32 @@ object InnerTubeParser {
                     userMessage = "YouTube Music did not return audio stream data.",
                     retryable = true,
                 )
+
+            val hlsUrl = streamingData["hlsManifestUrl"].str()
+            val validHlsResult: StreamResolutionResult.Success? =
+                if (!hlsUrl.isNullOrBlank() && YouTubeCookieUtils.isValidStreamUrl(hlsUrl)) {
+                    val durMs = root["videoDetails"].obj()?.get("lengthSeconds").str()?.toLongOrNull()?.times(1000L) ?: 0L
+                    val expiresAtMs = YouTubeCookieUtils.extractStreamExpiryMs(hlsUrl)
+                    StreamResolutionResult.Success(
+                        ResolvedStream(
+                            videoId = videoId,
+                            audioUrl = hlsUrl,
+                            mimeType = "application/x-mpegURL",
+                            bitrateBps = 128_000,
+                            durationMs = durMs,
+                            expiresAtMs = expiresAtMs,
+                            clientUsed = clientUsed,
+                            qualityLabel = "YTM HLS",
+                            transport = StreamTransport.HLS,
+                        ),
+                    )
+                } else {
+                    null
+                }
+
+            if (preferHls && validHlsResult != null) {
+                return validHlsResult
+            }
 
             val adaptive = streamingData["adaptiveFormats"].arr().orEmpty()
             val progressive = streamingData["formats"].arr().orEmpty()
@@ -269,23 +296,8 @@ object InnerTubeParser {
             }
 
             // Fall back to HLS manifest URL (commonly returned by IOS client) when direct audio URLs are unavailable.
-            val hlsUrl = streamingData["hlsManifestUrl"].str()
-            if (!hlsUrl.isNullOrBlank() && YouTubeCookieUtils.isValidStreamUrl(hlsUrl)) {
-                val durMs = root["videoDetails"].obj()?.get("lengthSeconds").str()?.toLongOrNull()?.times(1000L) ?: 0L
-                val expiresAtMs = YouTubeCookieUtils.extractStreamExpiryMs(hlsUrl)
-                return StreamResolutionResult.Success(
-                    ResolvedStream(
-                        videoId = videoId,
-                        audioUrl = hlsUrl,
-                        mimeType = "application/x-mpegURL",
-                        bitrateBps = 128_000,
-                        durationMs = durMs,
-                        expiresAtMs = expiresAtMs,
-                        clientUsed = clientUsed,
-                        qualityLabel = "YTM HLS",
-                        transport = StreamTransport.HLS,
-                    ),
-                )
+            if (validHlsResult != null) {
+                return validHlsResult
             }
 
             if (sawCipheredAudio) {

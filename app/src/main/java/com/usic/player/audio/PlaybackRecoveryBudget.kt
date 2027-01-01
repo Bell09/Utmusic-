@@ -5,8 +5,8 @@ package com.usic.player.audio
  * repeatedly failing signed URLs while still allowing several recoveries per session.
  */
 class PlaybackRecoveryBudget(
-    private val maxAttempts: Int = 5,
-    private val windowMs: Long = 10 * 60_000L,
+    private val maxAttempts: Int = 12,
+    private val windowMs: Long = 5 * 60_000L,
 ) {
     private val attempts = ArrayDeque<Long>()
 

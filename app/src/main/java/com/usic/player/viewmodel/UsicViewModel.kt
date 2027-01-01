@@ -308,6 +308,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     private val pauseOnMute = PauseOnMuteController()
     private var lastMuteCheckMs = 0L
     private var sponsorSkippedKey: String? = null
+    private val failedStreamProfiles = mutableSetOf<String>()
+    private var failedStreamVideoId: String? = null
+    private var preferHlsFallback = false
     private var extrasJob: Job? = null
     private var lyricsTransformJob: Job? = null
     private var updateJob: Job? = null
@@ -389,19 +392,77 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 showNotice(msg)
             }
         }
-        audioEngine.onStreamRefreshNeeded = { track, resumePosMs ->
-            showNotice("Refreshing stream URL…")
-            resolveAndPlayYouTubeTrack(track, nextQueue = null, startMs = resumePosMs, forceRefresh = true, isRefresh = true)
+        audioEngine.onStreamPlaybackStarted = { profileId, clientUsed ->
+            ytmClient.recordStreamSuccess(profileId, clientUsed)
+            failedStreamProfiles.clear()
+            failedStreamVideoId = null
+            preferHlsFallback = false
         }
-        audioEngine.onAttestationRefreshNeeded = { track, resumePosMs ->
+        audioEngine.onStreamRefreshNeeded = { track, resumePosMs, failure ->
+            val videoId = track.youtubeVideoId
+            val isForbidden = failure.httpStatusCode in setOf(401, 403, 410)
+            ytmClient.recordStreamFailure(failure.profileId, failure.clientUsed, isForbidden = isForbidden)
+            if (failedStreamVideoId != videoId) {
+                failedStreamProfiles.clear()
+                failedStreamVideoId = videoId
+                preferHlsFallback = false
+            }
+            failure.profileId?.takeIf { it.isNotBlank() }?.let { profile ->
+                failedStreamProfiles += profile
+                val baseProfile = profile.substringBefore("__")
+                if (baseProfile.isNotBlank()) failedStreamProfiles += baseProfile
+            }
+            failure.clientUsed?.takeIf { it.isNotBlank() }?.let { failedStreamProfiles += it }
+            if (failure.httpStatusCode == 403 && failure.transport == com.usic.player.data.ytm.StreamTransport.PROGRESSIVE) {
+                preferHlsFallback = true
+            }
+            val shouldInvalidateAttestation = failure.refreshAttempt == 2 && failure.httpStatusCode == 403
+            showNotice(
+                if (shouldInvalidateAttestation) {
+                    "Refreshing stream authorization…"
+                } else {
+                    "Trying another stream…"
+                },
+            )
+            resolveAndPlayYouTubeTrack(
+                track = track,
+                nextQueue = null,
+                startMs = resumePosMs,
+                forceRefresh = true,
+                isRefresh = true,
+                invalidateAttestation = shouldInvalidateAttestation,
+                excludeProfiles = failedStreamProfiles.toSet(),
+                preferHlsFallback = preferHlsFallback,
+            )
+        }
+        audioEngine.onAttestationRefreshNeeded = { track, resumePosMs, failure ->
+            val videoId = track.youtubeVideoId
+            val isForbidden = failure.httpStatusCode in setOf(401, 403, 410)
+            ytmClient.recordStreamFailure(failure.profileId, failure.clientUsed, isForbidden = isForbidden)
+            if (failedStreamVideoId != videoId) {
+                failedStreamProfiles.clear()
+                failedStreamVideoId = videoId
+                preferHlsFallback = false
+            }
+            failure.profileId?.takeIf { it.isNotBlank() }?.let { profile ->
+                failedStreamProfiles += profile
+                val baseProfile = profile.substringBefore("__")
+                if (baseProfile.isNotBlank()) failedStreamProfiles += baseProfile
+            }
+            failure.clientUsed?.takeIf { it.isNotBlank() }?.let { failedStreamProfiles += it }
+            if (failure.httpStatusCode == 403 && failure.transport == com.usic.player.data.ytm.StreamTransport.PROGRESSIVE) {
+                preferHlsFallback = true
+            }
             showNotice("Refreshing stream authorization…")
             resolveAndPlayYouTubeTrack(
-                track,
+                track = track,
                 nextQueue = null,
                 startMs = resumePosMs,
                 forceRefresh = true,
                 isRefresh = true,
                 invalidateAttestation = true,
+                excludeProfiles = failedStreamProfiles.toSet(),
+                preferHlsFallback = preferHlsFallback,
             )
         }
 
@@ -2159,8 +2220,15 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         useCrossfade: Boolean = false,
         crossfadeDurationMs: Long = 0L,
         crossfadeCurve: com.usic.player.model.CrossfadeCurve = com.usic.player.model.CrossfadeCurve.EQUAL_POWER,
+        excludeProfiles: Set<String> = emptySet(),
+        preferHlsFallback: Boolean = false,
     ) {
         val videoId = track.youtubeVideoId ?: return
+        if (!isRefresh && videoId != failedStreamVideoId) {
+            failedStreamProfiles.clear()
+            failedStreamVideoId = null
+            this.preferHlsFallback = false
+        }
         streamResolveJob?.cancel()
         val st = _uiState.value
         val previousTrackId = st.currentTrack?.id
@@ -2192,6 +2260,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     transport = stream.transport,
                     mimeType = stream.mimeType,
                     sabr = stream.sabr,
+                    profileId = stream.profileId,
+                    clientUsed = stream.clientUsed,
                 )
                 audioEngine.applyFx(resolvedFx)
                 true
@@ -2208,6 +2278,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     transport = stream.transport,
                     mimeType = stream.mimeType,
                     sabr = stream.sabr,
+                    profileId = stream.profileId,
+                    clientUsed = stream.clientUsed,
                 )
             }
             if (!loadedOk) {
@@ -2282,7 +2354,13 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val result = if (cachedPreload != null) {
                 StreamResolutionResult.Success(cachedPreload)
             } else {
-                ytmClient.resolveAudioStream(videoId, forceRefresh = forceRefresh, quality = innerAudioQuality())
+                ytmClient.resolveAudioStream(
+                    videoId = videoId,
+                    forceRefresh = forceRefresh,
+                    quality = innerAudioQuality(),
+                    excludeProfiles = excludeProfiles,
+                    preferHlsFallback = preferHlsFallback,
+                )
             }
             when (result) {
                 is StreamResolutionResult.Success -> startWithStream(result.stream)

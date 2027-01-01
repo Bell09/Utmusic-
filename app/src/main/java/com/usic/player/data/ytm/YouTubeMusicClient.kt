@@ -56,6 +56,7 @@ class YouTubeMusicClient(
         val host: String,
         val extraFields: Map<String, Any> = emptyMap(),
         val sendCookies: Boolean = true,
+        val sendOriginHeaders: Boolean = true,
     )
 
     private val webRemixProfile = InnerTubeProfile(
@@ -66,6 +67,7 @@ class YouTubeMusicClient(
         userAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
         host = "https://music.youtube.com",
         sendCookies = true,
+        sendOriginHeaders = true,
     )
 
     /** ANDROID_MUSIC profile used for official timed-lyrics browse requests and authenticated stream fallback. */
@@ -77,6 +79,7 @@ class YouTubeMusicClient(
         userAgent = "com.google.android.apps.youtube.music/8.25.52 (Linux; U; Android 14) gzip",
         host = "https://music.youtube.com",
         sendCookies = true,
+        sendOriginHeaders = false,
         extraFields = mapOf("androidSdkVersion" to 34),
     )
 
@@ -88,6 +91,7 @@ class YouTubeMusicClient(
         userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 14; en_US; Quest 3; Build/UP1A.231005.007.A1; Cronet/132.0.6834.83)",
         host = "https://www.youtube.com",
         sendCookies = false,
+        sendOriginHeaders = false,
         extraFields = mapOf(
             "androidSdkVersion" to 34,
             "osName" to "Android",
@@ -105,6 +109,7 @@ class YouTubeMusicClient(
         userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         host = "https://www.youtube.com",
         sendCookies = false,
+        sendOriginHeaders = false,
         extraFields = mapOf(
             "deviceMake" to "Apple",
             "deviceModel" to "iPhone16,2",
@@ -190,8 +195,10 @@ class YouTubeMusicClient(
                 .header("Content-Type", "application/json")
                 .header("X-YouTube-Client-Name", profile.headerId)
                 .header("X-YouTube-Client-Version", profile.clientVersion)
-                .header("Origin", profile.host)
-                .header("Referer", "${profile.host}/")
+            if (profile.sendOriginHeaders) {
+                reqBuilder.header("Origin", profile.host)
+                reqBuilder.header("Referer", "${profile.host}/")
+            }
 
             if (creds != null && profile.sendCookies && creds.hasRequiredCookies()) {
                 val safeCookieHeader = YouTubeCookieUtils.sanitizeCookiesForRequest(creds.cookies)
@@ -917,6 +924,8 @@ class YouTubeMusicClient(
         videoId: String,
         forceRefresh: Boolean = false,
         quality: AudioQuality = AudioQuality.HIGH,
+        excludeProfiles: Set<String> = emptySet(),
+        preferHlsFallback: Boolean = false,
     ): StreamResolutionResult {
         val cleanId = videoId.trim()
         if (cleanId.isEmpty()) {
@@ -942,7 +951,9 @@ class YouTubeMusicClient(
             streamCache.invalidate(cleanId)
         }
 
-        var result = streams.resolve(cleanId, quality)
+        // If a previous progressive attempt was rejected with 403, try direct IOS HLS right away on fallback
+        // while also giving InnerTubeX a chance with the rejected profiles excluded.
+        var result = streams.resolve(cleanId, quality, excludeProfiles = excludeProfiles)
         if (result is StreamResolutionResult.Success) {
             streamCache.put(result.stream)
             return result
@@ -952,7 +963,7 @@ class YouTubeMusicClient(
         if ((firstError.retryable || firstError.reason == "EXPLICIT_UNSUPPORTED") && firstError.reason != "OFFLINE") {
             if (firstError.reason in setOf("NETWORK", "EXTRACTION_ERROR", "UNKNOWN")) {
                 delay(350L)
-                result = streams.resolve(cleanId, quality)
+                result = streams.resolve(cleanId, quality, excludeProfiles = excludeProfiles)
                 if (result is StreamResolutionResult.Success) {
                     streamCache.put(result.stream)
                     return result
@@ -960,7 +971,11 @@ class YouTubeMusicClient(
             }
             val latestError = (result as? StreamResolutionResult.Error) ?: firstError
             if (latestError.retryable || latestError.reason == "EXPLICIT_UNSUPPORTED") {
-                val fallback = resolveAudioStreamFallback(cleanId)
+                val fallback = resolveAudioStreamFallback(
+                    videoId = cleanId,
+                    excludeProfiles = excludeProfiles,
+                    preferHls = preferHlsFallback,
+                )
                 if (fallback is StreamResolutionResult.Success) {
                     streamCache.put(fallback.stream)
                     return fallback
@@ -975,9 +990,13 @@ class YouTubeMusicClient(
 
     /**
      * Direct OkHttp `/youtubei/v1/player` fallback across client profiles when InnerTubeX
-     * encounters a transient client/config/network extraction failure.
+     * encounters a transient client/config/network extraction failure or when a client URL was rejected.
      */
-    private suspend fun resolveAudioStreamFallback(videoId: String): StreamResolutionResult {
+    private suspend fun resolveAudioStreamFallback(
+        videoId: String,
+        excludeProfiles: Set<String> = emptySet(),
+        preferHls: Boolean = false,
+    ): StreamResolutionResult {
         if (OfflineMode.enabled) {
             return StreamResolutionResult.Error(
                 reason = "OFFLINE",
@@ -985,14 +1004,28 @@ class YouTubeMusicClient(
                 retryable = false,
             )
         }
+        val normalizedExcluded = excludeProfiles
+            .flatMap { listOf(it.uppercase(), it.substringBefore("__").uppercase()) }
+            .toSet()
         val hasSignedInSession = credentialsProvider()?.hasRequiredCookies() == true
-        val profiles = buildList {
-            add(androidVrProfile)
-            add(iosPlayerProfile)
+        val orderedProfiles = buildList {
+            if (preferHls) {
+                add(iosPlayerProfile)
+                add(androidVrProfile)
+            } else {
+                add(androidVrProfile)
+                add(iosPlayerProfile)
+            }
             if (hasSignedInSession) add(androidMusicProfile)
         }
+        val filtered = orderedProfiles.filterNot { profile ->
+            profile.name.uppercase() in normalizedExcluded ||
+                (normalizedExcluded.any { it.startsWith("${profile.name.uppercase()}_") } && profile.name == "ANDROID_VR" && !preferHls)
+        }.ifEmpty { orderedProfiles }
+
         var lastError: StreamResolutionResult.Error? = null
-        for (profile in profiles) {
+        var authError: StreamResolutionResult.Error? = null
+        for (profile in filtered) {
             val res = postInnerTube(
                 endpoint = "player",
                 bodyPayload = mapOf(
@@ -1009,9 +1042,17 @@ class YouTubeMusicClient(
                 Log.w("YouTubeMusicClient", "Fallback /player failed client=${profile.name} code=${res.code}")
                 continue
             }
-            when (val parsed = InnerTubeParser.parsePlayerStream(videoId, body, profile.name)) {
+            when (
+                val parsed = InnerTubeParser.parsePlayerStream(
+                    videoId = videoId,
+                    rawJson = body,
+                    clientUsed = profile.name,
+                    preferHls = preferHls && profile.name == "IOS",
+                )
+            ) {
                 is StreamResolutionResult.Success -> {
                     val enriched = parsed.stream.copy(
+                        profileId = profile.name,
                         requestHeaders = parsed.stream.requestHeaders.ifEmpty {
                             mapOf("User-Agent" to profile.userAgent)
                         },
@@ -1020,15 +1061,35 @@ class YouTubeMusicClient(
                 }
                 is StreamResolutionResult.Error -> {
                     Log.w("YouTubeMusicClient", "Fallback parse failed client=${profile.name} reason=${parsed.reason}")
+                    if (parsed.requiresAuth) authError = parsed
                     lastError = parsed
                 }
             }
         }
-        return lastError ?: StreamResolutionResult.Error(
+        return authError ?: lastError ?: StreamResolutionResult.Error(
             reason = "NETWORK",
             userMessage = "Network problem while loading this song.",
             retryable = true,
         )
+    }
+
+    fun recordStreamFailure(
+        profileId: String?,
+        clientUsed: String?,
+        isForbidden: Boolean,
+    ) {
+        if (streamsLazy.isInitialized()) {
+            streams.recordStreamFailure(profileId, clientUsed, isForbidden)
+        }
+    }
+
+    fun recordStreamSuccess(
+        profileId: String?,
+        clientUsed: String?,
+    ) {
+        if (streamsLazy.isInitialized()) {
+            streams.recordStreamSuccess(profileId, clientUsed)
+        }
     }
 
     /** Clears cached stream URLs and any WebView PO-token attestation after session changes. */

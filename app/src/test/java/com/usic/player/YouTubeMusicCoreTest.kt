@@ -167,6 +167,36 @@ class YouTubeMusicCoreTest {
     }
 
     @Test
+    fun parsePlayerStreamPrefersHlsWhenRequested() {
+        val mixedJson = """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "videoDetails": {"lengthSeconds": "204"},
+              "streamingData": {
+                "adaptiveFormats": [
+                  {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 160000, "approxDurationMs": "204000", "url": "https://rr2.googlevideo.com/videoplayback?expire=1900000000&id=2"}
+                ],
+                "hlsManifestUrl": "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1900000000/playlist/index.m3u8"
+              }
+            }
+        """.trimIndent()
+
+        val defaultRes = InnerTubeParser.parsePlayerStream("vid2", mixedJson, "IOS", preferHls = false)
+        assertTrue(defaultRes is StreamResolutionResult.Success)
+        assertEquals(
+            com.usic.player.data.ytm.StreamTransport.PROGRESSIVE,
+            (defaultRes as StreamResolutionResult.Success).stream.transport,
+        )
+
+        val hlsRes = InnerTubeParser.parsePlayerStream("vid2", mixedJson, "IOS", preferHls = true)
+        assertTrue(hlsRes is StreamResolutionResult.Success)
+        assertEquals(
+            com.usic.player.data.ytm.StreamTransport.HLS,
+            (hlsRes as StreamResolutionResult.Success).stream.transport,
+        )
+    }
+
+    @Test
     fun parseAccountMenuExtractsProfile() {
         val raw = """
             {

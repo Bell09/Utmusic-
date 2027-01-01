@@ -20,6 +20,13 @@ import com.metrolist.innertubex.extraction.ExtractedStream
 import com.metrolist.innertubex.extraction.InnerTubeExtractor
 import com.metrolist.innertubex.extraction.StreamResolveException
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
+import com.metrolist.innertubex.extraction.generateClientPlaybackNonce
+import com.metrolist.innertubex.extraction.strategy.ClientFailureKind
+import com.metrolist.innertubex.extraction.strategy.ClientHealthContent
+import com.metrolist.innertubex.extraction.strategy.ClientHealthMonitor
+import com.metrolist.innertubex.extraction.strategy.ClientHealthScope
+import com.metrolist.innertubex.extraction.strategy.ContentAwareFallbackStrategy
+import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
 import com.metrolist.innertubex.sabr.ExperimentalSabrApi
 import com.metrolist.innertubex.sabr.SabrAudioStream
 import com.metrolist.innertubex.sabr.SabrProtocolException
@@ -40,7 +47,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import okhttp3.ConnectionPool
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.math.min
 
 /**
  * Resolves playable audio through InnerTubeX (client fallback, player cipher handling,
@@ -102,18 +111,25 @@ class InnerTubeXStreams(
         repository = PlayerConfigRepository.disabled(),
     )
     private val cipher = YouTubeCipherService(httpClient, configStore)
+    private val healthMonitor = AdaptiveClientHealthMonitor()
+    private val fallbackStrategy = ContentAwareFallbackStrategy(
+        healthMonitor = healthMonitor,
+        catalog = PlaybackClientCatalog,
+    )
     private val extractor = InnerTubeExtractor(
-        configParser = YtConfigParserImpl(
+        YtConfigParserImpl(
             httpClient = httpClient,
             innerTube = innerTube,
             remotePlayerConfigStore = configStore,
             logger = innerTubeLogger,
             cipherService = cipher,
         ),
-        cipherService = cipher,
-        innerTube = innerTube,
-        tokenProvider = tokenProvider,
-        logger = innerTubeLogger,
+        cipher,
+        innerTube,
+        fallbackStrategy,
+        tokenProvider,
+        healthMonitor,
+        innerTubeLogger,
     )
 
     private var appliedSession: SanitizedSession? = null
@@ -191,20 +207,72 @@ class InnerTubeXStreams(
         runCatching { httpClient.close() }
     }
 
+    private fun currentHealthScope(): ClientHealthScope =
+        ClientHealthScope(
+            content = ClientHealthContent.NORMAL,
+            authenticated = !appliedSession?.cookieHeader.isNullOrBlank(),
+            wantVideo = false,
+        )
+
+    fun recordStreamFailure(
+        profileId: String?,
+        clientUsed: String?,
+        isForbidden: Boolean,
+    ) {
+        val scope = currentHealthScope()
+        val kind = if (isForbidden) ClientFailureKind.MEDIA_FORBIDDEN else ClientFailureKind.MEDIA_FAILURE
+        val targets = buildSet {
+            profileId?.takeIf { it.isNotBlank() }?.let {
+                add(it)
+                add(it.substringBefore("__"))
+            }
+            clientUsed?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+        if (targets.isEmpty()) return
+        targets.forEach { target ->
+            runCatching { healthMonitor.recordFailure(target, kind, scope) }
+        }
+        Log.w(TAG, "Recorded client failure kind=$kind targets=$targets")
+    }
+
+    fun recordStreamSuccess(
+        profileId: String?,
+        clientUsed: String?,
+    ) {
+        val scope = currentHealthScope()
+        val targets = buildSet {
+            profileId?.takeIf { it.isNotBlank() }?.let {
+                add(it)
+                add(it.substringBefore("__"))
+            }
+            clientUsed?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+        targets.forEach { target ->
+            runCatching { healthMonitor.recordSuccess(target, scope) }
+        }
+    }
+
     @OptIn(ExperimentalSabrApi::class)
     suspend fun resolve(
         videoId: String,
         audioQuality: AudioQuality = AudioQuality.HIGH,
+        excludeProfiles: Set<String> = emptySet(),
     ): StreamResolutionResult = withContext(Dispatchers.IO) {
         if (OfflineMode.enabled) {
             return@withContext failure("OFFLINE", "Offline mode is enabled.", retryable = false)
         }
         try {
             syncSession()
+            val normalizedExcluded = excludeProfiles
+                .flatMap { listOf(it, it.substringBefore("__")) }
+                .filter { it.isNotBlank() }
+                .toSet()
             val stream = extractor.extract(
-                videoId = videoId,
-                hints = HINTS,
-                audioQuality = audioQuality,
+                videoId,
+                HINTS,
+                normalizedExcluded,
+                audioQuality,
+                generateClientPlaybackNonce(),
             ) ?: return@withContext failure("NO_PLAYABLE_STREAM", "No playable audio for this track.")
 
             val transport = transportFor(stream)
@@ -396,5 +464,68 @@ class InnerTubeXStreams(
                 StreamTransport.BOUNDED_RANGE -> "YTM Range ${bitrateBps / 1000}kbps"
                 StreamTransport.PROGRESSIVE -> "YTM ${bitrateBps / 1000}kbps"
             }
+    }
+}
+
+/**
+ * Thread-safe [ClientHealthMonitor] with decaying failure penalties so InnerTubeX rotates away
+ * from clients that recently returned HTTP 403/401/410 or failed playback.
+ */
+private class AdaptiveClientHealthMonitor(
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+) : ClientHealthMonitor {
+    private data class Entry(
+        val strikes: Int,
+        val lastFailureMs: Long,
+    )
+
+    private val entries = ConcurrentHashMap<String, Entry>()
+
+    private fun key(clientId: String, scope: ClientHealthScope?): String {
+        val scopeKey = if (scope == null) "global" else "${scope.content.name}:${scope.authenticated}:${scope.wantVideo}"
+        return "$scopeKey:$clientId"
+    }
+
+    override fun scoreAdjustment(clientId: String, scope: ClientHealthScope?): Int {
+        val entry = entries[key(clientId, scope)] ?: entries[key(clientId.substringBefore("__"), scope)] ?: return 0
+        val ageMs = (nowMs() - entry.lastFailureMs).coerceAtLeast(0L)
+        if (ageMs >= DECAY_WINDOW_MS) {
+            entries.remove(key(clientId, scope))
+            return 0
+        }
+        val decay = 1.0 - (ageMs.toDouble() / DECAY_WINDOW_MS.toDouble())
+        val rawPenalty = min(MAX_PENALTY, entry.strikes * PENALTY_PER_STRIKE)
+        return -(rawPenalty * decay).toInt()
+    }
+
+    override fun recordSuccess(clientId: String, scope: ClientHealthScope?) {
+        entries.remove(key(clientId, scope))
+        val baseId = clientId.substringBefore("__")
+        if (baseId != clientId) {
+            entries.remove(key(baseId, scope))
+        }
+    }
+
+    override fun recordFailure(clientId: String, kind: ClientFailureKind, scope: ClientHealthScope?) {
+        val weight = when (kind) {
+            ClientFailureKind.MEDIA_FORBIDDEN -> 2
+            ClientFailureKind.TOKEN,
+            ClientFailureKind.PLAYABILITY,
+            ClientFailureKind.MEDIA_FAILURE,
+            ClientFailureKind.PLAYER_REQUEST,
+            -> 1
+        }
+        val now = nowMs()
+        entries.compute(key(clientId, scope)) { _, prev ->
+            val priorStrikes = if (prev != null && now - prev.lastFailureMs < DECAY_WINDOW_MS) prev.strikes else 0
+            Entry(strikes = min(MAX_STRIKES, priorStrikes + weight), lastFailureMs = now)
+        }
+    }
+
+    private companion object {
+        const val DECAY_WINDOW_MS = 10 * 60_000L
+        const val PENALTY_PER_STRIKE = 200
+        const val MAX_STRIKES = 5
+        const val MAX_PENALTY = 1_000
     }
 }
