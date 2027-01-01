@@ -367,7 +367,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.onBufferingChange = { buffering ->
             val engineTrackId = audioEngine.currentTrackId()
             val uiTrackId = _uiState.value.currentTrack?.id
-            if (engineTrackId == null || uiTrackId == null || engineTrackId == uiTrackId) {
+            if (!(streamResolveJob?.isActive == true && !buffering) &&
+                (engineTrackId == null || uiTrackId == null || engineTrackId == uiTrackId)
+            ) {
                 _uiState.update { it.copy(isBuffering = buffering) }
                 if (!buffering) stallSinceMs = 0L
             }
@@ -376,6 +378,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isCrossfading = active) }
         }
         audioEngine.onError = { msg ->
+            _uiState.update { it.copy(isBuffering = false, isPlaying = false) }
             val st = _uiState.value
             val current = st.currentTrack
             if (st.store.settings.autoSkipOnError && current != null && consecutiveAutoSkips < 5) {
@@ -2176,7 +2179,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 durationMs = if (stream.durationMs > 0L) stream.durationMs else track.durationMs,
                 qualityLabel = stream.qualityLabel,
             )
-            if (useCrossfade && crossfadeDurationMs > 0L && autoPlay) {
+            val loadedOk = if (useCrossfade && crossfadeDurationMs > 0L && autoPlay) {
                 audioEngine.crossfadeToTrack(
                     track = updatedTrack,
                     crossfadeDurationMs = crossfadeDurationMs,
@@ -2191,6 +2194,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     sabr = stream.sabr,
                 )
                 audioEngine.applyFx(resolvedFx)
+                true
             } else {
                 audioEngine.loadTrack(
                     track = updatedTrack,
@@ -2205,6 +2209,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     mimeType = stream.mimeType,
                     sabr = stream.sabr,
                 )
+            }
+            if (!loadedOk) {
+                _uiState.update { state ->
+                    if (state.currentTrack?.id == track.id) {
+                        state.copy(isBuffering = false, isPlaying = false)
+                    } else state
+                }
+                return
             }
             val actuallyPlaying = if (useCrossfade && crossfadeDurationMs > 0L && autoPlay) true else audioEngine.isPlaying()
             _uiState.update { state ->
@@ -2316,7 +2328,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePlayPause() {
         val st = _uiState.value
-        if (st.currentTrack == null) return
+        val currentTrack = st.currentTrack ?: return
         if (st.isPlaying) {
             userExplicitlyPaused = true
             audioEngine.pause()
@@ -2325,7 +2337,12 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             userExplicitlyPaused = false
             ensurePlaybackService()
-            if (audioEngine.currentTrackId() != st.currentTrack.id) {
+            if (audioEngine.currentTrackId() != currentTrack.id || !audioEngine.hasLoadedTrack()) {
+                if (streamResolveJob?.isActive == true) {
+                    _uiState.update { it.copy(isBuffering = true) }
+                } else {
+                    playTrack(currentTrack)
+                }
                 return
             }
             audioEngine.play()

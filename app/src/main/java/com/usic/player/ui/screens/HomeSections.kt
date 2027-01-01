@@ -2,6 +2,13 @@ package com.usic.player.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -86,6 +95,7 @@ import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val HOME_VIEW_PLAY_REGEX = Regex("""(?i)\b\d+(?:[.,]\d+)?\s*[KMBT]?\s*(?:views?|plays?)\b""")
@@ -229,6 +239,7 @@ internal fun HomeSpeedDialSection(
                             } else {
                                 DieShuffleTile(
                                     cornerDp = tileCorner,
+                                    accent = accent,
                                     onClick = onShuffleMix,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -397,46 +408,157 @@ private fun CleanSpeedDialTile(
     }
 }
 
-/** 9th Speed dial tile on page 1: solid muted dark rounded square with a centered 5-dot die pattern (no text). */
+/** 9th Speed dial tile on page 1: transparent rounded die tile with gentle idle motion and tap roll animation. */
 @Composable
 private fun DieShuffleTile(
     cornerDp: Dp,
+    accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
     val shape = RoundedCornerShape(cornerDp)
-    val tileBg = if (tokens.isLight) {
-        tokens.surfaceVariant.copy(alpha = 0.90f)
+    val scope = rememberCoroutineScope()
+
+    var dieFace by remember { mutableIntStateOf(5) }
+    var isRolling by remember { mutableStateOf(false) }
+    val rollRotation = remember { Animatable(0f) }
+    val rollScale = remember { Animatable(1f) }
+    val rollGlow = remember { Animatable(0f) }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "die_idle")
+    val idleTilt by infiniteTransition.animateFloat(
+        initialValue = -3.5f,
+        targetValue = 3.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "die_idle_tilt",
+    )
+    val idleBreath by infiniteTransition.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "die_idle_breath",
+    )
+    val idlePipAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.78f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "die_idle_pip_alpha",
+    )
+
+    val basePipColor = if (tokens.isLight) tokens.text else Color.White
+    val baseBorderColor = if (tokens.isLight) {
+        tokens.text.copy(alpha = 0.16f)
     } else {
-        Color(0xFF3E3F42).copy(alpha = 0.92f)
+        Color.White.copy(alpha = 0.24f)
     }
-    val pipColor = if (tokens.isLight) tokens.text.copy(alpha = 0.78f) else Color(0xFFD8D9DC)
+    val glowFactor = rollGlow.value.coerceIn(0f, 1f)
+    val borderColor = lerp(baseBorderColor, accent.copy(alpha = 0.75f), glowFactor)
+    val pipColor = lerp(
+        basePipColor.copy(alpha = idlePipAlpha),
+        lerp(basePipColor, accent, 0.35f),
+        glowFactor,
+    )
+    val fillColor = if (glowFactor > 0.01f) {
+        accent.copy(alpha = 0.10f * glowFactor)
+    } else {
+        Color.Transparent
+    }
 
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .tapScale(pressedScale = 0.94f)
+            .tapScale(pressedScale = 0.92f)
             .clip(shape)
-            .background(tileBg)
-            .clickable(onClick = onClick)
+            .background(fillColor)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .clickable {
+                onClick()
+                if (!isRolling) {
+                    isRolling = true
+                    scope.launch {
+                        val spinJob = launch {
+                            rollRotation.animateTo(
+                                targetValue = rollRotation.value + 360f,
+                                animationSpec = spring(dampingRatio = 0.62f, stiffness = 240f),
+                            )
+                            rollRotation.snapTo(rollRotation.value % 360f)
+                        }
+                        val scaleJob = launch {
+                            rollScale.animateTo(0.80f, tween(70, easing = FastOutSlowInEasing))
+                            rollScale.animateTo(1.12f, tween(160, easing = FastOutSlowInEasing))
+                            rollScale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 360f))
+                        }
+                        val glowJob = launch {
+                            rollGlow.animateTo(1f, tween(100))
+                            rollGlow.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
+                        }
+                        val faces = listOf(1, 2, 3, 4, 5, 6)
+                        repeat(5) {
+                            val candidates = faces.filter { it != dieFace }
+                            dieFace = candidates.random()
+                            delay(65L)
+                        }
+                        val finalCandidates = faces.filter { it != dieFace }
+                        dieFace = finalCandidates.random()
+                        spinJob.join()
+                        scaleJob.join()
+                        glowJob.join()
+                        isRolling = false
+                    }
+                }
+            }
             .semantics { contentDescription = "Shuffle mix" }
             .testTag("speed_dial_shuffle_mix"),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize(0.70f)) {
-            val r = size.minDimension * 0.088f
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize(0.70f)
+                .graphicsLayer {
+                    rotationZ = rollRotation.value + idleTilt
+                    val combinedScale = rollScale.value * idleBreath
+                    scaleX = combinedScale
+                    scaleY = combinedScale
+                },
+        ) {
+            val r = size.minDimension * 0.09f
             val inset = size.minDimension * 0.18f
             val cx = size.width / 2f
             val cy = size.height / 2f
-            val pips = listOf(
-                Offset(inset, inset),
-                Offset(size.width - inset, inset),
-                Offset(cx, cy),
-                Offset(inset, size.height - inset),
-                Offset(size.width - inset, size.height - inset),
-            )
+            val tl = Offset(inset, inset)
+            val tr = Offset(size.width - inset, inset)
+            val ml = Offset(inset, cy)
+            val c = Offset(cx, cy)
+            val mr = Offset(size.width - inset, cy)
+            val bl = Offset(inset, size.height - inset)
+            val br = Offset(size.width - inset, size.height - inset)
+
+            val pips = when (dieFace) {
+                1 -> listOf(c)
+                2 -> listOf(tl, br)
+                3 -> listOf(tl, c, br)
+                4 -> listOf(tl, tr, bl, br)
+                6 -> listOf(tl, tr, ml, mr, bl, br)
+                else -> listOf(tl, tr, c, bl, br)
+            }
             pips.forEach { pt ->
+                if (glowFactor > 0.05f) {
+                    drawCircle(
+                        color = accent.copy(alpha = 0.28f * glowFactor),
+                        radius = r * 1.75f,
+                        center = pt,
+                    )
+                }
                 drawCircle(color = pipColor, radius = r, center = pt)
             }
         }

@@ -19,7 +19,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -273,17 +272,6 @@ class UsicAudioEngine(context: Context) {
 
     private fun applyGaplessConfig(exo: ExoPlayer) {
         exo.pauseAtEndOfMediaItems = false
-        exo.trackSelectionParameters = exo.trackSelectionParameters
-            .buildUpon()
-            .setAudioOffloadPreferences(
-                TrackSelectionParameters.AudioOffloadPreferences.Builder()
-                    .setAudioOffloadMode(
-                        TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
-                    )
-                    .setIsGaplessSupportRequired(gaplessPlaybackEnabled)
-                    .build(),
-            )
-            .build()
     }
 
     fun resetRecoveryBudget() {
@@ -566,12 +554,12 @@ class UsicAudioEngine(context: Context) {
             if (rangeChunkBytes != null) StreamTransport.BOUNDED_RANGE else StreamTransport.PROGRESSIVE,
         mimeType: String? = null,
         sabr: SabrStreamHandle? = null,
-    ) {
+    ): Boolean {
         volumeFadeJob?.cancel()
         cancelCrossfadeAndRestore()
         val deck = activeDeck ?: createDeck(effectiveMasterVolume()).also { activeDeck = it }
         if (autoPlay) requestAudioFocus()
-        loadIntoDeck(
+        return loadIntoDeck(
             deck = deck,
             track = track,
             autoPlay = autoPlay,
