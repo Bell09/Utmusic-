@@ -246,41 +246,20 @@ fun LibraryScreen(
             }
         }
 
-        // Action row: Import + New playlist (hidden on dedicated Playlists & Artists pages)
+        // Action row: Import (hidden on dedicated Playlists & Artists pages)
         if (uiState.libraryTab != LibTab.ARTISTS && uiState.libraryTab != LibTab.PLAYLISTS) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                OutlinedButton(
+                    onClick = onImportAudio,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("import_audio_button"),
                 ) {
-                    OutlinedButton(
-                        onClick = onImportAudio,
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("import_audio_button"),
-                    ) {
-                        Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Import", color = tokens.text, fontWeight = FontWeight.SemiBold)
-                    }
-                    Button(
-                        onClick = { showCreateForm = !showCreateForm },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = tokens.textOnAccent,
-                        ),
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("new_playlist_button"),
-                    ) {
-                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("New playlist", fontWeight = FontWeight.SemiBold)
-                    }
+                    Icon(Icons.Rounded.UploadFile, null, tint = tokens.text, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import", color = tokens.text, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -308,87 +287,68 @@ fun LibraryScreen(
             }
         }
 
-        // Compact YouTube Music sync / connect strip
-        item {
-            when (val status = uiState.ytmAuthStatus) {
-                is YtmAuthStatus.Authenticated -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF10B981).copy(alpha = 0.12f))
-                            .border(1.dp, Color(0xFF10B981).copy(alpha = 0.30f), RoundedCornerShape(14.dp))
-                            .clickable(enabled = !uiState.ytmLibrarySyncing) { onSyncYtmLibrary() }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("library_ytm_sync"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+        // Compact YouTube Music sync strip (hidden when signed out)
+        val ytmStatus = uiState.ytmAuthStatus
+        if (ytmStatus is YtmAuthStatus.Authenticated || ytmStatus is YtmAuthStatus.Expired) {
+            item {
+                when (ytmStatus) {
+                    is YtmAuthStatus.Authenticated -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF10B981).copy(alpha = 0.12f))
+                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                                .clickable(enabled = !uiState.ytmLibrarySyncing) { onSyncYtmLibrary() }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("library_ytm_sync"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "YouTube Music · ${ytmStatus.account.displayName}",
+                                    color = tokens.text,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (uiState.ytmLibrarySyncing) "Syncing library…"
+                                    else "${uiState.ytmLibrary.playlists.size} playlists · ${uiState.ytmLibrary.likedSongs.size} liked · Tap to sync",
+                                    color = tokens.textMuted,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            Icon(Icons.Rounded.Sync, "Sync YouTube Music", tint = accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    is YtmAuthStatus.Expired -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
+                                .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .clickable { onSignInYtm() }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("library_ytm_reauth"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
                             Text(
-                                text = "YouTube Music · ${status.account.displayName}",
+                                text = "YouTube Music session expired · Tap to sign in again",
                                 color = tokens.text,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (uiState.ytmLibrarySyncing) "Syncing library…"
-                                else "${uiState.ytmLibrary.playlists.size} playlists · ${uiState.ytmLibrary.likedSongs.size} liked · Tap to sync",
-                                color = tokens.textMuted,
-                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f),
                             )
                         }
-                        Icon(Icons.Rounded.Sync, "Sync YouTube Music", tint = accent, modifier = Modifier.size(18.dp))
                     }
-                }
-                is YtmAuthStatus.Expired -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFF59E0B).copy(alpha = 0.14f))
-                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .clickable { onSignInYtm() }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("library_ytm_reauth"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.WarningAmber, null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "YouTube Music session expired · Tap to sign in again",
-                            color = tokens.text,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                else -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Transparent)
-                            .border(1.dp, tokens.text.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                            .clickable { onSignInYtm() }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .testTag("library_ytm_connect"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "Connect YouTube Music to sync playlists & liked songs",
-                            color = tokens.text,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    else -> Unit
                 }
             }
         }

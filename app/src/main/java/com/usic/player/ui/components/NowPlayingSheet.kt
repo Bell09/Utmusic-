@@ -625,6 +625,7 @@ fun NowPlayingSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .onGloballyPositioned { coords ->
                             val shift = if (externalMorphMode) (morphTranslationYProvider?.invoke() ?: 0f) else dismissOffset.value
                             val contentShift = if (externalMorphMode) {
@@ -655,27 +656,6 @@ fun NowPlayingSheet(
                         }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    IconButton(
-                        onClick = { animateCollapse(0f) },
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .tapScale(pressedScale = 0.84f)
-                            .glowHalo(primaryColor, alpha = 0.10f, radiusDp = 20.dp)
-                            .graphicsLayer {
-                                val p = (dismissOffset.value.coerceAtLeast(0f) / (dismissThresholdPx * 2.5f)).coerceIn(0f, 1f)
-                                translationY = p * 5.dp.toPx()
-                                alpha = 1f - p * 0.30f
-                            }
-                            .testTag("np_minimize_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.cd_minimize),
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -1284,21 +1264,27 @@ fun NowPlayingSheet(
                                             ) {
                                                 Text(
                                                     text = currentTrack.title,
-                                                    color = Color.White,
-                                                    fontSize = 24.sp,
-                                                    lineHeight = 28.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    letterSpacing = (-0.2).sp,
+                                                    style = TextStyle(
+                                                        brush = dynamicTextBrush,
+                                                        fontFamily = LocalAlloFontFamily.current,
+                                                        fontSize = 24.sp,
+                                                        lineHeight = 28.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        letterSpacing = (-0.2).sp,
+                                                        textAlign = TextAlign.Start,
+                                                    ),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Start,
                                                 )
                                                 Text(
                                                     text = currentTrack.artist,
-                                                    color = Color.White.copy(alpha = 0.78f),
-                                                    fontSize = 15.sp,
-                                                    lineHeight = 18.sp,
-                                                    fontWeight = FontWeight.Normal,
+                                                    style = TextStyle(
+                                                        brush = dynamicMutedTextBrush,
+                                                        fontFamily = LocalAlloFontFamily.current,
+                                                        fontSize = 15.sp,
+                                                        lineHeight = 18.sp,
+                                                        fontWeight = FontWeight.Normal,
+                                                    ),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
@@ -1716,6 +1702,14 @@ fun NowPlayingSheet(
                             onSetAlignment = { nextAlign ->
                                 onUpdateSettings { s -> s.copy(lyricsAlignment = nextAlign) }
                             },
+                            wordStyle = LyricsAnimationStyle.fromKey(settings.lyricsAnimationStyle),
+                            textZoom = settings.lyricsTextZoom,
+                            onSetWordStyle = { st ->
+                                onUpdateSettings { s -> s.copy(lyricsAnimationStyle = st.key) }
+                            },
+                            onSetTextZoom = { z ->
+                                onUpdateSettings { s -> s.copy(lyricsTextZoom = z) }
+                            },
                         )
                     }
 
@@ -2036,25 +2030,31 @@ private fun LyricsPane(
     onRefreshLyrics: (() -> Unit)? = null,
     onSetTextSize: (LyricsTextSize) -> Unit = {},
     onSetAlignment: (LyricsAlignment) -> Unit = {},
+    wordStyle: LyricsAnimationStyle = LyricsAnimationStyle.APPLE,
+    textZoom: Float = 1f,
+    onSetWordStyle: (LyricsAnimationStyle) -> Unit = {},
+    onSetTextZoom: (Float) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var autoScroll by remember(autoScrollDefault) { mutableStateOf(autoScrollDefault) }
     var showDisplayControls by remember { mutableStateOf(false) }
     var quoteStartIndex by remember(track.id) { mutableStateOf<Int?>(null) }
+    var pinchZoom by remember { mutableStateOf(1f) }
+    val effectiveZoom = (textZoom * pinchZoom).coerceIn(0.7f, 1.8f)
 
     val targetActiveFont = when (textSize) {
         LyricsTextSize.SMALL -> 18f
         LyricsTextSize.MEDIUM -> 23f
         LyricsTextSize.LARGE -> 28f
         LyricsTextSize.XLARGE -> 33f
-    }
+    } * effectiveZoom
     val targetInactiveFont = when (textSize) {
         LyricsTextSize.SMALL -> 14f
         LyricsTextSize.MEDIUM -> 18.5f
         LyricsTextSize.LARGE -> 22.5f
         LyricsTextSize.XLARGE -> 26.5f
-    }
+    } * effectiveZoom
     val activeFont by animateFloatAsState(
         targetValue = targetActiveFont,
         animationSpec = tween(180, easing = UtEasing),
@@ -2083,7 +2083,6 @@ private fun LyricsPane(
     }
 
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
-    var needsInitialSnap by remember(track.id, lyrics) { mutableStateOf(true) }
 
     // Only pause auto-scroll on real user drags, never on programmatic auto-scroll animations.
     LaunchedEffect(isUserDragging) {
@@ -2092,28 +2091,13 @@ private fun LyricsPane(
         }
     }
 
-    // Snap instantly on initial lyrics load / tab open or large jumps so lyrics never slowly
-    // scroll from row 0 trying to catch up; animate smoothly for normal line-by-line steps.
-    LaunchedEffect(activeIndex, autoScroll, lyrics) {
-        if (!autoScroll || lyrics.isEmpty()) return@LaunchedEffect
-        if (activeIndex < 0) {
-            if (needsInitialSnap && listState.firstVisibleItemIndex > 0) {
-                runCatching { listState.scrollToItem(0) }
-                needsInitialSnap = false
-            }
-            return@LaunchedEffect
-        }
-        if (activeIndex !in lyrics.indices) return@LaunchedEffect
-        val viewportH = listState.layoutInfo.viewportSize.height
-        val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
-        val distance = abs(listState.firstVisibleItemIndex - activeIndex)
-        if (needsInitialSnap || distance > 5) {
-            runCatching { listState.scrollToItem(index = activeIndex, scrollOffset = targetOffset) }
-            if (viewportH > 0) needsInitialSnap = false
-        } else {
-            runCatching { listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset) }
-        }
-    }
+    LyricsAutoScrollEffect(
+        listState = listState,
+        lyrics = lyrics,
+        activeIndex = activeIndex,
+        positionMs = syncedPosMs,
+        enabled = autoScroll && !loading,
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -2183,10 +2167,12 @@ private fun LyricsPane(
                         }
                     }
                     if (translating) {
-                        CircularProgressIndicator(
+                        ExpressiveLoadingIndicator(
+                            modifier = Modifier.size(16.dp),
                             color = accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(14.dp),
+                            containerColor = Color.Transparent,
+                            contained = false,
+                            contentDescription = "Translating lyrics",
                         )
                     } else if (!provider.isNullOrBlank()) {
                         Text(
@@ -2236,6 +2222,7 @@ private fun LyricsPane(
                 enter = expandVertically(animationSpec = tween(220, easing = UtEasing)) + fadeIn(tween(180)),
                 exit = shrinkVertically(animationSpec = tween(180, easing = UtEasing)) + fadeOut(tween(130)),
             ) {
+                Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2359,13 +2346,28 @@ private fun LyricsPane(
                         }
                     }
                 }
+                LyricsMotionControls(
+                    selectedStyle = wordStyle,
+                    accent = accent,
+                    zoom = effectiveZoom,
+                    onSelectStyle = onSetWordStyle,
+                    onResetZoom = {
+                        pinchZoom = 1f
+                        onSetTextZoom(1f)
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                )
+                }
             }
 
             when {
-                loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = accent)
-                    }
+                loading && lyrics.isEmpty() -> {
+                    LyricsLoadingPlaceholder(
+                        textColor = Color.White,
+                        alignment = alignment,
+                        accent = accent,
+                        lineHeight = inactiveFont.dp,
+                    )
                 }
                 lyrics.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -2377,6 +2379,14 @@ private fun LyricsPane(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .lyricsPinchZoom(
+                                enabled = !loading,
+                                onZoomDelta = { delta -> pinchZoom = (pinchZoom * delta).coerceIn(0.7f, 1.8f) },
+                                onPinchEnd = {
+                                    onSetTextZoom((textZoom * pinchZoom).coerceIn(0.7f, 1.8f))
+                                    pinchZoom = 1f
+                                },
+                            )
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
@@ -2444,28 +2454,6 @@ private fun LyricsPane(
                         ) { idx, line ->
                             val isActive = idx == activeIndex
                             val dist = if (activeIndex >= 0) abs(idx - activeIndex) else 1
-                            val targetScale = when {
-                                isActive -> 1.035f
-                                dist == 1 -> 0.99f
-                                else -> 0.96f
-                            }
-                            val targetAlpha = when {
-                                isActive -> 1f
-                                dist == 1 && idx > activeIndex -> 0.60f
-                                dist == 1 -> 0.48f
-                                dist == 2 -> 0.36f
-                                else -> 0.26f
-                            }
-                            val lineScale by animateFloatAsState(
-                                targetValue = targetScale,
-                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-                                label = "lyric_line_scale_$idx",
-                            )
-                            val inactiveAlpha by animateFloatAsState(
-                                targetValue = targetAlpha,
-                                animationSpec = tween(300, easing = FastOutSlowInEasing),
-                                label = "lyric_line_alpha_$idx",
-                            )
                             val translated = translations.getOrNull(idx)?.trim()
                                 ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
                             val romanized = romanizations.getOrNull(idx)?.trim()
@@ -2478,11 +2466,12 @@ private fun LyricsPane(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer {
-                                        scaleX = lineScale
-                                        scaleY = lineScale
-                                        transformOrigin = TransformOrigin(originX, 0.5f)
-                                    }
+                                    .lyricsLineMotion(
+                                        active = isActive,
+                                        distance = dist,
+                                        originX = originX,
+                                        label = "lyr_line_$idx",
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .combinedClickable(
                                         onClick = {
@@ -2502,18 +2491,19 @@ private fun LyricsPane(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     if (isActive) {
-                                        WordHighlightText(
+                                        AnimatedWordLyrics(
                                             line = line,
                                             positionMs = syncedPosMs,
                                             accent = accent,
                                             fontSize = activeFont,
-                                            maxLines = 4,
                                             alignment = alignment,
+                                            style = wordStyle,
+                                            maxLines = 4,
                                         )
                                     } else {
                                         Text(
                                             text = line.text,
-                                            color = Color.White.copy(alpha = inactiveAlpha),
+                                            color = Color.White,
                                             fontSize = inactiveFont.sp,
                                             fontWeight = FontWeight.Bold,
                                             textAlign = textAlign,
@@ -2540,7 +2530,9 @@ private fun LyricsPane(
                                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                             textAlign = textAlign,
                                             lineHeight = (inactiveFont * 1.22f).sp,
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .lyricsTranslatingShimmer(active = translating),
                                         )
                                     }
                                 }
@@ -2550,6 +2542,14 @@ private fun LyricsPane(
                 }
             }
         }
+
+        LyricsRefreshIndicator(
+            visible = loading && lyrics.isNotEmpty(),
+            accent = accent,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp),
+        )
 
         AnimatedVisibility(
             visible = !autoScroll && activeIndex >= 0 && lyrics.isNotEmpty(),
@@ -2570,11 +2570,6 @@ private fun LyricsPane(
                     .background(accent)
                     .clickable {
                         autoScroll = true
-                        scope.launch {
-                            val viewportH = listState.layoutInfo.viewportSize.height
-                            val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
-                            listState.animateScrollToItem(activeIndex, targetOffset)
-                        }
                     }
                     .padding(horizontal = 18.dp, vertical = 10.dp)
                     .testTag("lyrics_resync_button"),
@@ -2654,11 +2649,12 @@ private fun InlinePopUpLyricBar(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(vertical = 4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.55f),
-                            modifier = Modifier.size(16.dp),
+                        ExpressiveLoadingIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = Color.White.copy(alpha = 0.70f),
+                            containerColor = Color.Transparent,
+                            contained = false,
+                            contentDescription = "Loading lyrics",
                         )
                         Text(
                             text = "Loading lyrics…",
@@ -3284,19 +3280,12 @@ private fun QueuePane(
                     enableDismissFromStartToEnd = false,
                     enableDismissFromEndToStart = draggedIndex == null,
                     backgroundContent = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFFE11D48).copy(alpha = 0.28f))
-                                .padding(end = 18.dp),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Remove from queue",
-                                tint = Color(0xFFFDA4AF),
-                                modifier = Modifier.size(20.dp),
+                        if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFFE11D48).copy(alpha = 0.28f)),
                             )
                         }
                     },

@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.usic.player.R
 import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.Track
+import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.ui.theme.boostVibrantGlowColor
 import com.usic.player.ui.theme.lerpColor
@@ -159,6 +161,51 @@ fun MiniPlayer(
         animationSpec = tween(550),
         label = "mini_glass_tint",
     )
+    val dynamicPrimary by animateColorAsState(
+        targetValue = rawC1,
+        animationSpec = tween(420, easing = UtEasing),
+        label = "mini_dynamic_primary",
+    )
+    val dynamicSecondary by animateColorAsState(
+        targetValue = rawC2,
+        animationSpec = tween(420, easing = UtEasing),
+        label = "mini_dynamic_secondary",
+    )
+    val dynamicTextBrush = remember(dynamicPrimary, dynamicSecondary, isDarkSurface, tokens.text) {
+        if (isDarkSurface) {
+            Brush.linearGradient(
+                colors = listOf(
+                    lerpColor(Color.White, dynamicPrimary, 0.34f),
+                    lerpColor(Color(0xFFF6F2F4), dynamicSecondary, 0.30f),
+                    lerpColor(Color.White, dynamicPrimary, 0.22f),
+                ),
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    lerpColor(tokens.text, dynamicPrimary, 0.34f),
+                    lerpColor(tokens.text, dynamicSecondary, 0.28f),
+                ),
+            )
+        }
+    }
+    val dynamicMutedTextBrush = remember(dynamicPrimary, dynamicSecondary, isDarkSurface, tokens.textMuted) {
+        if (isDarkSurface) {
+            Brush.linearGradient(
+                colors = listOf(
+                    lerpColor(Color.White, dynamicPrimary, 0.38f).copy(alpha = 0.78f),
+                    lerpColor(Color(0xFFECE6EB), dynamicSecondary, 0.34f).copy(alpha = 0.72f),
+                ),
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    lerpColor(tokens.textMuted, dynamicPrimary, 0.34f).copy(alpha = 0.84f),
+                    lerpColor(tokens.textMuted, dynamicSecondary, 0.28f).copy(alpha = 0.78f),
+                ),
+            )
+        }
+    }
 
     val tipHighlight = remember(glowEnd, isDarkSurface) {
         if (isDarkSurface) lerpColor(glowEnd, Color(0xFFFFFCEB), 0.72f)
@@ -472,20 +519,26 @@ fun MiniPlayer(
                         ) {
                             Text(
                                 text = current.title,
-                                color = tokens.text,
-                                fontSize = 15.5.sp,
-                                lineHeight = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.2).sp,
+                                style = TextStyle(
+                                    brush = dynamicTextBrush,
+                                    fontFamily = LocalAlloFontFamily.current,
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.2).sp,
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = current.artist,
-                                color = tokens.textMuted.copy(alpha = if (tokens.isLight) 0.78f else 0.80f),
-                                fontSize = 12.5.sp,
-                                lineHeight = 15.sp,
-                                fontWeight = FontWeight.Normal,
+                                style = TextStyle(
+                                    brush = dynamicMutedTextBrush,
+                                    fontFamily = LocalAlloFontFamily.current,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 15.sp,
+                                    fontWeight = FontWeight.Normal,
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

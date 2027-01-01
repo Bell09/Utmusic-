@@ -207,7 +207,7 @@ data class AppSettingsState(
     // Phase D: DSP and transitions
     val volumeNormalization: Boolean = false,
     val skipSilence: Boolean = false,
-    val gaplessPlayback: Boolean = false,
+    val gaplessPlayback: Boolean = true,
     val crossfadeMs: Int = 0,
     val crossfadeCurve: CrossfadeCurve = CrossfadeCurve.EQUAL_POWER,
     val crossfadeOnSkip: Boolean = false,
@@ -224,6 +224,8 @@ data class AppSettingsState(
     val lyricsTextSize: LyricsTextSize = LyricsTextSize.MEDIUM,
     val lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
     val lyricsAutoScroll: Boolean = true,
+    val lyricsAnimationStyle: String = "APPLE",
+    val lyricsTextZoom: Float = 1f,
     val lyricsKeepScreenOn: Boolean = false,
     val lyricsRomanize: Boolean = false,
     val lyricsTranslationLanguage: String = "",

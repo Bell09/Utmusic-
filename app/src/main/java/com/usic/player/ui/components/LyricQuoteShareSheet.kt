@@ -375,10 +375,12 @@ fun LyricQuoteShareDialog(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         if (sharing) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
+                            ExpressiveLoadingIndicator(
                                 modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                containerColor = Color.Transparent,
+                                contained = false,
+                                contentDescription = "Sharing lyric card",
                             )
                         } else {
                             Icon(

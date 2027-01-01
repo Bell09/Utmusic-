@@ -477,6 +477,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             audioEngine.applyFx(loadedStore.globalFx)
             audioEngine.setNormalizationEnabled(loadedStore.settings.volumeNormalization)
             audioEngine.setSkipSilenceEnabled(loadedStore.settings.skipSilence)
+            audioEngine.setGaplessPlaybackEnabled(loadedStore.settings.gaplessPlayback)
             OfflineMode.setEnabled(loadedStore.settings.offlineMode)
             audioCache.setCacheLimitMb(loadedStore.settings.audioCacheLimitMb)
             _uiState.update {
@@ -2950,6 +2951,9 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         if (before.skipSilence != after.skipSilence) {
             audioEngine.setSkipSilenceEnabled(after.skipSilence)
         }
+        if (before.gaplessPlayback != after.gaplessPlayback) {
+            audioEngine.setGaplessPlaybackEnabled(after.gaplessPlayback)
+        }
         if (before.audioCacheLimitMb != after.audioCacheLimitMb) {
             audioCache.setCacheLimitMb(after.audioCacheLimitMb)
             refreshCacheStats()
@@ -3265,6 +3269,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.applyFx(parsed.globalFx)
         audioEngine.setNormalizationEnabled(parsed.settings.volumeNormalization)
         audioEngine.setSkipSilenceEnabled(parsed.settings.skipSilence)
+        audioEngine.setGaplessPlaybackEnabled(parsed.settings.gaplessPlayback)
         OfflineMode.setEnabled(parsed.settings.offlineMode)
         audioCache.setCacheLimitMb(parsed.settings.audioCacheLimitMb)
         pauseOnMute.reset(null)

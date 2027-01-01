@@ -135,7 +135,6 @@ fun InlineSyncedLyricsPanel(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
-    var needsInitialSnap by remember(lyrics) { mutableStateOf(true) }
 
     // Pause auto-scroll only on real user drags, never on programmatic auto-scroll animations.
     LaunchedEffect(isUserDragging) {
@@ -144,32 +143,19 @@ fun InlineSyncedLyricsPanel(
         }
     }
 
-    // Snap instantly on initial lyrics load or large jumps (never slowly scroll from row 0 trying to catch up),
-    // and animate smoothly for normal line-by-line progression.
-    LaunchedEffect(activeIndex, autoScroll, lyrics) {
-        if (!autoScroll || lyrics.isEmpty()) return@LaunchedEffect
-        if (activeIndex < 0) {
-            if (needsInitialSnap && listState.firstVisibleItemIndex > 0) {
-                runCatching { listState.scrollToItem(0) }
-                needsInitialSnap = false
-            }
-            return@LaunchedEffect
-        }
-        if (activeIndex !in lyrics.indices) return@LaunchedEffect
-        val viewportH = listState.layoutInfo.viewportSize.height
-        val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
-        val distance = abs(listState.firstVisibleItemIndex - activeIndex)
-        if (needsInitialSnap || distance > 5) {
-            runCatching {
-                listState.scrollToItem(index = activeIndex, scrollOffset = targetOffset)
-            }
-            if (viewportH > 0) needsInitialSnap = false
-        } else {
-            runCatching {
-                listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset)
-            }
-        }
+    val wordStyle = remember(settings.lyricsAnimationStyle) {
+        LyricsAnimationStyle.fromKey(settings.lyricsAnimationStyle)
     }
+    var pinchZoom by remember { mutableStateOf(1f) }
+    val textZoom = (settings.lyricsTextZoom * pinchZoom).coerceIn(0.7f, 1.8f)
+
+    LyricsAutoScrollEffect(
+        listState = listState,
+        lyrics = lyrics,
+        activeIndex = activeIndex,
+        positionMs = syncedPosMs,
+        enabled = autoScroll && !loading,
+    )
 
     val textSize = settings.lyricsTextSize
     val alignment = settings.lyricsAlignment
@@ -179,13 +165,13 @@ fun InlineSyncedLyricsPanel(
         LyricsTextSize.MEDIUM -> 25f
         LyricsTextSize.LARGE -> 30f
         LyricsTextSize.XLARGE -> 35f
-    }
+    } * textZoom
     val targetInactiveFont = when (textSize) {
         LyricsTextSize.SMALL -> 16.5f
         LyricsTextSize.MEDIUM -> 20f
         LyricsTextSize.LARGE -> 23.5f
         LyricsTextSize.XLARGE -> 27f
-    }
+    } * textZoom
     val activeFont by animateFloatAsState(
         targetValue = targetActiveFont,
         animationSpec = tween(200, easing = UtEasing),
@@ -278,10 +264,12 @@ fun InlineSyncedLyricsPanel(
                     }
                 }
                 if (translating) {
-                    CircularProgressIndicator(
+                    ExpressiveLoadingIndicator(
+                        modifier = Modifier.size(16.dp),
                         color = accent,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(14.dp),
+                        containerColor = Color.Transparent,
+                        contained = false,
+                        contentDescription = "Translating lyrics",
                     )
                 } else if (!provider.isNullOrBlank()) {
                     Text(
@@ -423,6 +411,17 @@ fun InlineSyncedLyricsPanel(
                     }
                 }
 
+                LyricsMotionControls(
+                    selectedStyle = wordStyle,
+                    accent = accent,
+                    zoom = textZoom,
+                    onSelectStyle = { st -> onUpdateSettings { it.copy(lyricsAnimationStyle = st.key) } },
+                    onResetZoom = {
+                        pinchZoom = 1f
+                        onUpdateSettings { it.copy(lyricsTextZoom = 1f) }
+                    },
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -502,20 +501,13 @@ fun InlineSyncedLyricsPanel(
                 .fillMaxWidth(),
         ) {
             when {
-                loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
-                            Text(
-                                text = "Loading synced lyrics…",
-                                color = Color.White.copy(alpha = 0.68f),
-                                fontSize = 13.5.sp,
-                            )
-                        }
-                    }
+                loading && lyrics.isEmpty() -> {
+                    LyricsLoadingPlaceholder(
+                        textColor = Color.White,
+                        alignment = alignment,
+                        accent = accent,
+                        lineHeight = inactiveFont.dp,
+                    )
                 }
                 lyrics.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -545,6 +537,14 @@ fun InlineSyncedLyricsPanel(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .lyricsPinchZoom(
+                                enabled = !loading,
+                                onZoomDelta = { delta -> pinchZoom = (pinchZoom * delta).coerceIn(0.7f, 1.8f) },
+                                onPinchEnd = {
+                                    onUpdateSettings { it.copy(lyricsTextZoom = (it.lyricsTextZoom * pinchZoom).coerceIn(0.7f, 1.8f)) }
+                                    pinchZoom = 1f
+                                },
+                            )
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
@@ -577,28 +577,6 @@ fun InlineSyncedLyricsPanel(
                         ) { idx, line ->
                             val isActive = idx == activeIndex
                             val dist = if (activeIndex >= 0) abs(idx - activeIndex) else idx + 1
-                            val targetScale = when {
-                                isActive -> 1.035f
-                                dist == 1 -> 0.99f
-                                else -> 0.955f
-                            }
-                            val targetAlpha = when {
-                                isActive -> 1f
-                                dist == 1 && idx > activeIndex -> 0.54f
-                                dist == 1 -> 0.42f
-                                dist == 2 -> 0.30f
-                                else -> 0.20f
-                            }
-                            val lineScale by animateFloatAsState(
-                                targetValue = targetScale,
-                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-                                label = "il_line_scale_$idx",
-                            )
-                            val inactiveAlpha by animateFloatAsState(
-                                targetValue = targetAlpha,
-                                animationSpec = tween(300, easing = FastOutSlowInEasing),
-                                label = "il_line_alpha_$idx",
-                            )
                             val translated = translations.getOrNull(idx)?.trim()
                                 ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
                             val romanized = romanizations.getOrNull(idx)?.trim()
@@ -611,11 +589,12 @@ fun InlineSyncedLyricsPanel(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer {
-                                        scaleX = lineScale
-                                        scaleY = lineScale
-                                        transformOrigin = TransformOrigin(originX, 0.5f)
-                                    }
+                                    .lyricsLineMotion(
+                                        active = isActive,
+                                        distance = dist,
+                                        originX = originX,
+                                        label = "il_line_$idx",
+                                    )
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         onSeekFraction((line.startMs.toFloat() / safeDurMs.toFloat()).coerceIn(0f, 1f))
@@ -631,17 +610,19 @@ fun InlineSyncedLyricsPanel(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     if (isActive) {
-                                        InlineActiveWordLine(
+                                        AnimatedWordLyrics(
                                             line = line,
                                             positionMs = syncedPosMs,
                                             accent = accent,
                                             fontSize = activeFont,
                                             alignment = alignment,
+                                            style = wordStyle,
+                                            maxLines = 4,
                                         )
                                     } else {
                                         Text(
                                             text = line.text,
-                                            color = Color.White.copy(alpha = inactiveAlpha),
+                                            color = Color.White,
                                             fontFamily = LocalAlloFontFamily.current,
                                             fontSize = inactiveFont.sp,
                                             fontWeight = FontWeight.Bold,
@@ -669,7 +650,9 @@ fun InlineSyncedLyricsPanel(
                                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                             textAlign = textAlign,
                                             lineHeight = (inactiveFont * 1.08f).sp,
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .lyricsTranslatingShimmer(active = translating),
                                         )
                                     }
                                 }
@@ -678,6 +661,14 @@ fun InlineSyncedLyricsPanel(
                     }
                 }
             }
+
+            LyricsRefreshIndicator(
+                visible = loading && lyrics.isNotEmpty(),
+                accent = accent,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 14.dp),
+            )
 
             // Floating Re-sync pill when user drags away from the active lyric
             androidx.compose.animation.AnimatedVisibility(
@@ -701,11 +692,6 @@ fun InlineSyncedLyricsPanel(
                         .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                         .clickable {
                             autoScroll = true
-                            scope.launch {
-                                val viewportH = listState.layoutInfo.viewportSize.height
-                                val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
-                                listState.animateScrollToItem(activeIndex, targetOffset)
-                            }
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .testTag("inline_lyrics_resync"),

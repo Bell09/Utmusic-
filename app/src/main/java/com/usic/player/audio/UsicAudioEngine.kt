@@ -19,6 +19,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -34,6 +35,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import com.usic.player.data.ytm.SabrStreamHandle
 import com.usic.player.data.ytm.StreamTransport
 import com.usic.player.model.AudioFx
@@ -125,6 +127,8 @@ class UsicAudioEngine(context: Context) {
     private var currentEq = EqSettings()
     private var normalizationEnabled = false
     private var skipSilenceEnabled = false
+    @Volatile
+    private var gaplessPlaybackEnabled = true
     private var masterVolume = 0.85f
     private var duckFactor = 1f
     private var hasAudioFocus = false
@@ -261,6 +265,27 @@ class UsicAudioEngine(context: Context) {
         outgoingDeck?.silenceSkippingProcessor?.setEnabled(enabled)
     }
 
+    fun setGaplessPlaybackEnabled(enabled: Boolean) {
+        gaplessPlaybackEnabled = enabled
+        activeDeck?.exo?.let(::applyGaplessConfig)
+        outgoingDeck?.exo?.let(::applyGaplessConfig)
+    }
+
+    private fun applyGaplessConfig(exo: ExoPlayer) {
+        exo.pauseAtEndOfMediaItems = false
+        exo.trackSelectionParameters = exo.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(
+                TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(
+                        TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
+                    )
+                    .setIsGaplessSupportRequired(gaplessPlaybackEnabled)
+                    .build(),
+            )
+            .build()
+    }
+
     fun resetRecoveryBudget() {
         recoveryBudget.reset()
     }
@@ -379,17 +404,21 @@ class UsicAudioEngine(context: Context) {
             .setAllowCrossProtocolRedirects(true)
 
         val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, defaultHttpFactory)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
 
         val exo = ExoPlayer.Builder(appContext, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory, extractorsFactory))
             .setLoadControl(loadControl)
             // Single shared AudioFocus controller avoids Track B stealing focus from Track A during crossfade.
             .setAudioAttributes(attrs, false)
+            .setPauseAtEndOfMediaItems(false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         deck.exo = exo
+        applyGaplessConfig(exo)
         exo.volume = initialVolume.coerceIn(0f, 1f)
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {

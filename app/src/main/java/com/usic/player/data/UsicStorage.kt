@@ -1,6 +1,7 @@
 package com.usic.player.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -20,6 +21,7 @@ class UsicStorage(private val context: Context) {
 
     private val stateKey = stringPreferencesKey("stored_state_v2")
     private val authKey = stringPreferencesKey("auth_user_v1")
+    private val gaplessDefaultMigratedKey = booleanPreferencesKey("gapless_default_migrated_v1")
 
     suspend fun loadState(): StoredState {
         return try {
@@ -29,7 +31,19 @@ class UsicStorage(private val context: Context) {
                 Regex("\"appFont\":\"[^\"]+\""),
                 "\"appFont\":\"ALLO\"",
             )
-            json.decodeFromString<StoredState>(migrated)
+            val decoded = json.decodeFromString<StoredState>(migrated)
+            if (prefs[gaplessDefaultMigratedKey] != true) {
+                val updated = decoded.copy(
+                    settings = decoded.settings.copy(gaplessPlayback = true),
+                )
+                context.usicDataStore.edit { editPrefs ->
+                    editPrefs[gaplessDefaultMigratedKey] = true
+                    editPrefs[stateKey] = json.encodeToString(updated)
+                }
+                updated
+            } else {
+                decoded
+            }
         } catch (_: Exception) {
             StoredState()
         }

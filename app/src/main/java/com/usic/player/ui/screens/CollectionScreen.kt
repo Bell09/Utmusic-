@@ -921,19 +921,21 @@ private fun CollectionOverviewContent(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
                         backgroundContent = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFE11D48).copy(alpha = 0.28f))
-                                    .padding(horizontal = 18.dp),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Remove from playlist",
-                                    tint = Color(0xFFFCA5A5),
-                                )
+                            if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFFE11D48).copy(alpha = 0.28f))
+                                        .padding(horizontal = 18.dp),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove from playlist",
+                                        tint = Color(0xFFFCA5A5),
+                                    )
+                                }
                             }
                         },
                         content = { rowContent() },
@@ -1192,19 +1194,21 @@ private fun CollectionSongsContent(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
                         backgroundContent = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFE11D48).copy(alpha = 0.28f))
-                                    .padding(horizontal = 18.dp),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Remove from playlist",
-                                    tint = Color(0xFFFCA5A5),
-                                )
+                            if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFFE11D48).copy(alpha = 0.28f))
+                                        .padding(horizontal = 18.dp),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove from playlist",
+                                        tint = Color(0xFFFCA5A5),
+                                    )
+                                }
                             }
                         },
                         content = {
