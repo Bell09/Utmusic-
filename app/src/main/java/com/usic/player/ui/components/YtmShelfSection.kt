@@ -43,12 +43,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.usic.player.data.ytm.YtmAlbumItem
 import com.usic.player.data.ytm.YtmShelf
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import kotlinx.coroutines.launch
+
+private sealed interface ShelfReleaseCard {
+    val key: String
+
+    data class AlbumCard(val album: YtmAlbumItem) : ShelfReleaseCard {
+        override val key: String = "al_${album.browseId}"
+    }
+
+    data class PlaylistCard(val playlist: Playlist) : ShelfReleaseCard {
+        override val key: String = "pl_${playlist.id}"
+    }
+}
 
 /**
  * Renders a YouTube Music InnerTube shelf matching the Home screen design language:
@@ -84,9 +97,19 @@ fun YtmShelfSection(
 ) {
     val tokens = LocalUsicTokens.current
     val scope = rememberCoroutineScope()
-    val trackPages = remember(shelf.tracks) { shelf.tracks.chunked(4) }
+    val isForgottenShelf = remember(shelf.title) {
+        shelf.title.contains("forgotten", ignoreCase = true)
+    }
+    val releaseCards = remember(shelf.albums, shelf.playlists) {
+        shelf.albums.map { ShelfReleaseCard.AlbumCard(it) } +
+            shelf.playlists.map { ShelfReleaseCard.PlaylistCard(it) }
+    }
+    val isSingleRowForgottenTracks = isForgottenShelf && shelf.tracks.isNotEmpty() && releaseCards.isNotEmpty()
+    val trackRowsPerPage = if (isForgottenShelf) 2 else 4
+    val trackPages = remember(shelf.tracks, trackRowsPerPage) { shelf.tracks.chunked(trackRowsPerPage) }
     val trackRowState = rememberLazyListState()
-    val hasMultiPageTracks = trackPages.size > 1
+    val trackPageCount = if (isSingleRowForgottenTracks) shelf.tracks.size else trackPages.size
+    val hasMultiPageTracks = trackPageCount > 1
     val endPad = if (horizontalPadding > 0.dp) horizontalPadding + 12.dp else 8.dp
     val cardBorder = if (tokens.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.10f)
 
@@ -137,7 +160,7 @@ fun YtmShelfSection(
                 IconButton(
                     onClick = {
                         scope.launch {
-                            val next = (trackRowState.firstVisibleItemIndex + 1) % trackPages.size
+                            val next = (trackRowState.firstVisibleItemIndex + 1) % trackPageCount.coerceAtLeast(1)
                             trackRowState.animateScrollToItem(next)
                         }
                     },
@@ -153,9 +176,47 @@ fun YtmShelfSection(
             }
         }
 
-        // Tracks: Quick picks-style 4-row vertical snapping pager
+        // Tracks: either 1-row horizontal strip (Forgotten favorites when paired with releases),
+        // 2-row horizontal pager (Forgotten favorites tracks-only), or 4-row horizontal pager
         if (shelf.tracks.isNotEmpty()) {
-            if (shelf.tracks.size >= 4) {
+            if (isSingleRowForgottenTracks) {
+                LazyRow(
+                    state = trackRowState,
+                    flingBehavior = rememberSnapFlingBehavior(lazyListState = trackRowState),
+                    contentPadding = PaddingValues(start = horizontalPadding, end = endPad),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(
+                        items = shelf.tracks,
+                        key = { "${shelf.id}_tr_${it.id}" },
+                        contentType = { "ytm_track_single_row" },
+                    ) { track ->
+                        Box(modifier = Modifier.width(276.dp)) {
+                            YtmShelfSongRow(
+                                track = track,
+                                isActive = track.id == currentTrackId,
+                                isPlaying = isPlaying,
+                                isLiked = track.id in likedSet,
+                                isPinned = track.id in pinnedSet,
+                                isDownloaded = track.id in downloadedSet,
+                                accent = accent,
+                                userPlaylists = userPlaylists,
+                                onPlay = { onPlayTrack(track, shelf.tracks) },
+                                onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                                onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                                onToggleLike = { onToggleLike(track.id) },
+                                onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                                onAddToPlaylist = onAddToPlaylist,
+                                onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
+                                onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                                onDownload = onDownload?.let { cb -> { cb(track) } },
+                                onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
+                            )
+                        }
+                    }
+                }
+            } else if (isForgottenShelf || shelf.tracks.size >= 4) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val columnWidth = if (hasMultiPageTracks) {
                         (maxWidth - 40.dp).coerceIn(260.dp, 326.dp)
@@ -237,118 +298,48 @@ fun YtmShelfSection(
             }
         }
 
-        // Albums: 158dp square rounded artwork carousel matching Albums & singles
-        if (shelf.albums.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(start = horizontalPadding, end = endPad),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(
-                    items = shelf.albums,
-                    key = { "${shelf.id}_al_${it.browseId}" },
-                    contentType = { "ytm_album" },
-                ) { album ->
-                    Column(
-                        modifier = Modifier
-                            .width(158.dp)
-                            .tapScale(pressedScale = 0.95f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenYtmBrowse(album.browseId) }
-                            .padding(bottom = 2.dp)
-                            .testTag("ytm_shelf_album_${album.browseId}"),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        ArtworkCard(
-                            artworkUrl = album.artworkUrl,
-                            accentHex = "#38bdf8",
-                            accentSecondaryHex = "#4f46e5",
-                            title = album.title,
-                            iconSize = 32.dp,
-                            modifier = Modifier
-                                .size(158.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp)),
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = album.title,
-                                color = tokens.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val sub = listOf(album.artist, album.year)
-                                .map { cleanShelfSubtitle(it) }
-                                .filter { it.isNotBlank() }
-                                .joinToString(" • ")
-                            if (sub.isNotBlank()) {
-                                Text(
-                                    text = sub,
-                                    color = tokens.textMuted,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+        // Combined Albums + Playlists row (1 row sideways for New releases / Similar to / mixed shelves,
+        // or 2 rows sideways for release-only Forgotten favorites)
+        if (releaseCards.isNotEmpty()) {
+            if (isForgottenShelf && shelf.tracks.isEmpty()) {
+                val releaseColumns = remember(releaseCards) { releaseCards.chunked(2) }
+                LazyRow(
+                    contentPadding = PaddingValues(start = horizontalPadding, end = endPad),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(
+                        items = releaseColumns,
+                        key = { idx, _ -> "${shelf.id}_rel_col_$idx" },
+                        contentType = { _, _ -> "ytm_release_col" },
+                    ) { _, col ->
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            col.forEach { card ->
+                                YtmShelfReleaseCardView(
+                                    card = card,
+                                    cardBorder = cardBorder,
+                                    onOpenYtmBrowse = onOpenYtmBrowse,
+                                    onOpenPlaylist = onOpenPlaylist,
                                 )
                             }
                         }
                     }
                 }
-            }
-        }
-
-        // Playlists: 158dp square rounded artwork carousel matching Albums & singles
-        if (shelf.playlists.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(start = horizontalPadding, end = endPad),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(
-                    items = shelf.playlists,
-                    key = { "${shelf.id}_pl_${it.id}" },
-                    contentType = { "ytm_playlist" },
-                ) { pl ->
-                    Column(
-                        modifier = Modifier
-                            .width(158.dp)
-                            .tapScale(pressedScale = 0.95f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenPlaylist(pl) }
-                            .padding(bottom = 2.dp)
-                            .testTag("ytm_shelf_pl_${pl.id}"),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        ArtworkCard(
-                            artworkUrl = pl.artworkUrl,
-                            accentHex = pl.accent,
-                            accentSecondaryHex = pl.accentSecondary,
-                            title = pl.name,
-                            iconSize = 32.dp,
-                            modifier = Modifier
-                                .size(158.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp)),
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(start = horizontalPadding, end = endPad),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(
+                        items = releaseCards,
+                        key = { "${shelf.id}_${it.key}" },
+                        contentType = { "ytm_release_card" },
+                    ) { card ->
+                        YtmShelfReleaseCardView(
+                            card = card,
+                            cardBorder = cardBorder,
+                            onOpenYtmBrowse = onOpenYtmBrowse,
+                            onOpenPlaylist = onOpenPlaylist,
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = pl.name,
-                                color = tokens.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val sub = cleanShelfSubtitle(pl.description)
-                            if (sub.isNotBlank()) {
-                                Text(
-                                    text = sub,
-                                    color = tokens.textMuted,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -395,6 +386,111 @@ fun YtmShelfSection(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YtmShelfReleaseCardView(
+    card: ShelfReleaseCard,
+    cardBorder: Color,
+    onOpenYtmBrowse: (String) -> Unit,
+    onOpenPlaylist: (Playlist) -> Unit,
+) {
+    val tokens = LocalUsicTokens.current
+    when (card) {
+        is ShelfReleaseCard.AlbumCard -> {
+            val album = card.album
+            Column(
+                modifier = Modifier
+                    .width(158.dp)
+                    .tapScale(pressedScale = 0.95f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onOpenYtmBrowse(album.browseId) }
+                    .padding(bottom = 2.dp)
+                    .testTag("ytm_shelf_album_${album.browseId}"),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                ArtworkCard(
+                    artworkUrl = album.artworkUrl,
+                    accentHex = "#38bdf8",
+                    accentSecondaryHex = "#4f46e5",
+                    title = album.title,
+                    iconSize = 32.dp,
+                    modifier = Modifier
+                        .size(158.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp)),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = album.title,
+                        color = tokens.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val sub = listOf(album.artist, album.year)
+                        .map { cleanShelfSubtitle(it) }
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                    if (sub.isNotBlank()) {
+                        Text(
+                            text = sub,
+                            color = tokens.textMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        is ShelfReleaseCard.PlaylistCard -> {
+            val pl = card.playlist
+            Column(
+                modifier = Modifier
+                    .width(158.dp)
+                    .tapScale(pressedScale = 0.95f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onOpenPlaylist(pl) }
+                    .padding(bottom = 2.dp)
+                    .testTag("ytm_shelf_pl_${pl.id}"),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                ArtworkCard(
+                    artworkUrl = pl.artworkUrl,
+                    accentHex = pl.accent,
+                    accentSecondaryHex = pl.accentSecondary,
+                    title = pl.name,
+                    iconSize = 32.dp,
+                    modifier = Modifier
+                        .size(158.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp)),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = pl.name,
+                        color = tokens.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val sub = cleanShelfSubtitle(pl.description)
+                    if (sub.isNotBlank()) {
+                        Text(
+                            text = sub,
+                            color = tokens.textMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

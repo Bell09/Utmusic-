@@ -82,7 +82,6 @@ private val HomeMoodLabels = listOf(
 private data class ResolvedHomeSections(
     val speedDial: List<Track>,
     val quickPicks: List<Track>,
-    val trending: List<Track>,
     val dailyDiscover: List<Track>,
     val musicVideos: List<Track>,
     val livePerformances: List<Track>,
@@ -150,7 +149,6 @@ fun HomeScreen(
     val sections = remember(
         uiState.allTracks,
         uiState.quickPickTracks,
-        uiState.trendingTracks,
         uiState.store.speedDialIds,
         uiState.ytmHome.shelves,
         uiState.ytmExplore.shelves,
@@ -430,36 +428,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Trending songs for you (4-row vertical column pager)
-            if (sections.trending.isNotEmpty()) {
-                item(key = "home_trending_songs") {
-                    HomeCompactSongsPagerSection(
-                        title = "Trending songs for you",
-                        tracks = sections.trending,
-                        currentTrackId = uiState.currentTrack?.id,
-                        isPlaying = uiState.isPlaying,
-                        likedSet = likedSet,
-                        pinnedSet = pinnedSet,
-                        downloadedSet = downloadedTrackIds,
-                        userPlaylists = uiState.allPlaylists,
-                        accent = accent,
-                        sectionTag = "home_trending_section",
-                        onPlayTrack = onPlayTrack,
-                        onPlayNext = onPlayNext,
-                        onAddToQueue = onAddToQueue,
-                        onToggleLike = onToggleLike,
-                        onTogglePin = onTogglePin,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
-                        onGoToArtist = onGoToArtist,
-                        onStartRadio = onStartRadio,
-                        onDownload = onDownload,
-                        onRemoveDownload = onRemoveDownload,
-                    )
-                }
-            }
-
-            // 4.5 Moods & genres grid (live YouTube Music categories)
+            // 4. Moods & genres grid (live YouTube Music categories)
             if (hasYtmMoods) {
                 item(key = "home_ytm_moods") {
                     Column(
@@ -685,6 +654,7 @@ fun HomeScreen(
                         onStartRadio = onStartRadio,
                         onDownload = onDownload,
                         onRemoveDownload = onRemoveDownload,
+                        rowsPerPage = if (shelf.title.contains("forgotten", ignoreCase = true)) 2 else 4,
                         modifier = Modifier.animateItem(),
                     )
                 } else {
@@ -754,7 +724,7 @@ private fun resolveHomeSections(uiState: UsicUiState): ResolvedHomeSections {
     }
 
     val quickPickShelf = matchTrackShelf { it.contains("quick pick") }
-    val trendingShelf = matchTrackShelf { it.contains("trending") }
+    matchTrackShelf { it.contains("trending") }
     val discoverShelf = matchTrackShelf {
         it.contains("discover") || it.contains("daily") || it.contains("listen again") ||
             it.contains("mixed for you") || it.contains("forgotten")
@@ -775,10 +745,6 @@ private fun resolveHomeSections(uiState: UsicUiState): ResolvedHomeSections {
     val quickPicks = (quickPickShelf?.tracks.orEmpty() + uiState.quickPickTracks + allTracks)
         .distinctBy { it.id }
         .take(16)
-
-    val trendingPool = (trendingShelf?.tracks.orEmpty() + uiState.trendingTracks + allTracks.drop(4))
-        .distinctBy { it.id }
-    val trending = trendingPool.take(16)
 
     val shelfTracksPool = combinedShelves
         .filter { it.id !in consumedIds }
@@ -876,13 +842,12 @@ private fun resolveHomeSections(uiState: UsicUiState): ResolvedHomeSections {
     }
 
     val remainingShelves = uiState.ytmHome.shelves
-        .filter { it.id !in consumedIds }
+        .filter { it.id !in consumedIds && !it.title.contains("trending", ignoreCase = true) }
         .distinctBy { it.id }
 
     return ResolvedHomeSections(
         speedDial = speedDial,
         quickPicks = quickPicks,
-        trending = trending,
         dailyDiscover = discover,
         musicVideos = musicVideos,
         livePerformances = livePerformances,

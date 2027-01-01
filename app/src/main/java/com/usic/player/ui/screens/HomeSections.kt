@@ -471,11 +471,12 @@ internal fun HomeCompactSongsPagerSection(
     onStartRadio: ((Track) -> Unit)? = null,
     onDownload: ((Track) -> Unit)? = null,
     onRemoveDownload: ((String) -> Unit)? = null,
+    rowsPerPage: Int = 4,
 ) {
     if (tracks.isEmpty()) return
 
     val tokens = LocalUsicTokens.current
-    val pages = remember(tracks) { tracks.chunked(4) }
+    val pages = remember(tracks, rowsPerPage) { tracks.chunked(rowsPerPage.coerceAtLeast(1)) }
     val rowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
