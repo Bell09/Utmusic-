@@ -226,6 +226,8 @@ data class AppSettingsState(
     val lyricsAutoScroll: Boolean = true,
     val lyricsAnimationStyle: String = "APPLE",
     val lyricsTextZoom: Float = 1f,
+    val lyricsTextSizeSp: Float = 25f,
+    val lyricsLineSpacing: Float = 1.28f,
     val lyricsKeepScreenOn: Boolean = false,
     val lyricsRomanize: Boolean = false,
     val lyricsTranslationLanguage: String = "",

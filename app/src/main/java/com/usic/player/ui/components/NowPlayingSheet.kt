@@ -48,6 +48,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -1301,6 +1302,11 @@ fun NowPlayingSheet(
                                             activeIndex = activeLyricIndex,
                                             syncedPosMs = syncedPosMs,
                                             onOpenLyrics = { centerPanel = InlineCenterPanel.LYRICS },
+                                            accent = accent,
+                                            wordStyle = LyricsAnimationStyle.fromKey(settings.lyricsAnimationStyle),
+                                            fontSizeSp = (15.5f * (settings.lyricsTextSizeSp / LYRICS_TEXT_SIZE_DEFAULT_SP))
+                                                .coerceIn(13f, 20f),
+                                            lineSpacing = settings.lyricsLineSpacing,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(Color.Transparent)
@@ -1697,7 +1703,12 @@ fun NowPlayingSheet(
                             wordSynced = uiState.lyricsWordSynced,
                             onRefreshLyrics = onRefreshLyrics,
                             onSetTextSize = { nextSize ->
-                                onUpdateSettings { s -> s.copy(lyricsTextSize = nextSize) }
+                                onUpdateSettings { s ->
+                                    s.copy(
+                                        lyricsTextSize = nextSize,
+                                        lyricsTextSizeSp = nextSize.defaultSp(),
+                                    )
+                                }
                             },
                             onSetAlignment = { nextAlign ->
                                 onUpdateSettings { s -> s.copy(lyricsAlignment = nextAlign) }
@@ -1709,6 +1720,14 @@ fun NowPlayingSheet(
                             },
                             onSetTextZoom = { z ->
                                 onUpdateSettings { s -> s.copy(lyricsTextZoom = z) }
+                            },
+                            textSizeSp = settings.lyricsTextSizeSp,
+                            lineSpacing = settings.lyricsLineSpacing,
+                            onSetTextSizeSp = { z ->
+                                onUpdateSettings { s -> s.copy(lyricsTextSizeSp = z) }
+                            },
+                            onSetLineSpacing = { z ->
+                                onUpdateSettings { s -> s.copy(lyricsLineSpacing = z) }
                             },
                         )
                     }
@@ -2034,27 +2053,25 @@ private fun LyricsPane(
     textZoom: Float = 1f,
     onSetWordStyle: (LyricsAnimationStyle) -> Unit = {},
     onSetTextZoom: (Float) -> Unit = {},
+    textSizeSp: Float = LYRICS_TEXT_SIZE_DEFAULT_SP,
+    lineSpacing: Float = 1.28f,
+    onSetTextSizeSp: (Float) -> Unit = {},
+    onSetLineSpacing: (Float) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var autoScroll by remember(autoScrollDefault) { mutableStateOf(autoScrollDefault) }
     var showDisplayControls by remember { mutableStateOf(false) }
     var quoteStartIndex by remember(track.id) { mutableStateOf<Int?>(null) }
+    val reducedMotion = rememberLyricsReducedMotion()
+    val scrollShifter = rememberLyricsScrollFlip(lyrics)
     var pinchZoom by remember { mutableStateOf(1f) }
-    val effectiveZoom = (textZoom * pinchZoom).coerceIn(0.7f, 1.8f)
+    val baseTextSizeSp = (textSizeSp * pinchZoom)
+        .coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP)
+    val clampedLineSpacing = lineSpacing.coerceIn(1.0f, 1.8f)
 
-    val targetActiveFont = when (textSize) {
-        LyricsTextSize.SMALL -> 18f
-        LyricsTextSize.MEDIUM -> 23f
-        LyricsTextSize.LARGE -> 28f
-        LyricsTextSize.XLARGE -> 33f
-    } * effectiveZoom
-    val targetInactiveFont = when (textSize) {
-        LyricsTextSize.SMALL -> 14f
-        LyricsTextSize.MEDIUM -> 18.5f
-        LyricsTextSize.LARGE -> 22.5f
-        LyricsTextSize.XLARGE -> 26.5f
-    } * effectiveZoom
+    val targetActiveFont = baseTextSizeSp
+    val targetInactiveFont = baseTextSizeSp * 0.8f
     val activeFont by animateFloatAsState(
         targetValue = targetActiveFont,
         animationSpec = tween(180, easing = UtEasing),
@@ -2097,6 +2114,8 @@ private fun LyricsPane(
         activeIndex = activeIndex,
         positionMs = syncedPosMs,
         enabled = autoScroll && !loading,
+        shifter = scrollShifter,
+        reducedMotion = reducedMotion,
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -2247,7 +2266,7 @@ private fun LyricsPane(
                             LyricsTextSize.XLARGE to "XL",
                         )
                         sizeItems.forEach { (sizeOption, shortLabel) ->
-                            val selected = textSize == sizeOption
+                            val selected = abs(textSizeSp - sizeOption.defaultSp()) < 0.51f
                             val pillBg by animateColorAsState(
                                 targetValue = if (selected) accent.copy(alpha = 0.32f) else Color.Transparent,
                                 animationSpec = UtColorTween,
@@ -2349,12 +2368,23 @@ private fun LyricsPane(
                 LyricsMotionControls(
                     selectedStyle = wordStyle,
                     accent = accent,
-                    zoom = effectiveZoom,
+                    zoom = baseTextSizeSp / LYRICS_TEXT_SIZE_DEFAULT_SP,
                     onSelectStyle = onSetWordStyle,
                     onResetZoom = {
                         pinchZoom = 1f
-                        onSetTextZoom(1f)
+                        onSetTextSizeSp(LYRICS_TEXT_SIZE_DEFAULT_SP)
                     },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                )
+                LyricsTextControls(
+                    textSizeSp = textSizeSp,
+                    lineSpacing = lineSpacing,
+                    accent = accent,
+                    onTextSizeChange = { sp ->
+                        pinchZoom = 1f
+                        onSetTextSizeSp(sp)
+                    },
+                    onLineSpacingChange = onSetLineSpacing,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                 )
                 }
@@ -2383,7 +2413,10 @@ private fun LyricsPane(
                                 enabled = !loading,
                                 onZoomDelta = { delta -> pinchZoom = (pinchZoom * delta).coerceIn(0.7f, 1.8f) },
                                 onPinchEnd = {
-                                    onSetTextZoom((textZoom * pinchZoom).coerceIn(0.7f, 1.8f))
+                                    onSetTextSizeSp(
+                                        (textSizeSp * pinchZoom)
+                                            .coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP),
+                                    )
                                     pinchZoom = 1f
                                 },
                             )
@@ -2466,6 +2499,11 @@ private fun LyricsPane(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .lyricsScrollFlipItem(
+                                        shifter = scrollShifter,
+                                        index = idx,
+                                        autoScroll = autoScroll && !loading,
+                                    )
                                     .lyricsLineMotion(
                                         active = isActive,
                                         distance = dist,
@@ -2485,55 +2523,80 @@ private fun LyricsPane(
                                     .padding(vertical = 4.dp),
                                 contentAlignment = boxAlign,
                             ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = colAlign,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (isActive) {
-                                        AnimatedWordLyrics(
-                                            line = line,
-                                            positionMs = syncedPosMs,
-                                            accent = accent,
-                                            fontSize = activeFont,
-                                            alignment = alignment,
-                                            style = wordStyle,
-                                            maxLines = 4,
-                                        )
-                                    } else {
-                                        Text(
-                                            text = line.text,
-                                            color = Color.White,
-                                            fontSize = inactiveFont.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = textAlign,
-                                            lineHeight = (inactiveFont * 1.36f).sp,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                    if (romanized != null) {
-                                        Text(
-                                            text = romanized,
-                                            color = Color.White.copy(alpha = if (isActive) 0.72f else 0.38f),
-                                            fontSize = (inactiveFont * 0.78f).sp,
-                                            fontWeight = FontWeight.Medium,
-                                            textAlign = textAlign,
-                                            lineHeight = (inactiveFont * 1.06f).sp,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                    if (translated != null) {
-                                        Text(
-                                            text = translated,
-                                            color = Color.White.copy(alpha = if (isActive) 0.88f else 0.48f),
-                                            fontSize = (inactiveFont * 0.9f).sp,
-                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                            textAlign = textAlign,
-                                            lineHeight = (inactiveFont * 1.22f).sp,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .lyricsTranslatingShimmer(active = translating),
-                                        )
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    val maxWidthPx = constraints.maxWidth
+                                    val fittedActiveFont = rememberFittedLyricFontSize(
+                                        text = line.text,
+                                        fontSizeSp = activeFont,
+                                        minFontSizeSp = activeFont * LYRICS_AUTOSIZE_MIN_RATIO,
+                                        maxLines = LYRICS_AUTOSIZE_MAX_LINES,
+                                        widthPx = maxWidthPx,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        lineHeightMultiplier = clampedLineSpacing,
+                                        textAlign = textAlign,
+                                    )
+                                    val fittedInactiveFont = rememberFittedLyricFontSize(
+                                        text = line.text,
+                                        fontSizeSp = inactiveFont,
+                                        minFontSizeSp = inactiveFont * LYRICS_AUTOSIZE_MIN_RATIO,
+                                        maxLines = LYRICS_AUTOSIZE_MAX_LINES,
+                                        widthPx = maxWidthPx,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeightMultiplier = clampedLineSpacing,
+                                        textAlign = textAlign,
+                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = colAlign,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (isActive) {
+                                            AnimatedWordLyrics(
+                                                line = line,
+                                                positionMs = syncedPosMs,
+                                                accent = accent,
+                                                fontSize = fittedActiveFont,
+                                                alignment = alignment,
+                                                style = wordStyle,
+                                                maxLines = LYRICS_AUTOSIZE_MAX_LINES,
+                                                lineHeightMultiplier = clampedLineSpacing,
+                                            )
+                                        } else {
+                                            Text(
+                                                text = line.text,
+                                                color = Color.White,
+                                                fontSize = fittedInactiveFont.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = textAlign,
+                                                lineHeight = (fittedInactiveFont * clampedLineSpacing).sp,
+                                                maxLines = LYRICS_AUTOSIZE_MAX_LINES,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        if (romanized != null) {
+                                            Text(
+                                                text = romanized,
+                                                color = Color.White.copy(alpha = if (isActive) 0.72f else 0.38f),
+                                                fontSize = (inactiveFont * 0.78f).sp,
+                                                fontWeight = FontWeight.Medium,
+                                                textAlign = textAlign,
+                                                lineHeight = (inactiveFont * 1.06f).sp,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        if (translated != null) {
+                                            Text(
+                                                text = translated,
+                                                color = Color.White.copy(alpha = if (isActive) 0.88f else 0.48f),
+                                                fontSize = (inactiveFont * 0.9f).sp,
+                                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                                textAlign = textAlign,
+                                                lineHeight = (inactiveFont * 1.22f).sp,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .lyricsTranslatingShimmer(active = translating),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2605,6 +2668,10 @@ private fun InlinePopUpLyricBar(
     activeIndex: Int,
     syncedPosMs: Long,
     onOpenLyrics: () -> Unit,
+    accent: Color = Color.White,
+    wordStyle: LyricsAnimationStyle = LyricsAnimationStyle.APPLE,
+    fontSizeSp: Float = 15.5f,
+    lineSpacing: Float = 1.28f,
     modifier: Modifier = Modifier,
 ) {
     val isInstrumentalBreak = activeIndex in lyrics.indices &&
@@ -2738,6 +2805,10 @@ private fun InlinePopUpLyricBar(
                     PopUpLyricLineRow(
                         line = line,
                         positionMs = syncedPosMs,
+                        accent = accent,
+                        style = wordStyle,
+                        fontSize = fontSizeSp,
+                        lineSpacing = lineSpacing,
                     )
                 }
                 else -> {
@@ -2769,149 +2840,28 @@ private fun InlinePopUpLyricBar(
 private fun PopUpLyricLineRow(
     line: LyricLine,
     positionMs: Long,
+    accent: Color,
+    style: LyricsAnimationStyle,
+    fontSize: Float,
+    lineSpacing: Float,
 ) {
-    val scrollState = rememberScrollState()
-    var viewportWidthPx by remember { mutableIntStateOf(0) }
-    val wordX = remember(line) { IntArray(line.words.size) { -1 } }
-    val wordW = remember(line) { IntArray(line.words.size) { 0 } }
-
-    val activeWordIdx = remember(line, positionMs) {
-        findActiveWordIndex(line.words, positionMs)
-    }
-
-    LaunchedEffect(activeWordIdx, viewportWidthPx, line) {
-        if (activeWordIdx in line.words.indices && viewportWidthPx > 0 && scrollState.maxValue > 0) {
-            val wx = wordX[activeWordIdx]
-            val ww = wordW[activeWordIdx]
-            if (wx >= 0) {
-                val target = if (ww > viewportWidthPx) {
-                    wx.coerceIn(0, scrollState.maxValue)
-                } else {
-                    (wx - (viewportWidthPx - ww) / 2).coerceIn(0, scrollState.maxValue)
-                }
-                scrollState.animateScrollTo(target, tween(340, easing = FastOutSlowInEasing))
-            }
-        } else if (activeWordIdx < 0 && line.words.isNotEmpty() && positionMs < line.words.first().startMs && scrollState.value > 0) {
-            scrollState.animateScrollTo(0, tween(220, easing = FastOutSlowInEasing))
-        }
-    }
-
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
     ) {
-        if (line.words.isEmpty()) {
-            Text(
-                text = line.text,
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(vertical = 4.dp),
-            )
-        } else {
-            Row(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .onSizeChanged { viewportWidthPx = it.width }
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        val fadeLeft = scrollState.value > 4
-                        val fadeRight = scrollState.maxValue > 4 && scrollState.value < scrollState.maxValue - 4
-                        if (fadeLeft || fadeRight) {
-                            val w = size.width.coerceAtLeast(1f)
-                            val edgeL = if (fadeLeft) (26.dp.toPx() / w).coerceIn(0.02f, 0.22f) else 0f
-                            val edgeR = if (fadeRight) (1f - 26.dp.toPx() / w).coerceIn(0.78f, 0.98f) else 1f
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to if (fadeLeft) Color.Transparent else Color.Black,
-                                    edgeL to Color.Black,
-                                    edgeR to Color.Black,
-                                    1f to if (fadeRight) Color.Transparent else Color.Black,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        }
-                    }
-                    .horizontalScroll(scrollState)
-                    .padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.5.dp),
-            ) {
-                line.words.forEachIndexed { idx, w ->
-                    val current = idx == activeWordIdx
-                    val reached = positionMs >= w.startMs
-                    val isWideToken = viewportWidthPx > 0 && wordW[idx] > (viewportWidthPx * 0.65f).toInt()
-
-                    val popY by animateFloatAsState(
-                        targetValue = if (current) -1.6f else 0f,
-                        animationSpec = spring(
-                            dampingRatio = 0.78f,
-                            stiffness = 700f,
-                        ),
-                        label = "lyric_word_y_$idx",
-                    )
-                    val popScale by animateFloatAsState(
-                        targetValue = if (current && !isWideToken) 1.045f else 1.0f,
-                        animationSpec = spring(
-                            dampingRatio = 0.78f,
-                            stiffness = 700f,
-                        ),
-                        label = "lyric_word_scale_$idx",
-                    )
-                    val wordColor by animateColorAsState(
-                        targetValue = when {
-                            current -> Color.White
-                            reached -> Color.White.copy(alpha = 0.92f)
-                            else -> Color.White.copy(alpha = 0.42f)
-                        },
-                        animationSpec = tween(90, easing = FastOutSlowInEasing),
-                        label = "lyric_word_color_$idx",
-                    )
-
-                    Text(
-                        text = w.text,
-                        color = if (current) Color.Unspecified else wordColor,
-                        fontSize = 15.5.sp,
-                        fontWeight = if (current || reached) FontWeight.Bold else FontWeight.Medium,
-                        style = if (current) {
-                            syllableFill(
-                                word = w,
-                                positionMs = positionMs,
-                                lit = Color.White,
-                                dim = Color.White.copy(alpha = 0.42f),
-                                fontFamily = LocalAlloFontFamily.current,
-                                shadow = Shadow(
-                                    color = Color.White.copy(alpha = 0.16f),
-                                    offset = Offset(0f, 1f),
-                                    blurRadius = 6f,
-                                ),
-                            )
-                        } else {
-                            TextStyle(fontFamily = LocalAlloFontFamily.current)
-                        },
-                        maxLines = 1,
-                        modifier = Modifier
-                            .onGloballyPositioned { coords ->
-                                wordX[idx] = coords.positionInParent().x.toInt()
-                                wordW[idx] = coords.size.width
-                            }
-                            .graphicsLayer {
-                                translationY = popY.dp.toPx()
-                                scaleX = popScale
-                                scaleY = popScale
-                                transformOrigin = TransformOrigin(0.5f, 0.8f)
-                            },
-                    )
-                }
-            }
-        }
-
+        AnimatedWordLyrics(
+            line = line,
+            positionMs = positionMs,
+            accent = accent,
+            fontSize = fontSize,
+            alignment = LyricsAlignment.START,
+            style = style,
+            maxLines = 2,
+            lineHeightMultiplier = lineSpacing,
+            fillWidth = false,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         Spacer(Modifier.width(6.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,

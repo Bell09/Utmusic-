@@ -1,12 +1,18 @@
 /*
- * LyricsMotionEngine.kt — Utmusic lyrics motion engine (smooth auto-scroll, line & word
- * animations, text-size zoom). Adapted from Metrolist (GPL-3.0):
- *   - scroll easing + analytic spring: Metrolist LyricsScrollAnimation.kt (YouLyPlus, MIT)
+ * LyricsMotionEngine.kt — Utmusic lyrics motion engine v2.
+ * Adapted from Metrolist (GPL-3.0):
+ *   - scroll easing + analytic spring + stagger/flip shifter:
+ *       Metrolist LyricsScrollAnimation.kt (YouLyPlus easing/spring, MIT)
  *   - line look animation: Metrolist Lines.kt
- *   - pinch-to-zoom text size: Metrolist LyricsView.kt
+ *   - autosize-to-fit: Metrolist Lines.kt (fittedLyricStyle)
+ *   - Braccato word animation: Metrolist Braccato.kt (Braccato, MIT)
+ *   - pinch-to-zoom: Metrolist LyricsView.kt
+ *   - reduced motion: MotionDurationScale == 0 -> snap instead of animate
  */
 package com.usic.player.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,31 +22,40 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -53,18 +68,31 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.data.lyrics.sungFraction
 import com.usic.player.model.LyricLine
 import com.usic.player.model.LyricWord
 import com.usic.player.model.LyricsAlignment
+import com.usic.player.model.LyricsTextSize
 import com.usic.player.ui.theme.LocalAlloFontFamily
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
@@ -73,6 +101,33 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+// ---------------------------------------------------------------------------
+// 0. Reduced motion + text sizing constants
+// ---------------------------------------------------------------------------
+
+/** True when the system animator scale is 0 ("Remove animations"). */
+@Composable
+fun rememberLyricsReducedMotion(): Boolean {
+    val scope = rememberCoroutineScope()
+    val scale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    return scale == 0f
+}
+
+const val LYRICS_TEXT_SIZE_MIN_SP = 12f
+const val LYRICS_TEXT_SIZE_MAX_SP = 44f
+const val LYRICS_TEXT_SIZE_DEFAULT_SP = 25f
+const val LYRICS_AUTOSIZE_MIN_RATIO = 0.72f
+const val LYRICS_AUTOSIZE_MAX_LINES = 4
+private const val AUTO_SIZE_STEP_SP = 0.25f
+
+/** S/M/L/XL presets map onto the continuous `lyricsTextSizeSp` setting. */
+fun LyricsTextSize.defaultSp(): Float = when (this) {
+    LyricsTextSize.SMALL -> 21f
+    LyricsTextSize.MEDIUM -> LYRICS_TEXT_SIZE_DEFAULT_SP
+    LyricsTextSize.LARGE -> 30f
+    LyricsTextSize.XLARGE -> 35f
+}
 
 // ---------------------------------------------------------------------------
 // 1. Scroll motion primitives (Metrolist / YouLyPlus)
@@ -128,7 +183,353 @@ fun lyPlusSpringFor(durationMs: Long, zeta: Float = 0.78f): LyPlusSpring {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Smooth auto scroll with deadline pre-scroll (Metrolist-style)
+// 2. Per-line scroll stagger / flip (Metrolist LyricsScrollAnimation.kt)
+// ---------------------------------------------------------------------------
+
+private const val MAX_STAGGER_STEPS = 12
+private const val SUPPRESS_TAIL_MS = 250L
+private const val DEFAULT_FLIP_DURATION_MS = 400L
+private const val MIN_FLIP_DISTANCE_PX = 0.5f
+private const val SCROLL_DELAY_INCREMENT_RATIO = 0.1f
+
+/** Step counter used by [LyricsScrollStagger]. */
+class LyricsScrollStagger(
+    private val scrollingDown: Boolean,
+    private val referenceIndex: Int,
+    val durationMs: Long,
+    val delayIncrementMs: Float,
+    private val linesBefore: IntArray,
+    private val staggerAfterIndex: Int = referenceIndex,
+    val zeta: Float = 0.78f,
+    private val maxSteps: Int = MAX_STAGGER_STEPS,
+) {
+    fun steps(index: Int): Int {
+        val last = linesBefore.size - 1
+        if (last < 0) return 0
+        val steps =
+            if (scrollingDown) {
+                if (index <= staggerAfterIndex) {
+                    0
+                } else {
+                    linesBefore[(index + 1).coerceAtMost(last)] -
+                        linesBefore[(staggerAfterIndex + 1).coerceIn(0, last)]
+                }
+            } else {
+                if (index >= referenceIndex) {
+                    0
+                } else {
+                    linesBefore[(referenceIndex + 1).coerceAtMost(last)] -
+                        linesBefore[(index + 1).coerceAtMost(last)]
+                }
+            }
+        return steps.coerceIn(0, maxSteps)
+    }
+}
+
+/** Per-item visual flip layer: keeps the LazyColumn layout put and animates translationY. */
+class LyricsItemFlip {
+    var lastTop = Float.NaN
+    var lastIndex = 0
+    var stagedOffset by mutableFloatStateOf(0f)
+    var seenResetSeq = 0L
+    private var layers by mutableStateOf<List<FlipLayer>>(emptyList())
+
+    private class FlipLayer(
+        val offset: Float,
+        val progress: Animatable<Float, AnimationVector1D>,
+    ) {
+        var job: Job? = null
+        fun translation(): Float = offset * (1f - progress.value)
+    }
+
+    fun translation(): Float {
+        val current = layers
+        var sum = stagedOffset
+        for (i in current.indices) sum += current[i].translation()
+        return sum
+    }
+
+    fun clearLayers() {
+        stagedOffset = 0f
+        val current = layers
+        if (current.isNotEmpty()) {
+            layers = emptyList()
+            for (i in current.indices) current[i].job?.cancel()
+        }
+    }
+
+    fun reset(top: Float) {
+        lastTop = top
+        clearLayers()
+    }
+
+    fun add(
+        scope: CoroutineScope,
+        offset: Float,
+        delayMs: Float,
+        spring: LyPlusSpring,
+        elapsedMs: Float = 0f,
+    ) {
+        if (abs(offset) < MIN_FLIP_DISTANCE_PX) return
+        val wait = (delayMs - elapsedMs).coerceAtLeast(0f)
+        val duration = spring.totalMs.roundToInt().coerceAtLeast(1)
+        val easing = Easing { f -> spring.value(f * spring.totalMs) }
+        val layer = FlipLayer(offset, Animatable(0f))
+        layers = layers + layer
+        layer.job =
+            scope.launch {
+                try {
+                    layer.progress.animateTo(
+                        1f,
+                        tween(duration, wait.roundToInt(), easing),
+                    )
+                } finally {
+                    layers = layers - layer
+                }
+            }
+    }
+}
+
+@Stable
+class LyricsScrollShifter {
+    private val originNs = System.nanoTime()
+    private var scope: CoroutineScope? = null
+    private var suppressedUntilMs = 0f
+    private var stagger: LyricsScrollStagger? = null
+    private var txStartMs = 0f
+    private var txEndMs = 0f
+    private var lastDurationMs = DEFAULT_FLIP_DURATION_MS
+    private var lastZeta = 0.78f
+    private var resetSeq by mutableLongStateOf(0L)
+    private val stagedFlips = LinkedHashSet<LyricsItemFlip>()
+
+    /** When true, flips snap (no animation). Synced from [rememberLyricsScrollFlip]. */
+    var reducedMotion: Boolean = false
+
+    var isStaging: Boolean = false
+        private set
+
+    val hasStagedOffsets: Boolean get() = stagedFlips.isNotEmpty()
+    val scrollDurationMs: Long get() = lastDurationMs
+    val scrollZeta: Float get() = lastZeta
+    val isSuppressed: Boolean get() = nowMs() < suppressedUntilMs
+    val isRunning: Boolean get() = stagger != null && nowMs() < txEndMs
+
+    private fun nowMs(): Float = (System.nanoTime() - originNs) / 1_000_000f
+
+    fun translationFor(flip: LyricsItemFlip): Float {
+        if (reducedMotion) {
+            flip.seenResetSeq = resetSeq
+            stagedFlips.remove(flip)
+            flip.clearLayers()
+            return 0f
+        }
+        val currentReset = resetSeq
+        if (flip.seenResetSeq != currentReset || nowMs() < suppressedUntilMs) {
+            flip.seenResetSeq = currentReset
+            stagedFlips.remove(flip)
+            flip.clearLayers()
+            return 0f
+        }
+        return flip.translation()
+    }
+
+    fun beginStaging() {
+        if (nowMs() < suppressedUntilMs) return
+        isStaging = true
+    }
+
+    private fun clearStaged() {
+        isStaging = false
+        if (stagedFlips.isNotEmpty()) {
+            for (flip in stagedFlips) {
+                flip.stagedOffset = 0f
+            }
+            stagedFlips.clear()
+        }
+    }
+
+    fun cancelStaging() {
+        commitStaged()
+    }
+
+    fun commitStaged() {
+        isStaging = false
+        if (stagedFlips.isEmpty()) return
+        val sc = scope
+        val now = nowMs()
+        if (sc == null || now < suppressedUntilMs) {
+            clearStaged()
+            return
+        }
+        val running = stagger?.takeIf { now < txEndMs }
+        val elapsedMs = if (running != null) (now - txStartMs).coerceAtLeast(0f) else 0f
+        val duration = running?.durationMs ?: lastDurationMs
+        val zeta = running?.zeta ?: lastZeta
+        val spring = lyPlusSpringFor(duration, zeta)
+        val toCommit = stagedFlips.toList()
+        stagedFlips.clear()
+        for (flip in toCommit) {
+            val offset = flip.stagedOffset
+            flip.stagedOffset = 0f
+            if (reducedMotion) {
+                flip.clearLayers()
+                continue
+            }
+            if (abs(offset) >= MIN_FLIP_DISTANCE_PX) {
+                val delayMs =
+                    if (running != null) running.steps(flip.lastIndex) * running.delayIncrementMs else 0f
+                flip.add(
+                    scope = sc,
+                    offset = offset,
+                    delayMs = delayMs,
+                    spring = spring,
+                    elapsedMs = elapsedMs,
+                )
+            }
+        }
+    }
+
+    fun arm(stagger: LyricsScrollStagger) {
+        isStaging = false
+        lastDurationMs = stagger.durationMs
+        lastZeta = stagger.zeta
+        val now = nowMs()
+        if (now < suppressedUntilMs || reducedMotion) {
+            clearStaged()
+            return
+        }
+        this.stagger = stagger
+        txStartMs = now
+        txEndMs =
+            now + MAX_STAGGER_STEPS * stagger.delayIncrementMs +
+                lyPlusSpringFor(stagger.durationMs, stagger.zeta).totalMs
+    }
+
+    fun onPlacedWhileScrolling(
+        flip: LyricsItemFlip,
+        index: Int,
+        top: Float,
+    ) {
+        flip.lastTop = top
+        flip.lastIndex = index
+        flip.seenResetSeq = resetSeq
+        if (flip.stagedOffset != 0f) {
+            flip.stagedOffset = 0f
+            stagedFlips.remove(flip)
+        }
+    }
+
+    fun suppress(forMs: Long) {
+        clearStaged()
+        val tail = if (forMs > 0L) SUPPRESS_TAIL_MS else 0L
+        suppressedUntilMs = maxOf(suppressedUntilMs, nowMs() + forMs + tail)
+        stagger = null
+        resetSeq++
+    }
+
+    fun clearSuppression() {
+        suppressedUntilMs = 0f
+    }
+
+    fun onPlaced(
+        flip: LyricsItemFlip,
+        index: Int,
+        top: Float,
+        enabled: Boolean,
+    ) {
+        val now = nowMs()
+        flip.seenResetSeq = resetSeq
+        flip.lastIndex = index
+        if (!enabled || reducedMotion || now < suppressedUntilMs) {
+            stagedFlips.remove(flip)
+            flip.reset(top)
+            return
+        }
+        val last = flip.lastTop
+        flip.lastTop = top
+        val sc = scope ?: return
+        if (last.isNaN()) return
+        val delta = last - top
+        if (isStaging) {
+            if (abs(delta) >= MIN_FLIP_DISTANCE_PX) {
+                flip.stagedOffset += delta
+                stagedFlips.add(flip)
+            }
+            return
+        }
+        val totalDelta = flip.stagedOffset + delta
+        flip.stagedOffset = 0f
+        stagedFlips.remove(flip)
+        if (abs(totalDelta) < MIN_FLIP_DISTANCE_PX) return
+
+        val running = stagger?.takeIf { now < txEndMs }
+        val delayMs =
+            if (running != null) running.steps(index) * running.delayIncrementMs else 0f
+        val elapsedMs = if (running != null) (now - txStartMs).coerceAtLeast(0f) else 0f
+        val duration = running?.durationMs ?: lastDurationMs
+        val zeta = running?.zeta ?: lastZeta
+        flip.add(
+            scope = sc,
+            offset = totalDelta,
+            delayMs = delayMs,
+            spring = lyPlusSpringFor(duration, zeta),
+            elapsedMs = elapsedMs,
+        )
+    }
+
+    suspend fun runClock() {
+        coroutineScope {
+            scope = this
+            try {
+                awaitCancellation()
+            } finally {
+                scope = null
+            }
+        }
+    }
+}
+
+/** Creates the shifter for a lyrics list and keeps its scope alive while composed. */
+@Composable
+fun rememberLyricsScrollFlip(lyrics: List<LyricLine>): LyricsScrollShifter {
+    val shifter = remember(lyrics) { LyricsScrollShifter() }
+    val reducedMotion = rememberLyricsReducedMotion()
+    shifter.reducedMotion = reducedMotion
+    LaunchedEffect(shifter) { shifter.runClock() }
+    return shifter
+}
+
+/**
+ * Per-item flip modifier. Apply to each LazyColumn lyric item after `.fillMaxWidth()`.
+ * Uses onPlaced + graphicsLayer translationY exactly like Metrolist's LyricsView item.
+ */
+@Composable
+fun Modifier.lyricsScrollFlipItem(
+    shifter: LyricsScrollShifter,
+    index: Int,
+    autoScroll: Boolean,
+): Modifier {
+    val flip = remember { LyricsItemFlip() }
+    val currentIndex by rememberUpdatedState(index)
+    val currentAutoScroll by rememberUpdatedState(autoScroll)
+    return this
+        .onPlaced { coords ->
+            val top = coords.positionInParent().y
+            if (currentAutoScroll) {
+                shifter.onPlaced(flip, currentIndex, top, enabled = true)
+            } else {
+                shifter.onPlacedWhileScrolling(flip, currentIndex, top)
+            }
+        }
+        .graphicsLayer {
+            translationY = shifter.translationFor(flip)
+        }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Auto scroll: instant scrollBy + staged stagger flips, with deadline
+//    pre-scroll and reduced-motion snap (Metrolist-style)
 // ---------------------------------------------------------------------------
 
 /** Fraction of the lyrics viewport height where the active line is parked. */
@@ -151,30 +552,12 @@ private fun LazyListState.targetScrollDelta(index: Int, anchorFraction: Float): 
     }
 }
 
-private suspend fun LazyListState.smoothScrollToLine(
-    index: Int,
-    anchorFraction: Float,
-    durationMs: Int,
-) {
-    val delta = targetScrollDelta(index, anchorFraction) ?: return
-    if (abs(delta) < 0.5f) return
-    scroll {
-        animateScrollBy(
-            value = delta,
-            animationSpec = tween(durationMillis = durationMs, easing = LyPlusScrollEasing),
-        )
-    }
-}
-
 /**
  * Metrolist-style lyric auto scroll:
- *  - eased pixel scroll (LyPlusScrollEasing) instead of the default LazyList spring;
- *  - deadline pre-scroll: starts moving to the next line early so it is already parked
- *    at the anchor slot the moment it becomes active;
- *  - instant snap on first placement and on jumps > 5 lines.
- *
- * Set [enabled] = false while the user drags; when it turns true again (tap / re-sync)
- * the active line glides back into place.
+ *  - instant `scrollBy` for the layout, per-line staggered spring flips for the visual motion
+ *  - deadline pre-scroll so the next line is parked before it becomes active
+ *  - instant snap on first placement and jumps > 5 lines
+ *  - reduced motion (`MotionDurationScale == 0`) snaps the active line, no flips
  */
 @Composable
 fun LyricsAutoScrollEffect(
@@ -183,12 +566,16 @@ fun LyricsAutoScrollEffect(
     activeIndex: Int,
     positionMs: Long,
     enabled: Boolean,
+    shifter: LyricsScrollShifter,
+    reducedMotion: Boolean = false,
     anchorFraction: Float = LYRICS_SCROLL_ANCHOR,
     scrollDurationMs: (distance: Int) -> Int = { distance -> (400 + distance * 70).coerceIn(400, 760) },
 ) {
     val position by rememberUpdatedState(positionMs)
     val anchor by rememberUpdatedState(anchorFraction)
     val durationFor by rememberUpdatedState(scrollDurationMs)
+    val reduced by rememberUpdatedState(reducedMotion)
+    val linesBefore = remember(lyrics) { IntArray(lyrics.size + 1) { it } }
     var centeredIndex by remember(lyrics) { mutableIntStateOf(Int.MIN_VALUE) }
     var needsInitialSnap by remember(lyrics) { mutableStateOf(true) }
 
@@ -200,9 +587,11 @@ fun LyricsAutoScrollEffect(
         }
         if (!enabled) {
             centeredIndex = Int.MIN_VALUE
+            shifter.cancelStaging()
             return@LaunchedEffect
         }
         if (activeIndex !in lyrics.indices) {
+            shifter.cancelStaging()
             if (needsInitialSnap) {
                 if (listState.firstVisibleItemIndex > 0) listState.scrollToItem(0)
                 needsInitialSnap = false
@@ -214,21 +603,53 @@ fun LyricsAutoScrollEffect(
             withFrameNanos { }
             guard++
         }
+        val viewportH = listState.layoutInfo.viewportSize.height
+        if (viewportH <= 0) return@LaunchedEffect
 
         val reference =
             if (centeredIndex == Int.MIN_VALUE) listState.firstVisibleItemIndex else centeredIndex
         val distance = abs(activeIndex - reference)
+
         if (needsInitialSnap || distance > 5) {
-            val offset = -(listState.layoutInfo.viewportSize.height * anchor).roundToInt()
+            val offset = -(viewportH * anchor).roundToInt()
+            shifter.suppress(300L)
             listState.scrollToItem(index = activeIndex, scrollOffset = offset)
             centeredIndex = activeIndex
             needsInitialSnap = false
         } else if (centeredIndex != activeIndex) {
-            listState.smoothScrollToLine(activeIndex, anchor, durationFor(distance))
+            val delta = listState.targetScrollDelta(activeIndex, anchor)
+            if (delta != null && abs(delta) > 0.5f) {
+                if (reduced) {
+                    shifter.cancelStaging()
+                    listState.scrollBy(delta)
+                } else {
+                    val scrollingDown =
+                        activeIndex > centeredIndex ||
+                            (centeredIndex == Int.MIN_VALUE && delta > 0f)
+                    val dur = durationFor(distance)
+                    val zeta = if (abs(delta) > viewportH * 0.5f) 0.85f else 0.78f
+                    val stagger = LyricsScrollStagger(
+                        scrollingDown = scrollingDown,
+                        referenceIndex = activeIndex,
+                        staggerAfterIndex = activeIndex,
+                        durationMs = dur.toLong(),
+                        delayIncrementMs = dur * SCROLL_DELAY_INCREMENT_RATIO,
+                        linesBefore = linesBefore,
+                        zeta = zeta,
+                        maxSteps = MAX_STAGGER_STEPS,
+                    )
+                    shifter.clearSuppression()
+                    shifter.arm(stagger)
+                    listState.scrollBy(delta)
+                    shifter.commitStaged()
+                }
+            }
             centeredIndex = activeIndex
         }
 
-        // Deadline pre-scroll toward the following lines.
+        if (reduced) return@LaunchedEffect
+
+        // Deadline pre-scroll toward following lines.
         var next = centeredIndex + 1
         while (isActive && next in lyrics.indices) {
             val dist = abs(next - centeredIndex.coerceAtLeast(0)).coerceAtLeast(1)
@@ -239,7 +660,23 @@ fun LyricsAutoScrollEffect(
                 continue
             }
             if (position > lyrics[next].endMs + 500L) break
-            listState.smoothScrollToLine(next, anchor, dur)
+            val delta = listState.targetScrollDelta(next, anchor)
+            if (delta != null && abs(delta) > 0.5f) {
+                val stagger = LyricsScrollStagger(
+                    scrollingDown = delta >= 0f,
+                    referenceIndex = next,
+                    staggerAfterIndex = next,
+                    durationMs = dur.toLong(),
+                    delayIncrementMs = dur * SCROLL_DELAY_INCREMENT_RATIO,
+                    linesBefore = linesBefore,
+                    zeta = 0.78f,
+                    maxSteps = MAX_STAGGER_STEPS,
+                )
+                shifter.clearSuppression()
+                shifter.arm(stagger)
+                listState.scrollBy(delta)
+                shifter.commitStaged()
+            }
             centeredIndex = next
             next = centeredIndex + 1
         }
@@ -247,7 +684,7 @@ fun LyricsAutoScrollEffect(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Line transition animation (Metrolist LineLook: alpha + spring scale + blur)
+// 4. Line transition animation (Metrolist LineLook: alpha + spring scale + blur)
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -259,6 +696,7 @@ fun Modifier.lyricsLineMotion(
     blurInactive: Boolean = true,
     label: String = "lyricsLineMotion",
 ): Modifier {
+    val reducedMotion = rememberLyricsReducedMotion()
     val targetAlpha = if (active) 1f else focusedAlpha
     val targetScale = when {
         active -> 1f
@@ -272,12 +710,12 @@ fun Modifier.lyricsLineMotion(
     val targetBlur = if (blurInactive && !active) (distance.coerceIn(1, 4) * 0.4f) else 0f
     val springSpec = remember { lyPlusSpringFor(420L, 0.78f) }
     val scaleEasing = remember(springSpec) { Easing { f -> springSpec.value(f * springSpec.totalMs) } }
-    val alpha by animateFloatAsState(
+    val animatedAlpha by animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "${label}_alpha",
     )
-    val scale by animateFloatAsState(
+    val animatedScale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = tween(
             durationMillis = springSpec.totalMs.roundToInt().coerceAtLeast(1),
@@ -285,11 +723,14 @@ fun Modifier.lyricsLineMotion(
         ),
         label = "${label}_scale",
     )
-    val blurRadius by animateFloatAsState(
+    val animatedBlur by animateFloatAsState(
         targetValue = targetBlur,
         animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
         label = "${label}_blur",
     )
+    val alpha = if (reducedMotion) targetAlpha else animatedAlpha
+    val scale = if (reducedMotion) targetScale else animatedScale
+    val blurRadius = if (reducedMotion) 0f else animatedBlur
     return this
         .graphicsLayer {
             this.alpha = alpha.coerceIn(0f, 1f)
@@ -301,7 +742,7 @@ fun Modifier.lyricsLineMotion(
 }
 
 // ---------------------------------------------------------------------------
-// 4. Word / text animation styles (Apple / Braccato / Expressive / Simple / None)
+// 5. Word / text animation styles (Apple / Braccato / Expressive / Simple / None)
 // ---------------------------------------------------------------------------
 
 enum class LyricsAnimationStyle(val label: String) {
@@ -348,10 +789,12 @@ private fun wordFillFraction(word: LyricWord, positionMs: Long): Float =
         ((positionMs - word.startMs).toFloat() / dur).coerceIn(0f, 1f)
     }
 
+private const val BRACCATO_BOUNCE_MS = 320f
+
 /**
  * Renders a lyric line with Metrolist-style word animation.
  *  - APPLE: gentle spring pop/lift per word + karaoke gradient fill + glow
- *  - BRACCATO: per-word bounce on onset + karaoke fill (position-driven, no lag)
+ *  - BRACCATO: per-syllable bounce on onset + karaoke fill (position-driven, no lag)
  *  - EXPRESSIVE: bigger accent-tinted pop + strong glow
  *  - SIMPLE: flat karaoke gradient per word (no pop)
  *  - NONE: line-level karaoke sweep only
@@ -366,8 +809,11 @@ fun AnimatedWordLyrics(
     alignment: LyricsAlignment,
     style: LyricsAnimationStyle = LyricsAnimationStyle.APPLE,
     maxLines: Int = 4,
+    lineHeightMultiplier: Float = 1.28f,
+    fillWidth: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val reducedMotion = rememberLyricsReducedMotion()
     val family = LocalAlloFontFamily.current
     val flowHorizontal = when (alignment) {
         LyricsAlignment.START -> Alignment.Start
@@ -379,7 +825,7 @@ fun AnimatedWordLyrics(
         LyricsAlignment.CENTER -> TextAlign.Center
         LyricsAlignment.END -> TextAlign.End
     }
-    val lineHeight = (fontSize * 1.24f).sp
+    val lineHeight = (fontSize * lineHeightMultiplier).sp
     val glowColor = lerp(accent, Color.White, 0.35f)
     val dimAlpha = if (style == LyricsAnimationStyle.EXPRESSIVE) 0.42f else 0.38f
     val dimColor = Color.White.copy(alpha = dimAlpha)
@@ -388,6 +834,7 @@ fun AnimatedWordLyrics(
         LyricsAnimationStyle.BRACCATO -> lerp(Color.White, accent, 0.15f)
         else -> Color.White
     }
+    val rootModifier = if (fillWidth) modifier.fillMaxWidth() else modifier
 
     val lineProgress = run {
         val dur = (line.endMs - line.startMs).coerceAtLeast(1L)
@@ -411,18 +858,17 @@ fun AnimatedWordLyrics(
                 ),
             ),
             maxLines = maxLines,
-            modifier = modifier.fillMaxWidth(),
+            modifier = rootModifier,
         )
         return
     }
 
     val wordGap = (fontSize * 0.30f).dp.coerceIn(5.dp, 11.dp)
     FlowRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier = rootModifier.padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(wordGap, flowHorizontal),
         verticalArrangement = Arrangement.spacedBy(4.dp),
+        maxLines = maxLines,
     ) {
         line.words.forEachIndexed { idx, word ->
             val started = positionMs >= word.startMs
@@ -435,20 +881,23 @@ fun AnimatedWordLyrics(
             var glow = 0f
             when (style) {
                 LyricsAnimationStyle.BRACCATO -> {
-                    val t = ((positionMs - word.startMs).toFloat() / 260f).coerceIn(0f, 1f)
-                    val bounce = if (started && t < 1f) sin(t * PI.toFloat()) else 0f
-                    scale = 1f + 0.11f * bounce
-                    liftEm = -0.075f * bounce
-                    glow = bounce * 0.8f + if (activeWord) 0.2f else 0f
+                    // Words with syllables bounce per syllable below; plain words fall back to word bounce.
+                    if (word.syllables.isEmpty()) {
+                        val t = ((positionMs - word.startMs).toFloat() / BRACCATO_BOUNCE_MS).coerceIn(0f, 1f)
+                        val bounce = if (!reducedMotion && started && t < 1f) sin(t * PI.toFloat()) else 0f
+                        scale = 1f + 0.11f * bounce
+                        liftEm = -0.075f * bounce
+                        glow = bounce * 0.8f + if (activeWord) 0.2f else 0f
+                    }
                 }
                 LyricsAnimationStyle.APPLE -> {
                     val s by animateFloatAsState(
-                        targetValue = if (activeWord) 1.045f else 1f,
+                        targetValue = if (activeWord && !reducedMotion) 1.045f else 1f,
                         animationSpec = spring(dampingRatio = 0.70f, stiffness = 520f),
                         label = "apple_word_scale_$idx",
                     )
                     val l by animateFloatAsState(
-                        targetValue = if (activeWord) -0.035f else 0f,
+                        targetValue = if (activeWord && !reducedMotion) -0.035f else 0f,
                         animationSpec = spring(dampingRatio = 0.70f, stiffness = 520f),
                         label = "apple_word_lift_$idx",
                     )
@@ -463,12 +912,12 @@ fun AnimatedWordLyrics(
                 }
                 LyricsAnimationStyle.EXPRESSIVE -> {
                     val s by animateFloatAsState(
-                        targetValue = if (activeWord) 1.085f else 1f,
+                        targetValue = if (activeWord && !reducedMotion) 1.085f else 1f,
                         animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
                         label = "expressive_word_scale_$idx",
                     )
                     val l by animateFloatAsState(
-                        targetValue = if (activeWord) -0.07f else 0f,
+                        targetValue = if (activeWord && !reducedMotion) -0.07f else 0f,
                         animationSpec = spring(dampingRatio = 0.60f, stiffness = 460f),
                         label = "expressive_word_lift_$idx",
                     )
@@ -500,32 +949,174 @@ fun AnimatedWordLyrics(
             } else {
                 null
             }
-            val wordStyle = when {
-                ended -> base.copy(color = litColor, shadow = wordShadow)
-                activeWord -> base.copy(
-                    brush = highlightBrush(at, litColor, dimColor),
-                    shadow = wordShadow,
+
+            if (style == LyricsAnimationStyle.BRACCATO && word.syllables.isNotEmpty()) {
+                // Per-syllable Braccato bounce, position-driven so it never lags behind the audio.
+                Row(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = liftEm * fontSize.sp.toPx()
+                        transformOrigin = TransformOrigin(0.5f, 0.8f)
+                    },
+                ) {
+                    word.syllables.forEachIndexed { sIdx, syl ->
+                        val sStarted = positionMs >= syl.startMs
+                        val sEnded = positionMs >= syl.endMs
+                        val sActive = sStarted && !sEnded
+                        val sDur = (syl.endMs - syl.startMs).coerceAtLeast(1L)
+                        val sAt = ((positionMs - syl.startMs).toFloat() / sDur).coerceIn(0f, 1f)
+                        val t = ((positionMs - syl.startMs).toFloat() / BRACCATO_BOUNCE_MS).coerceIn(0f, 1f)
+                        val bounce =
+                            if (!reducedMotion && sStarted && t < 1f) sin(t * PI.toFloat()) else 0f
+                        val sScale = 1f + 0.11f * bounce
+                        val sLiftEm = -0.075f * bounce
+                        val sGlow = bounce * 0.8f + if (sActive) 0.2f else 0f
+                        val sShadow = if (sGlow > 0.01f) {
+                            Shadow(
+                                color = glowColor.copy(alpha = (0.42f * sGlow).coerceIn(0f, 0.5f)),
+                                offset = Offset.Zero,
+                                blurRadius = 16f,
+                            )
+                        } else {
+                            null
+                        }
+                        val sylBase = if (sStarted) base else base.copy(fontWeight = FontWeight.Bold)
+                        val sylStyle = when {
+                            sEnded -> sylBase.copy(color = litColor, shadow = sShadow)
+                            sStarted -> sylBase.copy(
+                                brush = highlightBrush(sAt, litColor, dimColor),
+                                shadow = sShadow,
+                            )
+                            else -> sylBase.copy(color = dimColor)
+                        }
+                        Text(
+                            text = syl.text,
+                            style = sylStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = sScale
+                                scaleY = sScale
+                                translationY = sLiftEm * fontSize.sp.toPx()
+                                transformOrigin = TransformOrigin(0.5f, 0.8f)
+                            },
+                        )
+                    }
+                }
+            } else {
+                val wordStyle = when {
+                    ended -> base.copy(color = litColor, shadow = wordShadow)
+                    activeWord -> base.copy(
+                        brush = highlightBrush(at, litColor, dimColor),
+                        shadow = wordShadow,
+                    )
+                    else -> base.copy(color = dimColor)
+                }
+                Text(
+                    text = word.text,
+                    style = wordStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = liftEm * fontSize.sp.toPx()
+                        transformOrigin = TransformOrigin(0.5f, 0.8f)
+                    },
                 )
-                else -> base.copy(color = dimColor)
             }
-            Text(
-                text = word.text,
-                style = wordStyle,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = liftEm * fontSize.sp.toPx()
-                    transformOrigin = TransformOrigin(0.5f, 0.8f)
-                },
-            )
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 5. Text size: pinch-to-zoom + style/zoom chips for the "Aa" controls panel
+// 6. Autosize-to-fit (Metrolist Lines.kt fittedLyricStyle)
+// ---------------------------------------------------------------------------
+
+/**
+ * Picks the largest 0.25sp step that fits [maxLines] without visual overflow.
+ * Returns null when the text overflows even at [minFontSize].
+ */
+fun fittedLyricTextStyle(
+    text: String,
+    style: TextStyle,
+    minFontSize: TextUnit,
+    maxLines: Int,
+    constraints: Constraints,
+    textMeasurer: TextMeasurer,
+): TextStyle? {
+    val maxFontSize = style.fontSize
+    if (constraints.isZero || !maxFontSize.isSp || !minFontSize.isSp || minFontSize.value > maxFontSize.value) {
+        return null
+    }
+    fun sizeAt(step: Int) = (minFontSize.value + step * AUTO_SIZE_STEP_SP).sp
+    fun fits(step: Int) =
+        !textMeasurer
+            .measure(
+                text = text,
+                style = style.copy(fontSize = sizeAt(step)),
+                maxLines = maxLines,
+                constraints = constraints,
+            ).hasVisualOverflow
+    var low = 0
+    var high = ((maxFontSize.value - minFontSize.value) / AUTO_SIZE_STEP_SP).toInt()
+    if (fits(high)) return style
+    if (!fits(low)) return null
+    while (low < high) {
+        val mid = (low + high + 1) ushr 1
+        if (fits(mid)) low = mid else high = mid - 1
+    }
+    return style.copy(fontSize = sizeAt(low))
+}
+
+/** Composable wrapper around [fittedLyricTextStyle]; returns the fitted font size in sp. */
+@Composable
+fun rememberFittedLyricFontSize(
+    text: String,
+    fontSizeSp: Float,
+    minFontSizeSp: Float,
+    maxLines: Int,
+    widthPx: Int,
+    fontFamily: FontFamily? = null,
+    fontWeight: FontWeight = FontWeight.Bold,
+    lineHeightMultiplier: Float = 1.28f,
+    textAlign: TextAlign = TextAlign.Start,
+): Float {
+    val measurer = rememberTextMeasurer()
+    return remember(
+        text,
+        fontSizeSp,
+        minFontSizeSp,
+        maxLines,
+        widthPx,
+        fontFamily,
+        fontWeight,
+        lineHeightMultiplier,
+        textAlign,
+    ) {
+        if (widthPx <= 0 || maxLines <= 0) return@remember fontSizeSp
+        val base = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = fontSizeSp.sp,
+            fontWeight = fontWeight,
+            textAlign = textAlign,
+            lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
+        )
+        val fitted = fittedLyricTextStyle(
+            text = text,
+            style = base,
+            minFontSize = minFontSizeSp.sp,
+            maxLines = maxLines,
+            constraints = Constraints(maxWidth = widthPx),
+            textMeasurer = measurer,
+        )
+        fitted?.fontSize?.value ?: minFontSizeSp
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Text size: pinch-to-zoom + style/zoom/size/spacing controls
 // ---------------------------------------------------------------------------
 
 /** Two-finger pinch zoom that leaves normal scrolling untouched. */
@@ -558,7 +1149,81 @@ fun Modifier.lyricsPinchZoom(
     }
 }
 
-/** Animation-style chips + zoom pill (tap to reset to 100%). Drop into the "Aa" controls panel. */
+/** Continuous text size + line spacing sliders for the "Aa" controls panel. */
+@Composable
+fun LyricsTextControls(
+    textSizeSp: Float,
+    lineSpacing: Float,
+    accent: Color,
+    onTextSizeChange: (Float) -> Unit,
+    onLineSpacingChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Size",
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(46.dp),
+            )
+            Slider(
+                value = textSizeSp.coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP),
+                onValueChange = { raw -> onTextSizeChange((raw * 2f).roundToInt() / 2f) },
+                valueRange = LYRICS_TEXT_SIZE_MIN_SP..LYRICS_TEXT_SIZE_MAX_SP,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.18f),
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${textSizeSp.roundToInt()}sp",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(38.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Spacing",
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(46.dp),
+            )
+            Slider(
+                value = lineSpacing.coerceIn(1.0f, 1.8f),
+                onValueChange = { raw -> onLineSpacingChange((raw * 20f).roundToInt() / 20f) },
+                valueRange = 1.0f..1.8f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.18f),
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${(lineSpacing * 100).roundToInt()}%",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(38.dp),
+            )
+        }
+    }
+}
+
+/** Animation-style chips + zoom pill (tap to reset to default size). */
 @Composable
 fun LyricsMotionControls(
     selectedStyle: LyricsAnimationStyle,
