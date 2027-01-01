@@ -45,6 +45,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,11 +101,13 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,6 +123,7 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -127,11 +131,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -254,6 +260,7 @@ fun NowPlayingSheet(
     onOpenEffects: () -> Unit,
     onOpenEq: () -> Unit,
     onAdjustLyricOffset: (Long) -> Unit,
+    onRefreshLyrics: () -> Unit = {},
     onPlayTrack: (Track, List<Track>?) -> Unit,
     onReorderQueue: (Int, Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
@@ -355,11 +362,30 @@ fun NowPlayingSheet(
     val durMs = uiState.durationMs.coerceAtLeast(1L)
     val effectivePosMs = scrubFraction?.let { (it * durMs).toLong() } ?: uiState.positionMs
     val progress = (effectivePosMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-    // Highlight slightly early to cover the clock tick and animation time.
-    val syncedPosMs = uiState.positionMs + uiState.lyricOffsetMs + LYRIC_LEAD_MS
+    val isTrackLoadingAtStart = uiState.isBuffering && uiState.positionMs == 0L
 
-    val activeLyricIndex = remember(uiState.lyrics, syncedPosMs) {
-        if (uiState.lyrics.isEmpty()) -1
+    // Display-rate interpolated playback clock anchored to ExoPlayer's position for smooth
+    // 60-120fps word-by-word lyric sweeps without drifting ahead during stalls or buffering.
+    var smoothPosMs by remember(track.id) { mutableLongStateOf(uiState.positionMs) }
+    LaunchedEffect(track.id, uiState.positionMs, uiState.isPlaying, uiState.isBuffering, uiState.activeFx.speed) {
+        val anchorPos = uiState.positionMs
+        smoothPosMs = anchorPos
+        if (uiState.isPlaying && !uiState.isBuffering) {
+            val anchorFrameMs = withFrameMillis { it }
+            val speed = uiState.activeFx.speed.coerceIn(0.2f, 2.0f)
+            while (true) {
+                val frameMs = withFrameMillis { it }
+                val elapsed = ((frameMs - anchorFrameMs) * speed).toLong().coerceIn(0L, 180L)
+                smoothPosMs = (anchorPos + elapsed).coerceAtMost(durMs)
+            }
+        }
+    }
+
+    val leadMs = if (uiState.isPlaying && !uiState.isBuffering) LYRIC_LEAD_MS else 0L
+    val syncedPosMs = if (isTrackLoadingAtStart) -1L else smoothPosMs + uiState.lyricOffsetMs + leadMs
+
+    val activeLyricIndex = remember(uiState.lyrics, syncedPosMs, isTrackLoadingAtStart) {
+        if (uiState.lyrics.isEmpty() || isTrackLoadingAtStart) -1
         else uiState.lyrics.indexOfLast { syncedPosMs >= it.startMs }
     }
 
@@ -942,6 +968,9 @@ fun NowPlayingSheet(
                                             onSeekFraction = onSeekFraction,
                                             onUpdateSettings = onUpdateSettings,
                                             onClose = { centerPanel = InlineCenterPanel.ART },
+                                            provider = uiState.lyricsProvider,
+                                            wordSynced = uiState.lyricsWordSynced,
+                                            onRefreshLyrics = onRefreshLyrics,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(top = 2.dp, bottom = 4.dp),
@@ -1282,6 +1311,7 @@ fun NowPlayingSheet(
                                         InlinePopUpLyricBar(
                                             lyrics = uiState.lyrics,
                                             loadingLyrics = uiState.loadingLyrics,
+                                            trackLoadingAtStart = isTrackLoadingAtStart,
                                             activeIndex = activeLyricIndex,
                                             syncedPosMs = syncedPosMs,
                                             onOpenLyrics = { centerPanel = InlineCenterPanel.LYRICS },
@@ -1677,6 +1707,9 @@ fun NowPlayingSheet(
                             textSize = settings.lyricsTextSize,
                             alignment = settings.lyricsAlignment,
                             autoScrollDefault = settings.lyricsAutoScroll,
+                            provider = uiState.lyricsProvider,
+                            wordSynced = uiState.lyricsWordSynced,
+                            onRefreshLyrics = onRefreshLyrics,
                             onSetTextSize = { nextSize ->
                                 onUpdateSettings { s -> s.copy(lyricsTextSize = nextSize) }
                             },
@@ -1998,6 +2031,9 @@ private fun LyricsPane(
     textSize: LyricsTextSize = LyricsTextSize.MEDIUM,
     alignment: LyricsAlignment = LyricsAlignment.CENTER,
     autoScrollDefault: Boolean = true,
+    provider: String? = null,
+    wordSynced: Boolean = false,
+    onRefreshLyrics: (() -> Unit)? = null,
     onSetTextSize: (LyricsTextSize) -> Unit = {},
     onSetAlignment: (LyricsAlignment) -> Unit = {},
 ) {
@@ -2046,15 +2082,36 @@ private fun LyricsPane(
         LyricsAlignment.END -> TextAlign.End
     }
 
-    LaunchedEffect(activeIndex, autoScroll) {
-        if (autoScroll && activeIndex >= 0 && activeIndex < lyrics.size) {
-            runCatching { listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0)) }
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    var needsInitialSnap by remember(track.id, lyrics) { mutableStateOf(true) }
+
+    // Only pause auto-scroll on real user drags, never on programmatic auto-scroll animations.
+    LaunchedEffect(isUserDragging) {
+        if (isUserDragging && autoScroll) {
+            autoScroll = false
         }
     }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            autoScroll = false
+    // Snap instantly on initial lyrics load / tab open or large jumps so lyrics never slowly
+    // scroll from row 0 trying to catch up; animate smoothly for normal line-by-line steps.
+    LaunchedEffect(activeIndex, autoScroll, lyrics) {
+        if (!autoScroll || lyrics.isEmpty()) return@LaunchedEffect
+        if (activeIndex < 0) {
+            if (needsInitialSnap && listState.firstVisibleItemIndex > 0) {
+                runCatching { listState.scrollToItem(0) }
+                needsInitialSnap = false
+            }
+            return@LaunchedEffect
+        }
+        if (activeIndex !in lyrics.indices) return@LaunchedEffect
+        val viewportH = listState.layoutInfo.viewportSize.height
+        val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
+        val distance = abs(listState.firstVisibleItemIndex - activeIndex)
+        if (needsInitialSnap || distance > 5) {
+            runCatching { listState.scrollToItem(index = activeIndex, scrollOffset = targetOffset) }
+            if (viewportH > 0) needsInitialSnap = false
+        } else {
+            runCatching { listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset) }
         }
     }
 
@@ -2131,11 +2188,34 @@ private fun LyricsPane(
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(14.dp),
                         )
+                    } else if (!provider.isNullOrBlank()) {
+                        Text(
+                            text = if (wordSynced) "Word · $provider" else provider,
+                            color = Color.White.copy(alpha = 0.50f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { onAdjustOffset(-500L) }, modifier = Modifier.testTag("lyrics_offset_minus")) {
-                        Text("-0.5s", color = Color.White.copy(0.8f), fontSize = 12.sp)
+                    if (onRefreshLyrics != null && !loading) {
+                        IconButton(
+                            onClick = onRefreshLyrics,
+                            modifier = Modifier
+                                .tapScale(pressedScale = 0.86f)
+                                .testTag("lyrics_refresh_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh lyrics",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    TextButton(onClick = { onAdjustOffset(-200L) }, modifier = Modifier.testTag("lyrics_offset_minus")) {
+                        Text("-0.2s", color = Color.White.copy(0.8f), fontSize = 12.sp)
                     }
                     Text(
                         text = String.format("%+.1fs", offsetMs / 1000f),
@@ -2144,8 +2224,8 @@ private fun LyricsPane(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable { onAdjustOffset(0L) },
                     )
-                    TextButton(onClick = { onAdjustOffset(500L) }, modifier = Modifier.testTag("lyrics_offset_plus")) {
-                        Text("+0.5s", color = Color.White.copy(0.8f), fontSize = 12.sp)
+                    TextButton(onClick = { onAdjustOffset(200L) }, modifier = Modifier.testTag("lyrics_offset_plus")) {
+                        Text("+0.2s", color = Color.White.copy(0.8f), fontSize = 12.sp)
                     }
                 }
             }
@@ -2316,6 +2396,47 @@ private fun LyricsPane(
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
+                        if (activeIndex < 0 && lyrics.first().startMs > 1800L) {
+                            item(key = "lyr_intro_dots") {
+                                val pulse = rememberInfiniteTransition(label = "pane_intro_pulse")
+                                val a1 by pulse.animateFloat(
+                                    initialValue = 0.25f,
+                                    targetValue = 0.95f,
+                                    animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
+                                    label = "pane_intro_d1",
+                                )
+                                val a2 by pulse.animateFloat(
+                                    initialValue = 0.25f,
+                                    targetValue = 0.95f,
+                                    animationSpec = infiniteRepeatable(tween(750, delayMillis = 180, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
+                                    label = "pane_intro_d2",
+                                )
+                                val a3 by pulse.animateFloat(
+                                    initialValue = 0.25f,
+                                    targetValue = 0.95f,
+                                    animationSpec = infiniteRepeatable(tween(750, delayMillis = 360, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
+                                    label = "pane_intro_d3",
+                                )
+                                val dotColor = lerp(Color.White, accent, 0.25f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = boxAlign,
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        listOf(a1, a2, a3).forEach { alpha ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor.copy(alpha = alpha)),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         itemsIndexed(
                             items = lyrics,
                             key = { idx, l -> "lyr_${idx}_${l.startMs}" },
@@ -2442,19 +2563,30 @@ private fun LyricsPane(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 16.dp),
         ) {
-            Box(
+            Row(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(20.dp))
                     .background(accent)
                     .clickable {
                         autoScroll = true
                         scope.launch {
-                            listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+                            val viewportH = listState.layoutInfo.viewportSize.height
+                            val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
+                            listState.animateScrollToItem(activeIndex, targetOffset)
                         }
                     }
                     .padding(horizontal = 18.dp, vertical = 10.dp)
                     .testTag("lyrics_resync_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.Sync,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp),
+                )
                 Text("Re-sync", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
@@ -2474,11 +2606,15 @@ private fun LyricsPane(
 private fun InlinePopUpLyricBar(
     lyrics: List<LyricLine>,
     loadingLyrics: Boolean,
+    trackLoadingAtStart: Boolean = false,
     activeIndex: Int,
     syncedPosMs: Long,
     onOpenLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isInstrumentalBreak = activeIndex in lyrics.indices &&
+        activeIndex < lyrics.lastIndex &&
+        syncedPosMs > lyrics[activeIndex].endMs + 2_500L
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -2492,13 +2628,15 @@ private fun InlinePopUpLyricBar(
         AnimatedContent(
             targetState = when {
                 loadingLyrics -> -2
+                trackLoadingAtStart && lyrics.isNotEmpty() -> -4
+                isInstrumentalBreak -> -3
                 activeIndex in lyrics.indices -> activeIndex
                 lyrics.isNotEmpty() -> -3
                 else -> -1
             },
             transitionSpec = {
                 val enter = slideInVertically(
-                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
                     initialOffsetY = { (it * 0.68f).toInt() },
                 ) + fadeIn(tween(260, easing = FastOutSlowInEasing))
                 val exit = slideOutVertically(
@@ -2526,6 +2664,32 @@ private fun InlinePopUpLyricBar(
                             text = "Loading lyrics…",
                             color = Color.White.copy(alpha = 0.48f),
                             fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open synced lyrics",
+                            tint = Color.White.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                stateIdx == -4 -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.55f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Synced lyrics ready…",
+                            color = Color.White.copy(alpha = 0.56f),
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Medium,
                         )
                         Icon(
@@ -2631,7 +2795,7 @@ private fun PopUpLyricLineRow(
                 }
                 scrollState.animateScrollTo(target, tween(340, easing = FastOutSlowInEasing))
             }
-        } else if (activeWordIdx < 0 && scrollState.value > 0) {
+        } else if (activeWordIdx < 0 && line.words.isNotEmpty() && positionMs < line.words.first().startMs && scrollState.value > 0) {
             scrollState.animateScrollTo(0, tween(220, easing = FastOutSlowInEasing))
         }
     }

@@ -135,6 +135,7 @@ data class UsicUiState(
     val loadingLyrics: Boolean = false,
     val lyricOffsetMs: Long = 0L,
     val lyricsProvider: String? = null,
+    val lyricsWordSynced: Boolean = false,
     val lyricTranslations: List<String> = emptyList(),
     val lyricRomanizations: List<String> = emptyList(),
     val lyricsTranslating: Boolean = false,
@@ -344,19 +345,32 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         audioEngine.isTrackLiked = { trackId -> trackId in _uiState.value.store.likedTrackIds }
         audioEngine.getRepeatMode = { _uiState.value.repeat }
         audioEngine.onPlayStateChange = { playing ->
-            _uiState.update { it.copy(isPlaying = playing) }
-            if (playing) {
-                stallSinceMs = 0L
-                consecutiveAutoSkips = 0
-                userExplicitlyPaused = false
-                ensurePlaybackService()
-                audioEngine.onSessionStateChanged?.invoke()
+            val engineTrackId = audioEngine.currentTrackId()
+            val uiTrackId = _uiState.value.currentTrack?.id
+            if (engineTrackId == null || uiTrackId == null || engineTrackId == uiTrackId) {
+                _uiState.update { st ->
+                    st.copy(
+                        isPlaying = playing,
+                        isBuffering = if (playing) false else st.isBuffering,
+                    )
+                }
+                if (playing) {
+                    stallSinceMs = 0L
+                    consecutiveAutoSkips = 0
+                    userExplicitlyPaused = false
+                    ensurePlaybackService()
+                    audioEngine.onSessionStateChanged?.invoke()
+                }
+                savePlaybackSnapshot(playingOverride = playing)
             }
-            savePlaybackSnapshot(playingOverride = playing)
         }
         audioEngine.onBufferingChange = { buffering ->
-            _uiState.update { it.copy(isBuffering = buffering) }
-            if (!buffering) stallSinceMs = 0L
+            val engineTrackId = audioEngine.currentTrackId()
+            val uiTrackId = _uiState.value.currentTrack?.id
+            if (engineTrackId == null || uiTrackId == null || engineTrackId == uiTrackId) {
+                _uiState.update { it.copy(isBuffering = buffering) }
+                if (!buffering) stallSinceMs = 0L
+            }
         }
         audioEngine.onCrossfadeStateChange = { active ->
             _uiState.update { it.copy(isCrossfading = active) }
@@ -514,12 +528,15 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 val st = _uiState.value
                 if (st.currentTrack != null) {
-                    val pos = audioEngine.getPositionMs()
-                    val dur = audioEngine.getDurationMs(st.currentTrack.durationMs)
-                    if (pos != st.positionMs || dur != st.durationMs) {
-                        _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+                    val engineMatchesTrack = audioEngine.currentTrackId() == st.currentTrack.id
+                    if (engineMatchesTrack) {
+                        val pos = audioEngine.getPositionMs()
+                        val dur = audioEngine.getDurationMs(st.currentTrack.durationMs)
+                        if (pos != st.positionMs || dur != st.durationMs) {
+                            _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+                        }
+                        onTickPlayback(st, pos, dur)
                     }
-                    onTickPlayback(st, pos, dur)
                 }
                 val now = System.currentTimeMillis()
                 if (now - lastSnapshotSaveMs >= 5_000L) {
@@ -1846,7 +1863,12 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun fetchLyricsFor(track: Track) {
+    fun refreshLyrics() {
+        val current = _uiState.value.currentTrack ?: return
+        fetchLyricsFor(current, force = true)
+    }
+
+    private fun fetchLyricsFor(track: Track, force: Boolean = false) {
         lyricsJob?.cancel()
         lyricsTransformJob?.cancel()
         val knownOffset = lyricsRepository.getOffset(track.id)
@@ -1856,6 +1878,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 loadingLyrics = true,
                 lyricOffsetMs = knownOffset,
                 lyricsProvider = null,
+                lyricsWordSynced = false,
                 lyricTranslations = emptyList(),
                 lyricRomanizations = emptyList(),
                 lyricsTranslating = false,
@@ -1865,11 +1888,25 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val videoId = track.youtubeVideoId
             val result = lyricsRepository.fetch(
                 track = track,
+                force = force,
                 subtitleLyricsDocument = videoId?.takeIf { it.isNotBlank() }?.let { id ->
                     suspend { ytmClient.fetchSubtitleLyricsDocument(id).getOrNull() }
                 },
                 officialLyricsDocument = videoId?.takeIf { it.isNotBlank() }?.let { id ->
                     suspend { ytmClient.fetchYtmLyricsDocument(id, track.durationMs).getOrNull() }
+                },
+                onInterimResult = { interim ->
+                    _uiState.update { st ->
+                        if (st.currentTrack?.id == track.id && interim.lines.isNotEmpty()) {
+                            st.copy(
+                                lyrics = interim.lines,
+                                loadingLyrics = false,
+                                lyricsProvider = interim.provider.takeIf { it.isNotBlank() },
+                                lyricsWordSynced = interim.wordSynced,
+                                lyricOffsetMs = interim.offsetMs,
+                            )
+                        } else st
+                    }
                 },
             )
             _uiState.update { st ->
@@ -1878,6 +1915,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         lyrics = result.lines,
                         loadingLyrics = false,
                         lyricsProvider = result.provider.takeIf { it.isNotBlank() },
+                        lyricsWordSynced = result.wordSynced,
                         lyricOffsetMs = result.offsetMs,
                         lyricsCacheCount = lyricsRepository.count(),
                     )
@@ -2034,12 +2072,13 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             audioEngine.loadTrack(track, autoPlay = true, startMs = 0L)
         }
+        val actuallyPlaying = if (shouldCrossfade) true else audioEngine.isPlaying()
         _uiState.update {
             it.copy(
                 currentTrack = track,
                 queue = preparedQueue ?: it.queue,
-                isPlaying = true,
-                isBuffering = false,
+                isPlaying = actuallyPlaying,
+                isBuffering = !actuallyPlaying,
                 activeFx = resolvedFx,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -2077,12 +2116,14 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             audioEngine.loadTrack(updated, autoPlay = true, startMs = 0L, overrideUrl = Uri.fromFile(file).toString())
         }
+        val isCrossfadeStart = useCrossfade && crossfadeDurationMs > 0L
+        val actuallyPlaying = if (isCrossfadeStart) true else audioEngine.isPlaying()
         _uiState.update {
             it.copy(
                 currentTrack = updated,
                 queue = if (!nextQueue.isNullOrEmpty()) nextQueue else it.queue,
-                isPlaying = true,
-                isBuffering = false,
+                isPlaying = actuallyPlaying,
+                isBuffering = !actuallyPlaying,
                 activeFx = resolvedFx,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -2207,6 +2248,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                     sabr = stream.sabr,
                 )
             }
+            val actuallyPlaying = if (useCrossfade && crossfadeDurationMs > 0L && autoPlay) true else audioEngine.isPlaying()
             _uiState.update { state ->
                 if (state.currentTrack?.id == track.id || useCrossfade) {
                     state.copy(
@@ -2215,8 +2257,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         durationMs = updatedTrack.durationMs,
                         positionMs = startMs,
                         activeFx = resolvedFx,
-                        isBuffering = false,
-                        isPlaying = autoPlay,
+                        isBuffering = autoPlay && !actuallyPlaying,
+                        isPlaying = if (autoPlay) actuallyPlaying else false,
                         streamCacheCount = ytmClient.getStreamCacheSize(),
                         playerNotice = null,
                     )
@@ -2238,6 +2280,11 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (!useCrossfade) {
+            // Stop previous track deck immediately when switching to a new track so stale audio
+            // and positions never bleed into the loading track's lyrics.
+            if (!isRefresh && previousTrackId != track.id) {
+                audioEngine.stopForLoading()
+            }
             _uiState.update {
                 it.copy(
                     currentTrack = track,
@@ -2320,9 +2367,13 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             userExplicitlyPaused = false
             ensurePlaybackService()
+            if (audioEngine.currentTrackId() != st.currentTrack.id) {
+                return
+            }
             audioEngine.play()
             audioEngine.cancelVolumeFadeAndRestore()
-            _uiState.update { it.copy(isPlaying = true) }
+            val actuallyPlaying = audioEngine.isPlaying()
+            _uiState.update { it.copy(isPlaying = actuallyPlaying, isBuffering = !actuallyPlaying) }
             savePlaybackSnapshot(playingOverride = true)
         }
     }

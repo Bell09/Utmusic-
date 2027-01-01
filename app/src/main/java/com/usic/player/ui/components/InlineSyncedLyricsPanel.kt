@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -122,6 +123,9 @@ fun InlineSyncedLyricsPanel(
     onSeekFraction: (Float) -> Unit,
     onUpdateSettings: ((AppSettingsState) -> AppSettingsState) -> Unit,
     onClose: () -> Unit,
+    provider: String? = null,
+    wordSynced: Boolean = false,
+    onRefreshLyrics: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val safeDurMs = durationMs.coerceAtLeast(1L)
@@ -131,6 +135,7 @@ fun InlineSyncedLyricsPanel(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    var needsInitialSnap by remember(lyrics) { mutableStateOf(true) }
 
     // Pause auto-scroll only on real user drags, never on programmatic auto-scroll animations.
     LaunchedEffect(isUserDragging) {
@@ -139,11 +144,27 @@ fun InlineSyncedLyricsPanel(
         }
     }
 
-    // Smooth auto-scroll keeping the active lyric in the comfortable upper-center reading zone.
-    LaunchedEffect(activeIndex, autoScroll, lyrics.size) {
-        if (autoScroll && activeIndex in lyrics.indices) {
-            val viewportH = listState.layoutInfo.viewportSize.height
-            val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
+    // Snap instantly on initial lyrics load or large jumps (never slowly scroll from row 0 trying to catch up),
+    // and animate smoothly for normal line-by-line progression.
+    LaunchedEffect(activeIndex, autoScroll, lyrics) {
+        if (!autoScroll || lyrics.isEmpty()) return@LaunchedEffect
+        if (activeIndex < 0) {
+            if (needsInitialSnap && listState.firstVisibleItemIndex > 0) {
+                runCatching { listState.scrollToItem(0) }
+                needsInitialSnap = false
+            }
+            return@LaunchedEffect
+        }
+        if (activeIndex !in lyrics.indices) return@LaunchedEffect
+        val viewportH = listState.layoutInfo.viewportSize.height
+        val targetOffset = if (viewportH > 0) -(viewportH / 3) else 0
+        val distance = abs(listState.firstVisibleItemIndex - activeIndex)
+        if (needsInitialSnap || distance > 5) {
+            runCatching {
+                listState.scrollToItem(index = activeIndex, scrollOffset = targetOffset)
+            }
+            if (viewportH > 0) needsInitialSnap = false
+        } else {
             runCatching {
                 listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset)
             }
@@ -262,21 +283,46 @@ fun InlineSyncedLyricsPanel(
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(14.dp),
                     )
+                } else if (!provider.isNullOrBlank()) {
+                    Text(
+                        text = if (wordSynced) "Word · $provider" else provider,
+                        color = Color.White.copy(alpha = 0.50f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
                 }
             }
 
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .tapScale(pressedScale = 0.85f)
-                    .testTag("inline_lyrics_close"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Back to artwork",
-                    tint = Color.White.copy(alpha = 0.82f),
-                    modifier = Modifier.size(21.dp),
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onRefreshLyrics != null && !loading) {
+                    IconButton(
+                        onClick = onRefreshLyrics,
+                        modifier = Modifier
+                            .tapScale(pressedScale = 0.85f)
+                            .testTag("inline_lyrics_refresh"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh lyrics",
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .tapScale(pressedScale = 0.85f)
+                        .testTag("inline_lyrics_close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Back to artwork",
+                        tint = Color.White.copy(alpha = 0.82f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
         }
 
@@ -389,8 +435,8 @@ fun InlineSyncedLyricsPanel(
                             fontSize = 11.5.sp,
                             modifier = Modifier.padding(start = 4.dp),
                         )
-                        TextButton(onClick = { onAdjustOffset(-500L) }) {
-                            Text("-0.5s", color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp)
+                        TextButton(onClick = { onAdjustOffset(-200L) }) {
+                            Text("-0.2s", color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp)
                         }
                         Text(
                             text = String.format("%+.1fs", offsetMs / 1000f),
@@ -402,8 +448,8 @@ fun InlineSyncedLyricsPanel(
                                 .clickable { onAdjustOffset(0L) }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                         )
-                        TextButton(onClick = { onAdjustOffset(500L) }) {
-                            Text("+0.5s", color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp)
+                        TextButton(onClick = { onAdjustOffset(200L) }) {
+                            Text("+0.2s", color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp)
                         }
                     }
 

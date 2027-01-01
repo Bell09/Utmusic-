@@ -886,6 +886,25 @@ class UsicAudioEngine(context: Context) {
 
     fun isPlaying(): Boolean = activeDeck?.exo?.isPlaying == true
 
+    fun isBuffering(): Boolean = activeDeck?.exo?.playbackState == Player.STATE_BUFFERING
+
+    /** Stops previous playback cleanly while a new non-crossfade track stream is being resolved. */
+    fun stopForLoading() {
+        volumeFadeJob?.cancel()
+        cancelCrossfadeAndRestore()
+        lastPlaybackPositionMs = 0L
+        val deck = activeDeck ?: return
+        deck.stopSabr()
+        deck.track = null
+        deck.spectrumProcessor.clearSpectrum()
+        runCatching {
+            deck.exo.playWhenReady = false
+            deck.exo.pause()
+            deck.exo.stop()
+            deck.exo.clearMediaItems()
+        }
+    }
+
     fun hasLoadedTrack(): Boolean =
         activeDeck?.track != null && (activeDeck?.exo?.mediaItemCount ?: 0) > 0
 

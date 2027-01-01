@@ -1254,6 +1254,7 @@ private fun UsicApp(
                                 onOpenEffects = { vm.setEffectsOpen(true) },
                                 onOpenEq = { vm.setEqOpen(true) },
                                 onAdjustLyricOffset = vm::adjustLyricOffset,
+                                onRefreshLyrics = vm::refreshLyrics,
                                 onPlayTrack = { t, q -> vm.playTrack(t, q) },
                                 onReorderQueue = vm::reorderQueue,
                                 onRemoveFromQueue = vm::removeFromQueue,

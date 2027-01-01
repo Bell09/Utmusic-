@@ -20,12 +20,21 @@ internal fun lrcOffsetMs(text: String): Long =
 internal fun MlxDocument.withLrcOffset(offsetMs: Long): MlxDocument {
     if (offsetMs == 0L) return this
 
-    fun shift(timeMs: Long): Long = timeMs + offsetMs.coerceIn(-timeMs, Long.MAX_VALUE - timeMs)
+    // LRC spec: positive [offset:+ms] shifts lyrics earlier (subtract from timestamps);
+    // negative [offset:-ms] shifts lyrics later (add to timestamps).
+    fun shift(timeMs: Long): Long =
+        when {
+            offsetMs >= 0L -> if (offsetMs >= timeMs) 0L else timeMs - offsetMs
+            else -> {
+                val delayMs = if (offsetMs == Long.MIN_VALUE) Long.MAX_VALUE else -offsetMs
+                if (Long.MAX_VALUE - timeMs < delayMs) Long.MAX_VALUE else timeMs + delayMs
+            }
+        }
 
     fun WordTimestamp.shifted(): WordTimestamp =
         copy(
-            startTime = (startTime + offsetMs / 1000.0).coerceAtLeast(0.0),
-            endTime = (endTime + offsetMs / 1000.0).coerceAtLeast(0.0),
+            startTime = (startTime - offsetMs / 1000.0).coerceAtLeast(0.0),
+            endTime = (endTime - offsetMs / 1000.0).coerceAtLeast(0.0),
         )
     return copy(
         lines =

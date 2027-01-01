@@ -7,6 +7,10 @@ import com.usic.player.model.LyricWord
 import com.usic.player.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -34,16 +38,18 @@ data class LyricsFetchResult(
     val lines: List<LyricLine>,
     val provider: String,
     val offsetMs: Long,
+    val wordSynced: Boolean = false,
 )
 
 /**
- * Persistent, multi-provider lyrics repository. Providers run sequentially in quality order:
+ * Persistent, multi-provider lyrics repository. Providers run concurrently with priority tie-breaking:
  * Lyprio, lrc.red, LRCLIB, BetterLyrics, Unison, KuGou, Paxsenix, Limusic,
  * YouTube Subtitles, YouTube Music, SimpMusic.
  *
  * Selection prefers word-synced lyrics wherever they appear; otherwise earlier-priority synced
- * lyrics beat later synced lyrics, and synced lyrics beat unsynced lyrics. Successful results
- * plus per-song offsets are stored in a small JSON file for instant offline reuse.
+ * lyrics beat later synced lyrics, and synced lyrics beat unsynced lyrics. The first usable synced
+ * result is emitted immediately via [onInterimResult] while faster/higher-quality word-synced
+ * candidates finish within a short upgrade window.
  */
 class LyricsRepository(context: Context) {
     private val cacheFile = File(context.applicationContext.filesDir, "lyrics_cache_v1.json")
@@ -126,6 +132,18 @@ class LyricsRepository(context: Context) {
         }
     }
 
+    private fun documentToResult(
+        document: ParsedDocument,
+        durationMs: Long,
+        offsetMs: Long,
+    ): LyricsFetchResult {
+        val converted = document.toLyricLines(durationMs)
+        val lines = converted.lines.map { it.withSanitizedWords() }
+        val wordSynced = converted.wordSynced
+        val providerLabel = document.providerLabel().takeIf { it.isNotBlank() }.orEmpty()
+        return LyricsFetchResult(lines, providerLabel, offsetMs, wordSynced = wordSynced)
+    }
+
     suspend fun fetch(
         track: Track,
         force: Boolean = false,
@@ -133,15 +151,17 @@ class LyricsRepository(context: Context) {
         remoteLyrics: (suspend () -> List<LyricLine>?)? = null,
         subtitleLyricsDocument: (suspend () -> ParsedDocument?)? = null,
         officialLyricsDocument: (suspend () -> ParsedDocument?)? = null,
+        onInterimResult: ((LyricsFetchResult) -> Unit)? = null,
     ): LyricsFetchResult = withContext(Dispatchers.IO) {
         val cached = synchronized(lock) {
             ensureLoadedLocked()
             if (force) null else disk.entries[track.id]
         }
+        val knownOffset = getOffset(track.id)
         if (cached != null && cached.cacheVersion >= CACHE_VERSION) {
             val resolved = (if (cached.wordSynced) cached.lines else cached.lines.map { LyricTiming.retime(it) })
                 .map { it.withSanitizedWords() }
-            return@withContext LyricsFetchResult(resolved, cached.provider, getOffset(track.id))
+            return@withContext LyricsFetchResult(resolved, cached.provider, knownOffset, wordSynced = cached.wordSynced)
         }
 
         val (cleanTitle, cleanArtist) = cleanQuery(track.title, track.artist)
@@ -149,12 +169,12 @@ class LyricsRepository(context: Context) {
         val videoId = track.youtubeVideoId.orEmpty().trim()
         val album = track.album.trim().takeIf { it.isNotEmpty() && !it.equals("Single", ignoreCase = true) }
 
-        // Priority order: only the provider list order decides ties. Earlier synced results beat later
-        // synced results, while any word-synced result wins across providers and ends the search.
         val providers: List<Pair<String, suspend () -> ParsedDocument?>> = buildList {
-            add("Lyprio" to {
-                lyprio?.getLyricsDocument(cleanTitle, cleanArtist, durationMs, album, videoId.ifBlank { null })
-            })
+            if (lyprio != null) {
+                add("Lyprio" to {
+                    lyprio.getLyricsDocument(cleanTitle, cleanArtist, durationMs, album, videoId.ifBlank { null })
+                })
+            }
             add("lrc.red" to {
                 lrcred.getLyricsDocument(
                     title = cleanTitle,
@@ -220,39 +240,16 @@ class LyricsRepository(context: Context) {
             }
         }
 
-        var bestDoc: ParsedDocument? = null
-        var bestTiming: LyricsTimingKind? = null
-        var bestProviderIndex = Int.MAX_VALUE
+        val raceResult = raceLyricsProviders(
+            providers = providers,
+            durationMs = durationMs,
+            offsetMs = getOffset(track.id),
+            onInterimResult = onInterimResult,
+        )
 
-        suspend fun load(index: Int, name: String, load: suspend () -> ParsedDocument?): ParsedDocument? {
-            val timeoutMs = if (name == "Lyprio") LyprioLyricsProvider.SEARCH_TIMEOUT_MS else PROVIDER_TIMEOUT_MS
-            return try {
-                withTimeoutOrNull(timeoutMs) { load() }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        for ((index, entry) in providers.withIndex()) {
-            val (name, load) = entry
-            if (bestTiming == LyricsTimingKind.WORD_SYNCED) break
-            val document = load(index, name, load)
-            if (document == null || !usableProviderLyrics(document)) continue
-            val timing = document.timingKind()
-            if (isBetterLyricsCandidate(timing, index, bestTiming, bestProviderIndex)) {
-                bestDoc = document
-                bestTiming = timing
-                bestProviderIndex = index
-            }
-        }
-
-        val selected = bestDoc
-        val converted = selected?.toLyricLines(durationMs)
-        val finalLines = converted?.lines.orEmpty().map { it.withSanitizedWords() }
-        val finalWordSynced = converted?.wordSynced == true
-        val providerLabel = selected?.providerLabel()?.takeIf { it.isNotBlank() }.orEmpty()
+        val finalLines = raceResult.lines
+        val finalWordSynced = raceResult.wordSynced
+        val providerLabel = raceResult.provider
 
         if (finalLines.isNotEmpty()) {
             synchronized(lock) {
@@ -275,7 +272,99 @@ class LyricsRepository(context: Context) {
                 persistLocked()
             }
         }
-        LyricsFetchResult(finalLines, providerLabel, getOffset(track.id))
+        raceResult.copy(offsetMs = getOffset(track.id))
+    }
+
+    internal suspend fun raceLyricsProviders(
+        providers: List<Pair<String, suspend () -> ParsedDocument?>>,
+        durationMs: Long,
+        offsetMs: Long,
+        providerTimeoutMs: Long = PROVIDER_TIMEOUT_MS,
+        lyprioTimeoutMs: Long = LYPRIO_TIMEOUT_MS,
+        wordUpgradeWindowMs: Long = WORD_UPGRADE_WINDOW_MS,
+        wordGraceWindowMs: Long = WORD_GRACE_WINDOW_MS,
+        syncedWaitWindowMs: Long = SYNCED_WAIT_WINDOW_MS,
+        onInterimResult: ((LyricsFetchResult) -> Unit)? = null,
+    ): LyricsFetchResult = supervisorScope {
+        if (providers.isEmpty()) return@supervisorScope LyricsFetchResult(emptyList(), "", offsetMs, false)
+
+        val results = Channel<Pair<Int, ParsedDocument?>>(Channel.UNLIMITED)
+        val pending = HashSet<Int>(providers.size)
+        providers.forEachIndexed { index, (name, load) ->
+            pending.add(index)
+            val timeoutMs = if (name == "Lyprio") lyprioTimeoutMs else providerTimeoutMs
+            async {
+                val doc = try {
+                    withTimeoutOrNull(timeoutMs) { load() }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Throwable) {
+                    null
+                }
+                results.trySend(index to doc)
+            }
+        }
+
+        var bestDoc: ParsedDocument? = null
+        var bestTiming: LyricsTimingKind? = null
+        var bestProviderIndex = Int.MAX_VALUE
+        var deadlineMs = Long.MAX_VALUE
+
+        try {
+            while (pending.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val remainingMs = if (deadlineMs == Long.MAX_VALUE) null else (deadlineMs - now)
+                if (remainingMs != null && remainingMs <= 0L) break
+
+                val item = if (remainingMs == null) {
+                    results.receive()
+                } else {
+                    withTimeoutOrNull(remainingMs) { results.receive() } ?: break
+                }
+
+                val (index, document) = item
+                pending.remove(index)
+
+                if (document != null && usableProviderLyrics(document)) {
+                    val timing = document.timingKind()
+                    if (isBetterLyricsCandidate(timing, index, bestTiming, bestProviderIndex)) {
+                        bestDoc = document
+                        bestTiming = timing
+                        bestProviderIndex = index
+
+                        val currentTime = System.currentTimeMillis()
+                        when (timing) {
+                            LyricsTimingKind.WORD_SYNCED -> {
+                                // Emit word-synced immediately; only wait briefly for a higher-priority provider.
+                                onInterimResult?.invoke(documentToResult(document, durationMs, offsetMs))
+                                val hasHigherPriorityPending = pending.any { it < bestProviderIndex }
+                                if (!hasHigherPriorityPending) break
+                                deadlineMs = minOf(deadlineMs, currentTime + wordGraceWindowMs)
+                            }
+                            LyricsTimingKind.LINE_SYNCED -> {
+                                onInterimResult?.invoke(documentToResult(document, durationMs, offsetMs))
+                                deadlineMs = minOf(deadlineMs, currentTime + wordUpgradeWindowMs)
+                            }
+                            LyricsTimingKind.UNSYNCED -> {
+                                if (deadlineMs == Long.MAX_VALUE) {
+                                    deadlineMs = currentTime + syncedWaitWindowMs
+                                }
+                            }
+                        }
+                    } else if (bestTiming == LyricsTimingKind.WORD_SYNCED && pending.none { it < bestProviderIndex }) {
+                        break
+                    }
+                } else if (bestTiming == LyricsTimingKind.WORD_SYNCED && pending.none { it < bestProviderIndex }) {
+                    break
+                }
+            }
+        } finally {
+            coroutineContext.cancelChildren()
+            results.close()
+        }
+
+        val selected = bestDoc ?: return@supervisorScope LyricsFetchResult(emptyList(), "", offsetMs, false)
+        documentToResult(selected, durationMs, offsetMs)
     }
 
     private fun legacyRemoteDocument(
@@ -339,7 +428,11 @@ class LyricsRepository(context: Context) {
 
     private companion object {
         const val MAX_CACHE_ENTRIES = 200
-        const val CACHE_VERSION = 5
-        const val PROVIDER_TIMEOUT_MS = 10_000L
+        const val CACHE_VERSION = 6
+        const val PROVIDER_TIMEOUT_MS = 6_000L
+        const val LYPRIO_TIMEOUT_MS = 10_000L
+        const val WORD_UPGRADE_WINDOW_MS = 2_200L
+        const val WORD_GRACE_WINDOW_MS = 700L
+        const val SYNCED_WAIT_WINDOW_MS = 5_000L
     }
 }
