@@ -1381,27 +1381,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 applyContentFilters()
                 _uiState.update { state ->
-                    val hasCurrent = state.currentTrack != null
                     val filteredTracks = state.feedTracks
-                    val nextQueue = if (hasCurrent) state.queue else filteredTracks
-                    val nextTrack = if (hasCurrent) state.currentTrack else filteredTracks.firstOrNull()
-                    if (!hasCurrent && nextTrack != null && !OfflineMode.enabled) {
-                        when {
-                            nextTrack.source == TrackSource.LOCAL || !nextTrack.audioUrl.isNullOrBlank() ->
-                                audioEngine.loadTrack(nextTrack, autoPlay = false, startMs = 0L)
-                            nextTrack.source == TrackSource.YOUTUBE && !nextTrack.youtubeVideoId.isNullOrBlank() ->
-                                resolveAndPlayYouTubeTrack(
-                                    track = nextTrack,
-                                    nextQueue = nextQueue,
-                                    startMs = 0L,
-                                    forceRefresh = false,
-                                    isRefresh = true,
-                                    autoPlay = false,
-                                )
-                        }
-                        fetchLyricsFor(nextTrack)
-                        refreshTrackExtras(nextTrack)
-                    }
                     state.copy(
                         ytmHome = rawHome.copy(
                             quickPicks = ContentFilter.apply(rawHome.quickPicks, state.store),
@@ -1413,9 +1393,6 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                             shelves = filterShelves(rawExplore.shelves, state.store),
                             chartShelves = filterShelves(rawExplore.chartShelves, state.store),
                         ),
-                        queue = nextQueue,
-                        currentTrack = nextTrack,
-                        durationMs = nextTrack?.durationMs ?: state.durationMs,
                         loadError = if (filteredTracks.isEmpty()) {
                             "Could not load live music charts. Check your connection and retry."
                         } else null,
@@ -1766,28 +1743,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctBy { it.id }
             val pool = ContentFilter.apply(offlinePool, _uiState.value.store)
             _uiState.update { state ->
-                val hasCurrent = state.currentTrack != null
-                val nextQueue = if (hasCurrent) state.queue else pool
-                val nextTrack = if (hasCurrent) state.currentTrack else pool.firstOrNull()
-                if (!hasCurrent && nextTrack != null) {
-                    audioCache.findFile(nextTrack.id)?.let { file ->
-                        audioEngine.loadTrack(
-                            nextTrack,
-                            autoPlay = false,
-                            startMs = 0L,
-                            overrideUrl = Uri.fromFile(file).toString(),
-                        )
-                    } ?: if (nextTrack.source == TrackSource.LOCAL) {
-                        audioEngine.loadTrack(nextTrack, autoPlay = false, startMs = 0L)
-                    } else Unit
-                    fetchLyricsFor(nextTrack)
-                    refreshTrackExtras(nextTrack)
-                }
                 state.copy(
                     feedTracks = pool.take(30),
-                    queue = nextQueue,
-                    currentTrack = nextTrack,
-                    durationMs = nextTrack?.durationMs ?: state.durationMs,
                     isLoadingMusic = false,
                     loadError = null,
                 )
