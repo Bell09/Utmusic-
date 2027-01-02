@@ -1,11 +1,7 @@
 package com.usic.player.ui.components
 
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -32,7 +28,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,136 +53,6 @@ import kotlin.math.sin
 
 private const val COLOR_TRANSITION_MS = 650
 
-private const val LIQUID_AGSL_SHADER = """
-uniform float2 uResolution;
-uniform float uTime;
-uniform float uWarp;
-uniform float uCaustic;
-uniform float uBoost;
-uniform float uEmphasize;
-uniform float uIsDark;
-uniform float3 uBase;
-uniform float3 uPrimary;
-uniform float3 uSecondary;
-uniform float3 uTertiary;
-uniform float3 uHighlight;
-uniform shader uArtA;
-uniform shader uArtB;
-uniform float2 uArtSizeA;
-uniform float2 uArtSizeB;
-uniform float uArtWeightA;
-uniform float uArtWeightB;
-
-float2 fluidCurl(float2 p, float t) {
-    float2 v = float2(0.0, 0.0);
-    v.x = sin(p.y * 2.15 + t * 0.85) * 0.55 + cos(p.y * 4.30 - t * 0.62 + p.x * 1.40) * 0.28;
-    v.y = cos(p.x * 2.05 - t * 0.78) * 0.55 + sin(p.x * 4.10 + t * 0.58 - p.y * 1.35) * 0.28;
-    return v;
-}
-
-float2 rot2D(float2 p, float angle) {
-    float s = sin(angle);
-    float c = cos(angle);
-    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
-}
-
-float2 artUv1(float2 ap, float2 flow, float t) {
-    return rot2D(ap * 0.54 + flow * 0.62, t * 0.14)
-        + float2(0.09 * sin(t * 0.28), 0.08 * cos(t * 0.23)) + 0.5;
-}
-
-float2 artUv2(float2 ap, float2 flow, float t) {
-    return rot2D(ap * 0.42 - flow * 0.54, -t * 0.11 + 1.85)
-        + float2(-0.10 * cos(t * 0.22 + 0.9), 0.09 * sin(t * 0.27)) + 0.5;
-}
-
-float3 toneMapLiquidArt(float3 rawArt, float3 paletteCol) {
-    float lum = dot(rawArt, float3(0.299, 0.587, 0.114));
-    float3 vivid = clamp(mix(float3(lum, lum, lum), rawArt, 1.24), 0.0, 1.0);
-    if (uIsDark > 0.5) {
-        // Compress bright highlights into velvety midtones so white text & lyrics stay crisp
-        float cap = mix(0.46, 0.52, uEmphasize);
-        float scale = lum > cap ? (cap + (lum - cap) * 0.22) / max(lum, 0.001) : 1.0;
-        float3 toned = vivid * scale;
-        // Lift crushed near-black covers slightly with extracted palette depth
-        float3 lifted = max(toned, paletteCol * 0.48);
-        return clamp(mix(toned, lifted, 0.28), 0.0, 1.0);
-    } else {
-        return clamp(mix(vivid, uBase, 0.56), 0.0, 1.0);
-    }
-}
-
-half4 main(float2 fragCoord) {
-    float2 res = max(uResolution, float2(1.0, 1.0));
-    float2 uv = fragCoord / res - 0.5;
-    float minDim = min(res.x, res.y);
-    float2 ap = uv * (res / max(minDim, 1.0));
-
-    float t = uTime;
-    float2 q = fluidCurl(ap * 1.15, t * 0.62);
-    float2 r = fluidCurl(ap * 1.65 + q * (0.90 * uWarp), -t * 0.48 + 1.7);
-    float2 flow = (q * 0.14 + r * 0.10) * uWarp;
-    float2 warped = uv + flow;
-
-    float2 c1 = float2(0.32 * sin(t * 0.55), 0.28 * cos(t * 0.43));
-    float2 c2 = float2(-0.34 * cos(t * 0.47 + 1.2), 0.31 * sin(t * 0.61 + 0.6));
-    float2 c3 = float2(0.26 * cos(t * 0.68 + 2.4), -0.30 * sin(t * 0.52 + 1.9));
-    float2 c4 = float2(-0.22 * sin(t * 0.39 + 0.8), -0.24 * cos(t * 0.64 + 2.7));
-
-    float d1 = length((warped - c1) * float2(0.95, 1.22));
-    float d2 = length((warped - c2) * float2(1.18, 0.88));
-    float d3 = length((warped - c3) * float2(1.05, 1.10));
-    float d4 = length((warped - c4) * float2(0.90, 1.25));
-
-    float w1 = exp(-d1 * d1 * 2.55) * uBoost;
-    float w2 = exp(-d2 * d2 * 2.35) * (0.92 * uBoost);
-    float w3 = exp(-d3 * d3 * 2.75) * (0.85 * uBoost);
-    float w4 = exp(-d4 * d4 * 3.20) * mix(0.45, 0.74, uEmphasize) * uBoost;
-
-    float3 paletteCol = uBase;
-    paletteCol = mix(paletteCol, uPrimary, clamp(w1 * 0.78, 0.0, 0.94));
-    paletteCol = mix(paletteCol, uSecondary, clamp(w2 * 0.74, 0.0, 0.92));
-    paletteCol = mix(paletteCol, uTertiary, clamp(w3 * 0.68, 0.0, 0.90));
-    paletteCol = mix(paletteCol, uHighlight, clamp(w4 * 0.62, 0.0, 0.88));
-
-    float totalArt = clamp(uArtWeightA + uArtWeightB, 0.0, 1.0);
-    float3 col = paletteCol;
-
-    if (totalArt > 0.001) {
-        float2 p1 = artUv1(ap, flow, t);
-        float2 p2 = artUv2(ap, flow, t);
-        float3 artAccum = float3(0.0, 0.0, 0.0);
-        if (uArtWeightA > 0.001) {
-            float3 sA1 = uArtA.eval(p1 * uArtSizeA).rgb;
-            float3 sA2 = uArtA.eval(p2 * uArtSizeA).rgb;
-            artAccum += toneMapLiquidArt(mix(sA1, sA2, 0.42), paletteCol) * uArtWeightA;
-        }
-        if (uArtWeightB > 0.001) {
-            float3 sB1 = uArtB.eval(p1 * uArtSizeB).rgb;
-            float3 sB2 = uArtB.eval(p2 * uArtSizeB).rgb;
-            artAccum += toneMapLiquidArt(mix(sB1, sB2, 0.42), paletteCol) * uArtWeightB;
-        }
-        float3 artBlended = artAccum / totalArt;
-        col = mix(paletteCol, artBlended, clamp(totalArt * mix(0.82, 0.88, uEmphasize), 0.0, 0.90));
-    }
-
-    float crest = clamp(dot(q, r) * 0.55 + 0.5, 0.0, 1.0);
-    float ribbon = pow(crest, 2.8) * uCaustic * mix(0.18, 0.30, uEmphasize);
-    col += (uHighlight - uBase) * ribbon;
-
-    float vNorm = clamp(fragCoord.y / res.y, 0.0, 1.0);
-    float scrimBase = uIsDark > 0.5
-        ? mix(0.16, 0.10, uEmphasize)
-        : mix(0.12, 0.06, uEmphasize);
-    float scrimAmt = mix(scrimBase * 0.38, scrimBase, vNorm);
-    col = mix(col, uBase, scrimAmt);
-
-    float dither = (fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
-    col = clamp(col + float3(dither, dither, dither), 0.0, 1.0);
-    return half4(half(col.r), half(col.g), half(col.b), half(1.0));
-}
-"""
-
 @Composable
 fun AmbientBackdrop(
     enabled: Boolean,
@@ -197,7 +62,8 @@ fun AmbientBackdrop(
     isDark: Boolean,
     motion: BackgroundMotion = BackgroundMotion.LIQUID,
     emphasize: Boolean = false,
-    isPlaying: Boolean = false,
+    // Screens that don't supply playback state still get the animated ambient background.
+    isPlaying: Boolean = true,
     initialPalette: GradientPalette? = null,
     onPaletteChange: ((GradientPalette) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -253,6 +119,11 @@ fun AmbientBackdrop(
     }
 
     LaunchedEffect(enabled, artworkUrl) {
+        if (!artworkUrl.isNullOrBlank()) {
+            // The Metrolist renderer (forced for every motion mode) loads, saturates and
+            // blurs the raw artwork itself, so the legacy 96px pre-blur pipeline is unused.
+            return@LaunchedEffect
+        }
         if (!enabled || artworkUrl.isNullOrBlank()) {
             if (curArtBitmap != null) {
                 prevArtBitmap = curArtBitmap
@@ -311,26 +182,22 @@ fun AmbientBackdrop(
         lerpPalette(startPalette, targetPalette, t)
     }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val shader = remember {
-            runCatching { RuntimeShader(LIQUID_AGSL_SHADER) }.getOrNull()
-        }
-        if (shader != null) {
-            LiquidShaderRenderer(
-                shader = shader,
-                paletteProvider = currentPalette,
-                timeProvider = { liquidTime },
-                spec = spec,
-                emphasizeProvider = { emphasizeFraction },
-                curArt = curArtBitmap,
-                prevArt = prevArtBitmap,
-                artBlendProvider = { fastOutSlowIn(artTransition.value.coerceIn(0f, 1f)) },
-                modifier = modifier,
-            )
-            return
-        }
+    // Metrolist's exact blurred-rotating-artwork liquid renderer (all API levels).
+    // Forced for ALL BackgroundMotion modes when artwork exists; without artwork the
+    // palette-based AMBIENT/FLOWING/LIQUID/VIBRANT renderers below remain as a fallback.
+    val metroLiquid = !artworkUrl.isNullOrBlank()
+
+    if (metroLiquid) {
+        MetrolistLiquidBackground(
+            artworkUrl = artworkUrl,
+            modifier = modifier,
+            isPlaying = isPlaying,
+            isDark = isDark,
+        )
+        return
     }
 
+    // No artwork URL: the palette/canvas plume fallback for all four motion modes.
     LiquidCanvasFallback(
         paletteProvider = currentPalette,
         timeProvider = { liquidTime },
@@ -341,68 +208,6 @@ fun AmbientBackdrop(
         artBlendProvider = { fastOutSlowIn(artTransition.value.coerceIn(0f, 1f)) },
         modifier = modifier,
     )
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@Composable
-private fun LiquidShaderRenderer(
-    shader: RuntimeShader,
-    paletteProvider: () -> GradientPalette,
-    timeProvider: () -> Float,
-    spec: BackgroundMotionSpec,
-    emphasizeProvider: () -> Float,
-    curArt: Bitmap?,
-    prevArt: Bitmap?,
-    artBlendProvider: () -> Float,
-    modifier: Modifier = Modifier,
-) {
-    val brush = remember(shader) { ShaderBrush(shader) }
-    val dummyArt = remember { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
-    val artShaderA = remember(curArt) {
-        BitmapShader(curArt ?: dummyArt, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
-    }
-    val artShaderB = remember(prevArt) {
-        BitmapShader(prevArt ?: dummyArt, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
-    }
-
-    Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
-        val c = paletteProvider()
-        val t = timeProvider()
-        val emp = emphasizeProvider().coerceIn(0f, 1f)
-        val artBlend = artBlendProvider().coerceIn(0f, 1f)
-        val weightA = if (curArt != null) artBlend else 0f
-        val weightB = if (prevArt != null) (1f - artBlend) else 0f
-
-        shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uTime", t)
-        shader.setFloatUniform("uWarp", spec.liquidWarp)
-        shader.setFloatUniform("uCaustic", spec.causticStrength)
-        shader.setFloatUniform("uBoost", spec.orbAlphaBoost)
-        shader.setFloatUniform("uEmphasize", emp)
-        shader.setFloatUniform("uIsDark", if (c.isDark) 1f else 0f)
-        shader.setFloatUniform("uBase", c.base.red, c.base.green, c.base.blue)
-        shader.setFloatUniform("uPrimary", c.primary.red, c.primary.green, c.primary.blue)
-        shader.setFloatUniform("uSecondary", c.secondary.red, c.secondary.green, c.secondary.blue)
-        shader.setFloatUniform("uTertiary", c.tertiary.red, c.tertiary.green, c.tertiary.blue)
-        shader.setFloatUniform("uHighlight", c.highlight.red, c.highlight.green, c.highlight.blue)
-
-        shader.setInputShader("uArtA", artShaderA)
-        shader.setInputShader("uArtB", artShaderB)
-        shader.setFloatUniform(
-            "uArtSizeA",
-            (curArt?.width ?: 1).toFloat().coerceAtLeast(1f),
-            (curArt?.height ?: 1).toFloat().coerceAtLeast(1f),
-        )
-        shader.setFloatUniform(
-            "uArtSizeB",
-            (prevArt?.width ?: 1).toFloat().coerceAtLeast(1f),
-            (prevArt?.height ?: 1).toFloat().coerceAtLeast(1f),
-        )
-        shader.setFloatUniform("uArtWeightA", weightA)
-        shader.setFloatUniform("uArtWeightB", weightB)
-
-        drawRect(brush = brush)
-    }
 }
 
 @Composable
