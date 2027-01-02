@@ -58,6 +58,8 @@ import com.usic.player.data.ytm.YtmHomeData
 import com.usic.player.data.ytm.YtmLibraryData
 import com.usic.player.data.ytm.YtmMoodCategory
 import com.usic.player.data.ytm.YtmSearchFilter
+import com.usic.player.nativebridge.RustCoreBridge
+import com.usic.player.nativebridge.SearchEntryNative
 import com.usic.player.data.ytm.YtmSearchResults
 import com.usic.player.data.ytm.YtmShelf
 import com.usic.player.audio.UtmusicPlaybackService
@@ -3390,17 +3392,27 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             // Offline search scans the on-device pool: downloads, imports, and liked songs.
             rawSearchSongs = emptyList()
             rawSearchVideos = emptyList()
-            val needle = clean.lowercase()
-            val local = _uiState.value.allTracks.filter {
-                it.title.lowercase().contains(needle) || it.artist.lowercase().contains(needle) ||
-                    it.album.lowercase().contains(needle)
-            }
+            val allTracks = _uiState.value.allTracks
+            val byId = allTracks.associateBy { it.id }
+            val matches = RustCoreBridge.rankTracksFuzzy(
+                query = clean,
+                entries = allTracks.map {
+                    SearchEntryNative(
+                        id = it.id,
+                        title = it.title,
+                        artist = it.artist,
+                        album = it.album,
+                    )
+                },
+                limit = 30,
+            )
+            val local = matches.mapNotNull { byId[it.id] }
             _uiState.update {
                 it.copy(
                     searchQuery = clean,
                     searchLoading = false,
                     searchYtmResults = YtmSearchResults(),
-                    searchLocalResults = local.take(30),
+                    searchLocalResults = local,
                     searchError = if (local.isEmpty()) {
                         "Offline — no on-device matches. Connect to search the web."
                     } else null,

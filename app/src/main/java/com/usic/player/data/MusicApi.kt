@@ -10,6 +10,7 @@ import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
 import com.usic.player.model.pickPalette
+import com.usic.player.nativebridge.RustCoreBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -189,8 +190,37 @@ object MusicApi {
     }
 
     private fun parseLrc(lrc: String, fallbackDurationMs: Long): List<LyricLine> {
-        val tagRe = Regex("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?]")
         val wordRe = Regex("<(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?>\\s*([^<]+)")
+        val hasEnhancedWordTags = wordRe.containsMatchIn(lrc)
+
+        if (!hasEnhancedWordTags) {
+            val nativeParsed = RustCoreBridge.parseLrcLyrics(lrc)
+            return nativeParsed.lines.mapIndexed { idx, line ->
+                val endMs = if (idx + 1 < nativeParsed.lines.size) {
+                    maxOf(line.timeMs + 400L, line.endTimeMs)
+                } else {
+                    maxOf(line.timeMs + 4000L, maxOf(line.endTimeMs, fallbackDurationMs))
+                }
+                val split = line.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+                val span = maxOf(400L, endMs - line.timeMs)
+                val perWord = span.toFloat() / split.size.coerceAtLeast(1)
+                val words = split.mapIndexed { wi, w ->
+                    LyricWord(
+                        text = w,
+                        startMs = line.timeMs + (wi * perWord).toLong(),
+                        endMs = line.timeMs + ((wi + 1) * perWord).toLong(),
+                    )
+                }
+                LyricLine(
+                    startMs = line.timeMs,
+                    endMs = endMs,
+                    text = line.text,
+                    words = words,
+                )
+            }
+        }
+
+        val tagRe = Regex("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?]")
         val lines = mutableListOf<LyricLine>()
 
         for (raw in lrc.lineSequence()) {

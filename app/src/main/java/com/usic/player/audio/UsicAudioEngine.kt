@@ -43,6 +43,8 @@ import com.usic.player.data.ytm.SabrStreamHandle
 import com.usic.player.data.ytm.StreamTransport
 import com.usic.player.data.ytm.WebPoTokenHealth
 import com.usic.player.model.AudioFx
+import com.usic.player.nativebridge.DspParamsNative
+import com.usic.player.nativebridge.RustCoreBridge
 import com.usic.player.model.CrossfadeCurve
 import com.usic.player.model.EQ_FREQUENCIES
 import com.usic.player.model.EqSettings
@@ -745,7 +747,9 @@ class UsicAudioEngine(context: Context) {
                 if (!crossfadePaused) {
                     elapsedMs = (elapsedMs + delta).coerceAtMost(safeDurationMs)
                     val progress = elapsedMs.toFloat() / safeDurationMs.toFloat()
-                    val (outGain, inGain) = CrossfadeMath.computeGains(progress, curve)
+                    val gains = RustCoreBridge.computeCrossfadeGains(progress, curve)
+                    val outGain = gains.outgoing
+                    val inGain = gains.incoming
                     currentCrossfadeOutGain = outGain
                     currentCrossfadeInGain = inGain
                     val effective = effectiveMasterVolume()
@@ -1106,7 +1110,30 @@ class UsicAudioEngine(context: Context) {
     }
 
     private fun applyEqToDeck(deck: PlayerDeck, eq: EqSettings) {
-        deck.spectrumProcessor.setBalance(eq.balance)
+        val virtualGainsDb = FloatArray(7) { idx ->
+            if (!eq.enabled) {
+                0f
+            } else if (eq.mode == EqualizerMode.MANUAL) {
+                eq.bands.getOrElse(idx) { 0f }
+            } else {
+                val positions = listOf(-1f, -0.66f, -0.33f, 0f, 0.33f, 0.66f, 1f)
+                val p = positions[idx]
+                val spread = if (eq.focused) 1.35f else 0.9f
+                val tilt = p * eq.toneX * 6.5f
+                val midShape = (1f - min(1f, abs(p) * spread)) * eq.toneY * 7.5f - abs(p) * eq.toneY * 2f
+                (tilt + midShape).coerceIn(-12f, 12f)
+            }
+        }
+        deck.spectrumProcessor.updateDspParams(
+            DspParamsNative(
+                eqEnabled = eq.enabled,
+                eqBandsDb = virtualGainsDb.toList(),
+                reverbMix = (currentFx.reverb / 100f).coerceIn(0f, 1f),
+                muffleAmount = (currentFx.muffle / 100f).coerceIn(0f, 1f),
+                spatialPanDepth = (currentFx.circle / 100f).coerceIn(0f, 1f),
+                balance = eq.balance.coerceIn(-1f, 1f),
+            )
+        )
         val eqUnit = deck.equalizer ?: return
         runCatching {
             val active = eq.enabled || currentFx.muffle > 0
@@ -1117,21 +1144,6 @@ class UsicAudioEngine(context: Context) {
             val range = eqUnit.bandLevelRange
             val minMb = range[0].toFloat()
             val maxMb = range[1].toFloat()
-
-            val virtualGainsDb = FloatArray(7) { idx ->
-                if (!eq.enabled) {
-                    0f
-                } else if (eq.mode == EqualizerMode.MANUAL) {
-                    eq.bands.getOrElse(idx) { 0f }
-                } else {
-                    val positions = listOf(-1f, -0.66f, -0.33f, 0f, 0.33f, 0.66f, 1f)
-                    val p = positions[idx]
-                    val spread = if (eq.focused) 1.35f else 0.9f
-                    val tilt = p * eq.toneX * 6.5f
-                    val midShape = (1f - min(1f, abs(p) * spread)) * eq.toneY * 7.5f - abs(p) * eq.toneY * 2f
-                    (tilt + midShape).coerceIn(-12f, 12f)
-                }
-            }
 
             val muffleNorm = currentFx.muffle / 100f
             for (b in 0 until numBands) {

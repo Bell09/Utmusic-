@@ -95,6 +95,7 @@ import coil.compose.AsyncImage
 import com.usic.player.BuildConfig
 import com.usic.player.R
 import com.usic.player.audio.CrossfadeMath
+import com.usic.player.nativebridge.RustCoreBridge
 import com.usic.player.data.LyricsTranslation
 import com.usic.player.data.ytm.YtmAuthStatus
 import com.usic.player.model.ACCENT_SWATCHES
@@ -1614,7 +1615,9 @@ private fun CrossfadeCurvePreview(
 
             for (i in 0..samples) {
                 val t = i.toFloat() / samples
-                val (outG, inG) = CrossfadeMath.computeGains(t, curve)
+                val gains = RustCoreBridge.computeCrossfadeGains(t, curve)
+                val outG = gains.outgoing
+                val inG = gains.incoming
                 val x = t * w
                 val outY = h - (outG * h)
                 val inY = h - (inG * h)

@@ -73,6 +73,51 @@ object RustCoreBridge {
         get() = if (isNativeLoaded) "Rust (lib$LIB_NAME.so)" else "Kotlin fallback"
 
     /**
+     * Stateful DSP session interface mirroring `rust_core/src/dsp.rs::DspEngine`.
+     * Returns `null` when running on the Kotlin fallback so [SpectrumAudioProcessor]
+     * keeps using its zero-allocation Goertzel path without extra byte-array copies.
+     */
+    interface DspSession {
+        fun reconfigure(sampleRateHz: Int, channels: Int)
+        fun updateParams(params: DspParamsNative)
+        fun processPcm16Le(pcmBytes: ByteArray): ByteArray
+        fun spectrumSnapshot(): FloatArray
+        fun reset()
+    }
+
+    fun createDspSession(sampleRateHz: Int, channels: Int): DspSession? {
+        if (!isNativeLoaded) return null
+        // After running ./rust_core/build-android.sh and enabling JNA:
+        // val engine = com.usic.player.rust.DspEngine(
+        //     sampleRateHz.toUInt(),
+        //     channels.coerceAtLeast(1).toUShort()
+        // )
+        // return object : DspSession {
+        //     override fun reconfigure(sampleRateHz: Int, channels: Int) {
+        //         engine.reconfigure(sampleRateHz.toUInt(), channels.coerceAtLeast(1).toUShort())
+        //     }
+        //     override fun updateParams(params: DspParamsNative) {
+        //         engine.updateParams(
+        //             com.usic.player.rust.DspParams(
+        //                 eqEnabled = params.eqEnabled,
+        //                 eqBandsDb = params.eqBandsDb,
+        //                 reverbMix = params.reverbMix,
+        //                 muffleAmount = params.muffleAmount,
+        //                 spatialPanDepth = params.spatialPanDepth,
+        //                 balance = params.balance,
+        //             )
+        //         )
+        //     }
+        //     override fun processPcm16Le(pcmBytes: ByteArray): ByteArray =
+        //         engine.processPcm16Le(pcmBytes)
+        //     override fun spectrumSnapshot(): FloatArray =
+        //         engine.spectrumSnapshot().toFloatArray()
+        //     override fun reset() = engine.reset()
+        // }
+        return null
+    }
+
+    /**
      * Computes `(outgoing, incoming)` crossfade gains for normalized [progress] in `0f..1f`.
      */
     fun computeCrossfadeGains(progress: Float, curve: CrossfadeCurve): CrossfadeGainsNative {

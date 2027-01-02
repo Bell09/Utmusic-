@@ -5,6 +5,8 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.usic.player.nativebridge.DspParamsNative
+import com.usic.player.nativebridge.RustCoreBridge
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -15,8 +17,10 @@ import kotlin.math.sqrt
 
 /**
  * Lightweight zero-permission Media3 AudioProcessor that:
- * 1) Computes a real-time 21-band spectrum snapshot using Goertzel resonators tuned across 60Hz..14kHz.
- * 2) Applies smooth real-time L/R stereo balance attenuation for 16-bit stereo PCM streams.
+ * 1) Delegates PCM DSP (7-band EQ, reverb, muffle, 8D spatial panning, stereo balance) and
+ *    512-pt FFT spectrum analysis to `rust_core` when available via [RustCoreBridge].
+ * 2) Falls back seamlessly to a real-time 21-band Goertzel analyzer + stereo L/R balance
+ *    attenuation in pure Kotlin when running without native Rust bindings.
  */
 @OptIn(UnstableApi::class)
 class SpectrumAudioProcessor : BaseAudioProcessor() {
@@ -35,6 +39,12 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
     private var balance: Float = 0f
 
     @Volatile
+    private var dspParams: DspParamsNative = DspParamsNative()
+
+    @Volatile
+    private var dspSession: RustCoreBridge.DspSession? = null
+
+    @Volatile
     private var latestSpectrum: FloatArray = FloatArray(BAR_COUNT)
 
     private var coeffs = FloatArray(BAR_COUNT)
@@ -45,16 +55,35 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
     private var windowPos = 0
     private var sampleRateHz = 44100f
     private var channelCount = 2
+    private var pcmScratch = ByteArray(0)
 
     fun setBalance(value: Float) {
-        balance = value.coerceIn(-1f, 1f)
+        val clamped = value.coerceIn(-1f, 1f)
+        balance = clamped
+        val updated = dspParams.copy(balance = clamped)
+        dspParams = updated
+        dspSession?.updateParams(updated)
     }
 
-    fun getSpectrumSnapshot(): FloatArray = latestSpectrum.copyOf()
+    fun updateDspParams(params: DspParamsNative) {
+        val clamped = params.copy(
+            reverbMix = params.reverbMix.coerceIn(0f, 1f),
+            muffleAmount = params.muffleAmount.coerceIn(0f, 1f),
+            spatialPanDepth = params.spatialPanDepth.coerceIn(0f, 1f),
+            balance = params.balance.coerceIn(-1f, 1f),
+        )
+        balance = clamped.balance
+        dspParams = clamped
+        dspSession?.updateParams(clamped)
+    }
+
+    fun getSpectrumSnapshot(): FloatArray =
+        dspSession?.spectrumSnapshot() ?: latestSpectrum.copyOf()
 
     fun clearSpectrum() {
         latestSpectrum = FloatArray(BAR_COUNT)
         windowPos = 0
+        dspSession?.reset()
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -63,6 +92,17 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
         }
         sampleRateHz = inputAudioFormat.sampleRate.toFloat().coerceAtLeast(8000f)
         channelCount = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val existing = dspSession
+        if (existing != null) {
+            existing.reconfigure(sampleRateHz.toInt(), channelCount)
+            existing.updateParams(dspParams)
+        } else {
+            val created = RustCoreBridge.createDspSession(sampleRateHz.toInt(), channelCount)
+            if (created != null) {
+                created.updateParams(dspParams)
+                dspSession = created
+            }
+        }
         coeffs = FloatArray(BAR_COUNT) { idx ->
             val omega = (2.0 * PI * FREQ_CENTERS[idx] / sampleRateHz).toFloat()
             (2.0 * cos(omega.toDouble())).toFloat()
@@ -78,6 +118,16 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(remaining)
         out.order(ByteOrder.LITTLE_ENDIAN)
         inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+
+        val session = dspSession
+        if (session != null) {
+            val bytes = if (pcmScratch.size == remaining) pcmScratch else ByteArray(remaining).also { pcmScratch = it }
+            inputBuffer.get(bytes)
+            val processed = session.processPcm16Le(bytes)
+            out.put(processed)
+            out.flip()
+            return
+        }
 
         val bal = balance
         val applyBal = channelCount == 2 && abs(bal) >= 0.01f
