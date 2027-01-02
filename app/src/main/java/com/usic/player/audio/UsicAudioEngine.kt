@@ -1020,6 +1020,34 @@ class UsicAudioEngine(context: Context) {
         }
     }
 
+    /** Stops all playback cleanly, abandons audio focus, and clears active media so nothing is playing. */
+    fun stopPlayback() {
+        volumeFadeJob?.cancel()
+        cancelCrossfadeAndRestore()
+        lastPlaybackPositionMs = 0L
+        resumeOnFocusGain = false
+        abandonAudioFocus()
+        val deck = activeDeck
+        if (deck != null) {
+            deck.stopSabr()
+            deck.track = null
+            deck.streamProfileId = null
+            deck.streamClientUsed = null
+            deck.streamTransport = null
+            deck.streamSuccessReported = false
+            deck.spectrumProcessor.clearSpectrum()
+            runCatching {
+                deck.exo.playWhenReady = false
+                deck.exo.pause()
+                deck.exo.stop()
+                deck.exo.clearMediaItems()
+            }
+        }
+        onBufferingChange?.invoke(false)
+        onPlayStateChange?.invoke(false)
+        onSessionStateChanged?.invoke()
+    }
+
     fun hasLoadedTrack(): Boolean =
         activeDeck?.track != null && (activeDeck?.exo?.mediaItemCount ?: 0) > 0
 

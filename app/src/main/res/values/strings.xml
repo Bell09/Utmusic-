@@ -23,6 +23,7 @@
     <string name="cd_more">More options</string>
     <string name="cd_minimize">Minimize player</string>
     <string name="cd_close">Close</string>
+    <string name="cd_stop_playback">Stop playback</string>
     <string name="cd_shuffle">Shuffle</string>
     <string name="cd_repeat">Toggle repeat</string>
     <string name="offline_banner">Offline — local songs still play</string>

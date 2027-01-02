@@ -496,6 +496,7 @@ class UtmusicPlaybackService : MediaLibraryService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onDestroy() {
         isServiceRunning = false
         lastPostedForeground = false
@@ -508,6 +509,18 @@ class UtmusicPlaybackService : MediaLibraryService() {
         (application as? UtmusicApplication)?.audioEngine?.apply {
             onActivePlayerChanged = null
             onSessionStateChanged = null
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                ?.cancel(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID)
         }
         mediaSession?.release()
         mediaSession = null

@@ -1159,6 +1159,7 @@ private fun UsicApp(
                                     onTogglePlay = vm::togglePlayPause,
                                     onNext = vm::handleNext,
                                     onPrev = vm::handlePrev,
+                                    onStop = vm::stopPlayback,
                                     modifier = Modifier
                                         .onGloballyPositioned { coords ->
                                             if (playerMorph.value < 0.004f) {

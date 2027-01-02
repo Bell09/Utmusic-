@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -60,7 +61,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -101,19 +104,23 @@ fun MiniPlayer(
     onExpandDragEnd: ((velocityY: Float) -> Unit)? = null,
     visualTranslationYProvider: (() -> Float)? = null,
     visualAlphaProvider: (() -> Float)? = null,
+    onStop: (() -> Unit)? = null,
 ) {
     val currentExpandDragStart by rememberUpdatedState(onExpandDragStart)
     val currentExpandDrag by rememberUpdatedState(onExpandDrag)
     val currentExpandDragEnd by rememberUpdatedState(onExpandDragEnd)
+    val currentOnStop by rememberUpdatedState(onStop)
     val tokens = LocalUsicTokens.current
     val isDarkSurface = !tokens.isLight
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val skipThresholdPx = remember(density) { with(density) { 64.dp.toPx() } }
     val expandThresholdPx = remember(density) { with(density) { 36.dp.toPx() } }
+    val dismissThresholdPx = remember(density) { with(density) { 38.dp.toPx() } }
     val axisLockSlopPx = remember(density) { with(density) { 6.dp.toPx() } }
     val maxPullX = remember(density) { with(density) { 108.dp.toPx() } }
     val maxPullY = remember(density) { with(density) { 46.dp.toPx() } }
+    val maxDismissY = remember(density) { with(density) { 68.dp.toPx() } }
 
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -236,16 +243,29 @@ fun MiniPlayer(
         Color.White.copy(alpha = 0.16f)
     }
 
+    val stopActionLabel = stringResource(R.string.cd_stop_playback)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .height(60.dp)
-            .pointerInput(track.id, skipThresholdPx, expandThresholdPx, axisLockSlopPx) {
+            .semantics {
+                if (currentOnStop != null) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(stopActionLabel) {
+                            currentOnStop?.invoke()
+                            true
+                        },
+                    )
+                }
+            }
+            .pointerInput(track.id, skipThresholdPx, expandThresholdPx, dismissThresholdPx, axisLockSlopPx) {
                 val velocityTracker = VelocityTracker()
                 var rawX = 0f
                 var rawY = 0f
                 var lockAxis = 0 // 0 = undecided, 1 = horizontal, 2 = vertical
+                var verticalDirection = 0 // 0 = unset, -1 = up (expand), 1 = down (stop/dismiss)
                 var hapticFired = false
                 var expandStarted = false
 
@@ -256,6 +276,7 @@ fun MiniPlayer(
                         rawX = 0f
                         rawY = 0f
                         lockAxis = 0
+                        verticalDirection = 0
                         hapticFired = false
                         expandStarted = false
                     },
@@ -264,11 +285,19 @@ fun MiniPlayer(
                         isDragging = false
                         when (lockAxis) {
                             2 -> {
-                                val end = currentExpandDragEnd
-                                if (end != null) {
-                                    end(velocity.y)
-                                } else if (dragY < -expandThresholdPx || velocity.y < -520f) {
-                                    onExpand()
+                                if (verticalDirection == 1) {
+                                    val stopCb = currentOnStop
+                                    if (stopCb != null && (dragY >= dismissThresholdPx || velocity.y > 460f)) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        stopCb()
+                                    }
+                                } else if (verticalDirection == -1 || expandStarted) {
+                                    val end = currentExpandDragEnd
+                                    if (end != null) {
+                                        end(velocity.y)
+                                    } else if (dragY < -expandThresholdPx || velocity.y < -520f) {
+                                        onExpand()
+                                    }
                                 }
                             }
                             1 -> {
@@ -284,14 +313,18 @@ fun MiniPlayer(
                         dragX = 0f
                         dragY = 0f
                         lockAxis = 0
+                        verticalDirection = 0
                         expandStarted = false
                     },
                     onDragCancel = {
-                        if (lockAxis == 2) currentExpandDragEnd?.invoke(0f)
+                        if (lockAxis == 2 && (verticalDirection == -1 || expandStarted)) {
+                            currentExpandDragEnd?.invoke(0f)
+                        }
                         isDragging = false
                         dragX = 0f
                         dragY = 0f
                         lockAxis = 0
+                        verticalDirection = 0
                         expandStarted = false
                     },
                     onDrag = { change, dragAmount ->
@@ -321,26 +354,47 @@ fun MiniPlayer(
                                 }
                             }
                             2 -> {
-                                val upRaw = rawY.coerceAtMost(0f)
-                                val dampedUp = if (abs(upRaw) <= maxPullY) upRaw
-                                else -(maxPullY + (abs(upRaw) - maxPullY) * 0.20f)
-                                val follow = currentExpandDrag
-                                if (follow != null) {
-                                    if (!expandStarted) {
-                                        expandStarted = true
-                                        currentExpandDragStart?.invoke()
+                                if (verticalDirection == 0) {
+                                    verticalDirection = when {
+                                        rawY > 0f && currentOnStop != null -> 1
+                                        rawY < 0f -> -1
+                                        else -> 0
                                     }
-                                    follow(-upRaw)
-                                    dragY = 0f
-                                } else {
-                                    dragY = dampedUp
                                 }
-                                dragX = 0f
-                                if (!hapticFired && upRaw <= -expandThresholdPx) {
-                                    hapticFired = true
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                } else if (hapticFired && upRaw > -expandThresholdPx * 0.82f) {
-                                    hapticFired = false
+                                if (verticalDirection == 1) {
+                                    val downRaw = rawY.coerceAtLeast(0f)
+                                    val dampedDown = if (downRaw <= dismissThresholdPx) downRaw
+                                    else dismissThresholdPx + (downRaw - dismissThresholdPx) * 0.28f
+                                    dragY = dampedDown.coerceAtMost(maxDismissY)
+                                    dragX = 0f
+                                    if (!hapticFired && downRaw >= dismissThresholdPx) {
+                                        hapticFired = true
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (hapticFired && downRaw < dismissThresholdPx * 0.82f) {
+                                        hapticFired = false
+                                    }
+                                } else if (verticalDirection == -1) {
+                                    val upRaw = rawY.coerceAtMost(0f)
+                                    val dampedUp = if (abs(upRaw) <= maxPullY) upRaw
+                                    else -(maxPullY + (abs(upRaw) - maxPullY) * 0.20f)
+                                    val follow = currentExpandDrag
+                                    if (follow != null) {
+                                        if (!expandStarted) {
+                                            expandStarted = true
+                                            currentExpandDragStart?.invoke()
+                                        }
+                                        follow(-upRaw)
+                                        dragY = 0f
+                                    } else {
+                                        dragY = dampedUp
+                                    }
+                                    dragX = 0f
+                                    if (!hapticFired && upRaw <= -expandThresholdPx) {
+                                        hapticFired = true
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (hapticFired && upRaw > -expandThresholdPx * 0.82f) {
+                                        hapticFired = false
+                                    }
                                 }
                             }
                         }
@@ -356,14 +410,16 @@ fun MiniPlayer(
                 .tapScale(pressedScale = 0.978f)
                 .graphicsLayer {
                     val morphTy = visualTranslationYProvider?.invoke() ?: 0f
-                    translationY = morphTy + animDragY.coerceIn(-maxPullY, 0f)
+                    translationY = morphTy + animDragY.coerceIn(-maxPullY, maxDismissY)
                     val upFrac = (-animDragY / expandThresholdPx).coerceIn(0f, 1.3f)
+                    val downFrac = (animDragY / dismissThresholdPx).coerceIn(0f, 1.4f)
                     val sideFrac = (abs(animDragX) / skipThresholdPx).coerceIn(0f, 1.2f)
-                    val s = 1f + upFrac * 0.025f - sideFrac * 0.018f
+                    val s = 1f + upFrac * 0.025f - downFrac * 0.045f - sideFrac * 0.018f
                     scaleX = s
                     scaleY = s
                     rotationZ = (animDragX / skipThresholdPx).coerceIn(-1.4f, 1.4f) * 1.4f
-                    alpha = visualAlphaProvider?.invoke() ?: 1f
+                    val baseAlpha = visualAlphaProvider?.invoke() ?: 1f
+                    alpha = baseAlpha * (1f - downFrac * 0.36f).coerceIn(0.42f, 1f)
                 }
                 .clip(pillShape)
                 .hazeEffect(state = hazeState, style = glassStyle)
@@ -469,6 +525,24 @@ fun MiniPlayer(
                     },
             )
 
+            // Subtle swipe-down indicator shown only while pulling down to stop
+            if (currentOnStop != null) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = tokens.text,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp)
+                        .size(16.dp)
+                        .graphicsLayer {
+                            val p = (animDragY / dismissThresholdPx).coerceIn(0f, 1f)
+                            alpha = p * 0.92f
+                            translationY = -(1f - p) * 4.dp.toPx() + p * 2.dp.toPx()
+                        },
+                )
+            }
+
             // Main content row: scalloped artwork + crisp title/artist + chunky pause/play
             Row(
                 modifier = Modifier
@@ -476,7 +550,8 @@ fun MiniPlayer(
                     .padding(start = 9.dp, end = 6.dp)
                     .graphicsLayer {
                         translationX = animDragX * 0.52f
-                        alpha = (1f - abs(animDragX) / (skipThresholdPx * 2.4f)).coerceIn(0.42f, 1f)
+                        val downFade = (animDragY / (dismissThresholdPx * 1.6f)).coerceIn(0f, 0.45f)
+                        alpha = (1f - abs(animDragX) / (skipThresholdPx * 2.4f)).coerceIn(0.42f, 1f) * (1f - downFade)
                     },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

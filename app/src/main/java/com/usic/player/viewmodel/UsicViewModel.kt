@@ -531,6 +531,13 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun stopPlaybackService() {
+        if (!UtmusicPlaybackService.isServiceRunning) return
+        runCatching {
+            appContext.stopService(Intent(appContext, UtmusicPlaybackService::class.java))
+        }
+    }
+
     fun refreshPlaybackNotification() {
         if (_uiState.value.currentTrack != null) {
             ensurePlaybackService()
@@ -2538,6 +2545,68 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
             val actuallyPlaying = audioEngine.isPlaying()
             _uiState.update { it.copy(isPlaying = actuallyPlaying, isBuffering = !actuallyPlaying) }
             savePlaybackSnapshot(playingOverride = true)
+        }
+    }
+
+    /** Stops playback completely and clears the active track so nothing is playing. */
+    fun stopPlayback() {
+        userExplicitlyPaused = true
+        streamResolveJob?.cancel()
+        streamResolveJob = null
+        lyricsJob?.cancel()
+        lyricsJob = null
+        lyricsTransformJob?.cancel()
+        lyricsTransformJob = null
+        preloadJob?.cancel()
+        preloadJob = null
+        similarFetchJob?.cancel()
+        similarFetchJob = null
+        streamRenewalJob?.cancel()
+        streamRenewalJob = null
+        extrasJob?.cancel()
+        extrasJob = null
+        activeStream = null
+        preloadedVideoId = null
+        preloadedStream = null
+        preloadedSessionKey = null
+        crossfadeStartedFor = null
+        stallSinceMs = 0L
+        stallRecoveries = 0
+        stallRecoveriesFor = null
+        consecutiveAutoSkips = 0
+        sponsorSkippedKey = null
+
+        _uiState.update {
+            it.copy(
+                currentTrack = null,
+                queue = emptyList(),
+                autoFetchedQueueIds = emptySet(),
+                isPlaying = false,
+                isBuffering = false,
+                isCrossfading = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                playerExpanded = false,
+                effectsOpen = false,
+                eqOpen = false,
+                lyrics = emptyList(),
+                loadingLyrics = false,
+                lyricOffsetMs = 0L,
+                lyricsProvider = null,
+                lyricsWordSynced = false,
+                lyricTranslations = emptyList(),
+                lyricRomanizations = emptyList(),
+                lyricsTranslating = false,
+                sleepTimer = SleepTimerState(),
+                rydVotes = null,
+                sponsorSegments = emptyList(),
+            )
+        }
+
+        audioEngine.stopPlayback()
+        stopPlaybackService()
+        viewModelScope.launch(Dispatchers.IO) {
+            playbackStore.clear()
         }
     }
 
