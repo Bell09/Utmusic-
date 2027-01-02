@@ -112,6 +112,7 @@ fun InlineSyncedLyricsPanel(
     loading: Boolean,
     activeIndex: Int,
     syncedPosMs: Long,
+    isPlaying: Boolean,
     durationMs: Long,
     offsetMs: Long,
     translations: List<String>,
@@ -152,6 +153,8 @@ fun InlineSyncedLyricsPanel(
     val baseTextSizeSp = (settings.lyricsTextSizeSp * pinchZoom)
         .coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP)
     val lineSpacing = settings.lyricsLineSpacing.coerceIn(1.0f, 1.8f)
+    val activeGap = remember(lyrics, activeIndex) { lyricGapForActiveLine(lyrics, activeIndex) }
+    val activeGapVisible = activeGap != null && syncedPosMs in activeGap.gapStartMs..activeGap.gapEndMs
 
     LyricsAutoScrollEffect(
         listState = listState,
@@ -609,7 +612,21 @@ fun InlineSyncedLyricsPanel(
                     ) {
                         if (activeIndex < 0 && lyrics.first().startMs > 1800L) {
                             item(key = "il_intro_dots") {
-                                InlineIntroPulseDots(boxAlign = boxAlign, accent = accent)
+                                val introGap = remember(lyrics) { lyricIntroGap(lyrics) }
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    InlineIntroPulseDots(boxAlign = boxAlign, accent = accent)
+                                    if (introGap != null) {
+                                        LyricsGapIndicator(
+                                            gap = introGap,
+                                            currentPositionMs = { syncedPosMs },
+                                            visible = syncedPosMs in introGap.gapStartMs..introGap.gapEndMs,
+                                            isPlaying = isPlaying,
+                                            color = Color.White,
+                                            reducedMotion = reducedMotion,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -738,6 +755,17 @@ fun InlineSyncedLyricsPanel(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .lyricsTranslatingShimmer(active = translating),
+                                            )
+                                        }
+                                        if (isActive && activeGap != null) {
+                                            LyricsGapIndicator(
+                                                gap = activeGap,
+                                                currentPositionMs = { syncedPosMs },
+                                                visible = activeGapVisible,
+                                                isPlaying = isPlaying,
+                                                color = Color.White,
+                                                reducedMotion = reducedMotion,
+                                                modifier = Modifier.fillMaxWidth(),
                                             )
                                         }
                                     }

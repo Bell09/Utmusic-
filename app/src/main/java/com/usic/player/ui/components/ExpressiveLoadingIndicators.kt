@@ -8,6 +8,7 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
@@ -122,12 +123,16 @@ fun WavyCircularProgressIndicator(
     modifier: Modifier = Modifier,
     color: Color = Color.White,
     trackColor: Color = Color.White.copy(alpha = 0.3f),
+    animateWave: Boolean = true,
 ) {
     CircularWavyProgressIndicator(
         progress = progress,
         modifier = modifier,
         color = color,
         trackColor = trackColor,
+        amplitude = { p ->
+            if (animateWave) WavyProgressIndicatorDefaults.indicatorAmplitude(p) else 0f
+        },
     )
 }
 

@@ -929,6 +929,7 @@ fun NowPlayingSheet(
                                             loading = uiState.loadingLyrics,
                                             activeIndex = activeLyricIndex,
                                             syncedPosMs = syncedPosMs,
+                                            isPlaying = uiState.isPlaying,
                                             durationMs = durMs,
                                             offsetMs = uiState.lyricOffsetMs,
                                             translations = uiState.lyricTranslations,
@@ -1292,6 +1293,7 @@ fun NowPlayingSheet(
                                             trackLoadingAtStart = isTrackLoadingAtStart,
                                             activeIndex = activeLyricIndex,
                                             syncedPosMs = syncedPosMs,
+                                            isPlaying = uiState.isPlaying,
                                             onOpenLyrics = { centerPanel = InlineCenterPanel.LYRICS },
                                             accent = accent,
                                             wordStyle = LyricsAnimationStyle.fromKey(settings.lyricsAnimationStyle),
@@ -1680,6 +1682,7 @@ fun NowPlayingSheet(
                             loading = uiState.loadingLyrics,
                             activeIndex = activeLyricIndex,
                             syncedPosMs = syncedPosMs,
+                            isPlaying = uiState.isPlaying,
                             durationMs = durMs,
                             offsetMs = uiState.lyricOffsetMs,
                             accent = accent,
@@ -2040,6 +2043,7 @@ private fun LyricsPane(
     loading: Boolean,
     activeIndex: Int,
     syncedPosMs: Long,
+    isPlaying: Boolean,
     durationMs: Long,
     offsetMs: Long,
     accent: Color,
@@ -2092,6 +2096,8 @@ private fun LyricsPane(
     val baseTextSizeSp = (textSizeSp * pinchZoom)
         .coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP)
     val clampedLineSpacing = lineSpacing.coerceIn(1.0f, 1.8f)
+    val activeGap = remember(lyrics, activeIndex) { lyricGapForActiveLine(lyrics, activeIndex) }
+    val activeGapVisible = activeGap != null && syncedPosMs in activeGap.gapStartMs..activeGap.gapEndMs
 
     val targetActiveFont = baseTextSizeSp
     val targetInactiveFont = baseTextSizeSp * 0.8f
@@ -2518,21 +2524,35 @@ private fun LyricsPane(
                                     label = "pane_intro_d3",
                                 )
                                 val dotColor = lerp(Color.White, accent, 0.25f)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = boxAlign,
-                                ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        listOf(a1, a2, a3).forEach { alpha ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor.copy(alpha = alpha)),
-                                            )
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = boxAlign,
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            listOf(a1, a2, a3).forEach { alpha ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(10.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor.copy(alpha = alpha)),
+                                                )
+                                            }
                                         }
+                                    }
+                                    if (activeGap != null) {
+                                        LyricsGapIndicator(
+                                            gap = activeGap,
+                                            currentPositionMs = { syncedPosMs },
+                                            visible = activeGapVisible && !selection.isActive,
+                                            isPlaying = isPlaying,
+                                            color = Color.White,
+                                            reducedMotion = reducedMotion,
+                                            animateClose = !selection.isActive,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
                                     }
                                 }
                             }
@@ -2667,6 +2687,18 @@ private fun LyricsPane(
                                                     .lyricsTranslatingShimmer(active = translating),
                                             )
                                         }
+                                        if (isActive && activeGap != null) {
+                                            LyricsGapIndicator(
+                                                gap = activeGap,
+                                                currentPositionMs = { syncedPosMs },
+                                                visible = activeGapVisible && !selection.isActive,
+                                                isPlaying = isPlaying,
+                                                color = Color.White,
+                                                reducedMotion = reducedMotion,
+                                                animateClose = !selection.isActive,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2759,6 +2791,7 @@ private fun InlinePopUpLyricBar(
     trackLoadingAtStart: Boolean = false,
     activeIndex: Int,
     syncedPosMs: Long,
+    isPlaying: Boolean,
     onOpenLyrics: () -> Unit,
     accent: Color = Color.White,
     wordStyle: LyricsAnimationStyle = LyricsAnimationStyle.APPLE,
@@ -2767,9 +2800,14 @@ private fun InlinePopUpLyricBar(
     showBackgroundLines: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val reducedMotion = rememberLyricsReducedMotion()
+    val gapForActive = remember(lyrics, activeIndex) { lyricGapForActiveLine(lyrics, activeIndex) }
+    val gapShowing = gapForActive != null && syncedPosMs >= gapForActive.gapStartMs
+    val gapInRange = gapForActive != null && syncedPosMs in gapForActive.gapStartMs..gapForActive.gapEndMs
     val isInstrumentalBreak = activeIndex in lyrics.indices &&
         activeIndex < lyrics.lastIndex &&
-        syncedPosMs > lyrics[activeIndex].endMs + 2_500L
+        gapForActive == null &&
+        syncedPosMs > lyricVocalEndMs(lyrics[activeIndex]) + 2_500L
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -2784,7 +2822,7 @@ private fun InlinePopUpLyricBar(
             targetState = when {
                 loadingLyrics -> -2
                 trackLoadingAtStart && lyrics.isNotEmpty() -> -4
-                isInstrumentalBreak -> -3
+                gapShowing || isInstrumentalBreak -> -3
                 activeIndex in lyrics.indices -> activeIndex
                 lyrics.isNotEmpty() -> -3
                 else -> -1
@@ -2857,40 +2895,68 @@ private fun InlinePopUpLyricBar(
                     }
                 }
                 stateIdx == -3 -> {
-                    val pulse = rememberInfiniteTransition(label = "lyric_wait_pulse")
-                    val noteAlpha by pulse.animateFloat(
-                        initialValue = 0.42f,
-                        targetValue = 0.90f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(900, easing = FastOutSlowInEasing),
-                            repeatMode = AnimRepeatMode.Reverse,
-                        ),
-                        label = "lyric_wait_note_alpha",
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = "Instrumental",
-                            tint = Color.White.copy(alpha = noteAlpha),
-                            modifier = Modifier.size(16.dp),
+                    if (gapForActive != null && gapShowing) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        ) {
+                            LyricsGapIndicator(
+                                gap = gapForActive,
+                                currentPositionMs = {
+                                    syncedPosMs.coerceIn(gapForActive.gapStartMs, gapForActive.gapEndMs)
+                                },
+                                visible = gapInRange,
+                                isPlaying = isPlaying,
+                                color = Color.White,
+                                reducedMotion = reducedMotion,
+                                ringSize = 22.dp,
+                                containerHeight = 26.dp,
+                                bottomPadding = 0.dp,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open synced lyrics",
+                                tint = Color.White.copy(alpha = 0.48f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        val pulse = rememberInfiniteTransition(label = "lyric_wait_pulse")
+                        val noteAlpha by pulse.animateFloat(
+                            initialValue = 0.42f,
+                            targetValue = 0.90f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(900, easing = FastOutSlowInEasing),
+                                repeatMode = AnimRepeatMode.Reverse,
+                            ),
+                            label = "lyric_wait_note_alpha",
                         )
-                        Text(
-                            text = "•••",
-                            color = Color.White.copy(alpha = noteAlpha * 0.8f),
-                            fontSize = 14.sp,
-                            letterSpacing = 2.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Open synced lyrics",
-                            tint = Color.White.copy(alpha = 0.48f),
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = "Instrumental",
+                                tint = Color.White.copy(alpha = noteAlpha),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "•••",
+                                color = Color.White.copy(alpha = noteAlpha * 0.8f),
+                                fontSize = 14.sp,
+                                letterSpacing = 2.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open synced lyrics",
+                                tint = Color.White.copy(alpha = 0.48f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
                 stateIdx in lyrics.indices -> {
