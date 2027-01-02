@@ -92,6 +92,7 @@ import com.usic.player.ui.components.PlayingEqBars
 import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.TrackOverflowMenuButton
 import com.usic.player.ui.components.headingGlowShadow
+import com.usic.player.ui.components.staggeredEntrance
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
@@ -216,12 +217,13 @@ internal fun HomeSpeedDialSection(
             val pageSlots = pages[pageIdx]
             val gridRows = remember(pageSlots) { pageSlots.chunked(3) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                gridRows.forEach { rowItems ->
+                gridRows.forEachIndexed { rowIdx, rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        rowItems.forEach { track ->
+                        rowItems.forEachIndexed { colIdx, track ->
+                            val tileIdx = rowIdx * 3 + colIdx
                             if (track != null) {
                                 val isCurrent = currentTrackId == track.id
                                 CleanSpeedDialTile(
@@ -234,14 +236,30 @@ internal fun HomeSpeedDialSection(
                                     isGlass = isGlass,
                                     onClick = { onPlayTrack(track, tracks) },
                                     onLongClick = { onTogglePin(track.id) },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .staggeredEntrance(
+                                            key = "sd_${pageIdx}_${track.id}",
+                                            index = tileIdx,
+                                            delayStepMs = 28L,
+                                            offsetYDp = 12f,
+                                            initialScale = 0.88f,
+                                        ),
                                 )
                             } else {
                                 DieShuffleTile(
                                     cornerDp = tileCorner,
                                     accent = accent,
                                     onClick = onShuffleMix,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .staggeredEntrance(
+                                            key = "sd_die_$pageIdx",
+                                            index = tileIdx,
+                                            delayStepMs = 28L,
+                                            offsetYDp = 12f,
+                                            initialScale = 0.88f,
+                                        ),
                                 )
                             }
                         }
@@ -631,7 +649,9 @@ internal fun HomeCompactSongsPagerSection(
                         onPlayTrack(tracks.first(), tracks)
                     }
                 },
-                modifier = Modifier.testTag("${sectionTag}_next_button"),
+                modifier = Modifier
+                    .tapScale(pressedScale = 0.84f)
+                    .testTag("${sectionTag}_next_button"),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -752,7 +772,7 @@ private fun HomeSongRow(
             iconSize = 20.dp,
             modifier = Modifier
                 .size(50.dp)
-                .clip(RoundedCornerShape(9.dp)),
+                .clip(RoundedCornerShape(tokens.smallThumbnailCornerDp)),
         )
 
         Column(
@@ -881,12 +901,13 @@ internal fun HomeDailyDiscoverSection(
                     modifier = Modifier
                         .width(284.dp)
                         .height(276.dp)
+                        .staggeredEntrance(key = "disc_${track.id}", index = 0, offsetYDp = 10f, initialScale = 0.94f)
                         .tapScale(pressedScale = 0.96f)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(tokens.thumbnailCornerDp))
                         .border(
                             width = 0.75.dp,
                             color = Color.White.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(tokens.thumbnailCornerDp),
                         )
                         .clickable { onPlayTrack(track, tracks) }
                         .testTag("home_discover_card_${track.id}"),
@@ -1038,11 +1059,12 @@ internal fun HomeVideoCarouselSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .staggeredEntrance(key = "${sectionTag}_${track.id}", index = 0, offsetYDp = 10f, initialScale = 0.95f)
+                            .clip(RoundedCornerShape(tokens.thumbnailCornerDp))
                             .border(
                                 width = 0.75.dp,
                                 color = Color.White.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(tokens.thumbnailCornerDp),
                             ),
                     ) {
                         TrackArtwork(
@@ -1168,8 +1190,9 @@ internal fun HomeAlbumsAndSinglesSection(
                         iconSize = 32.dp,
                         modifier = Modifier
                             .size(158.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
+                            .staggeredEntrance(key = "rel_${item.key}", index = 0, offsetYDp = 10f, initialScale = 0.93f)
+                            .clip(RoundedCornerShape(tokens.thumbnailCornerDp))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(tokens.thumbnailCornerDp)),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(

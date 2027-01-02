@@ -398,7 +398,7 @@ fun NowPlayingSheet(
     val settings = uiState.store.settings
     val localView = LocalView.current
     val localContext = LocalContext.current
-    val keepScreenOn = (innerTab == NowPlayingTab.LYRICS || centerPanel == InlineCenterPanel.LYRICS) && settings.lyricsKeepScreenOn
+    val keepScreenOn = innerTab == NowPlayingTab.LYRICS || centerPanel == InlineCenterPanel.LYRICS
     DisposableEffect(keepScreenOn, localView) {
         val window = localContext.findActivity()?.window
         if (window != null) {
@@ -642,9 +642,9 @@ fun NowPlayingSheet(
             // Exact same liquid dynamic backdrop & palette as the main app background
             AmbientBackdrop(
                 enabled = settings.ambientBackground,
-                artworkUrl = if (settings.ambientFollowsArtwork) track.artworkUrl else null,
+                artworkUrl = track.artworkUrl,
                 primaryColorHex = uiState.effectiveAccentHex,
-                secondaryColorHex = if (settings.ambientFollowsArtwork) track.accentSecondary else "#6366f1",
+                secondaryColorHex = track.accentSecondary,
                 isDark = isDark,
                 motion = settings.backgroundMotion,
                 emphasize = innerTab == NowPlayingTab.LYRICS || centerPanel == InlineCenterPanel.LYRICS,
@@ -1546,52 +1546,12 @@ fun NowPlayingSheet(
                                     )
                                 }
 
-                                // Borderless PLAY / PAUSE button matching the exact progress bar gradient and glow
-                                val playHaloAlpha by animateFloatAsState(
-                                    targetValue = if (uiState.isPlaying) {
-                                        if (isDark) 0.26f else 0.16f
-                                    } else {
-                                        if (isDark) 0.16f else 0.10f
-                                    },
-                                    animationSpec = tween(260, easing = UtEasing),
-                                    label = "np_play_halo_alpha",
-                                )
-                                val playGlowShadow = remember(waveBarPalette, uiState.isPlaying, isDark) {
-                                    Shadow(
-                                        color = lerp(waveBarPalette.mid, waveBarPalette.tip, 0.45f).copy(
-                                            alpha = if (uiState.isPlaying) {
-                                                if (isDark) 0.42f else 0.22f
-                                            } else {
-                                                if (isDark) 0.26f else 0.14f
-                                            },
-                                        ),
-                                        offset = Offset.Zero,
-                                        blurRadius = if (uiState.isPlaying) {
-                                            if (isDark) 13f else 7f
-                                        } else {
-                                            if (isDark) 9f else 5f
-                                        },
-                                    )
-                                }
+                                // Borderless PLAY / PAUSE button with crisp liquid gradient text and no glow
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp)
                                         .tapScale(pressedScale = 0.90f)
-                                        .drawBehind {
-                                            drawCircle(
-                                                brush = Brush.radialGradient(
-                                                    0f to waveBarPalette.tip.copy(alpha = playHaloAlpha),
-                                                    0.42f to waveBarPalette.mid.copy(alpha = playHaloAlpha * 0.52f),
-                                                    0.72f to waveBarPalette.start.copy(alpha = playHaloAlpha * 0.18f),
-                                                    1f to Color.Transparent,
-                                                    center = center,
-                                                    radius = size.maxDimension * 0.46f,
-                                                ),
-                                                radius = size.maxDimension * 0.46f,
-                                                center = center,
-                                            )
-                                        }
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { onTogglePlay() }
                                         .testTag("np_play_pause_button"),
@@ -1624,7 +1584,6 @@ fun NowPlayingSheet(
                                                     fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     letterSpacing = 2.6.sp,
-                                                    shadow = playGlowShadow,
                                                 ),
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -1637,7 +1596,6 @@ fun NowPlayingSheet(
                                                     fontSize = 16.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     letterSpacing = 2.6.sp,
-                                                    shadow = playGlowShadow,
                                                 ),
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -1910,35 +1868,18 @@ fun NowPlayingSheet(
             Spacer(modifier = Modifier.navigationBarsPadding())
 
             if (showNewPlaylistDialog) {
-                AlertDialog(
-                    onDismissRequest = { showNewPlaylistDialog = false },
-                    title = { Text("New playlist") },
-                    text = {
-                        OutlinedTextField(
-                            value = newPlaylistName,
-                            onValueChange = { newPlaylistName = it },
-                            label = { Text("Playlist name") },
-                            singleLine = true,
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                val name = newPlaylistName.trim()
-                                if (name.isNotEmpty()) {
-                                    onCreatePlaylist(name, "")
-                                    showNewPlaylistDialog = false
-                                }
-                            },
-                        ) {
-                            Text("Create", color = accent, fontWeight = FontWeight.Bold)
+                NewPlaylistMiniDialog(
+                    name = newPlaylistName,
+                    onNameChange = { newPlaylistName = it },
+                    accent = accent,
+                    onCreate = {
+                        val name = newPlaylistName.trim()
+                        if (name.isNotEmpty()) {
+                            onCreatePlaylist(name, "")
+                            showNewPlaylistDialog = false
                         }
                     },
-                    dismissButton = {
-                        TextButton(onClick = { showNewPlaylistDialog = false }) {
-                            Text("Cancel")
-                        }
-                    },
+                    onDismiss = { showNewPlaylistDialog = false },
                 )
             }
         }

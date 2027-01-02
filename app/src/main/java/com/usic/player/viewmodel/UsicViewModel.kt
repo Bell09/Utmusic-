@@ -271,7 +271,7 @@ data class UsicUiState(
     val effectiveAccentHex: String
         get() {
             val appSettings = store.settings
-            if (appSettings.ambientFollowsArtwork && currentTrack != null) {
+            if (currentTrack != null) {
                 return currentTrack.accent
             }
             if (appSettings.materialYou) {

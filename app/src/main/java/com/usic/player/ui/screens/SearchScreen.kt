@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -90,6 +92,7 @@ import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.components.headingGlowShadow
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
+import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
@@ -383,8 +386,8 @@ fun SearchScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
                         .background(
-                            if (tokens.isLight) Color.White.copy(alpha = 0.72f)
-                            else Color.Black.copy(alpha = 0.36f),
+                            if (tokens.isLight) Color.White.copy(alpha = 0.22f)
+                            else Color.Black.copy(alpha = 0.18f),
                         )
                         .border(
                             width = 1.dp,
@@ -562,43 +565,82 @@ fun SearchScreen(
             }
         }
 
-        // YouTube Music Songs
+        // Transparent featured Top results card + remaining YouTube Music Songs
         if (ytmResults.songs.isNotEmpty()) {
-            item {
-                Text(
-                    text = "YouTube Music",
-                    color = tokens.text,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                )
+            val topSong = if (uiState.searchYtmFilter != YtmSearchFilter.SONGS) ytmResults.songs.firstOrNull() else null
+            val listSongs = if (topSong != null && ytmResults.songs.size > 1) ytmResults.songs.drop(1) else if (topSong != null) emptyList() else ytmResults.songs
+
+            if (topSong != null) {
+                item(key = "ytm_top_result_${topSong.id}") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Top results",
+                            color = tokens.text,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        SearchTopResultCard(
+                            track = topSong,
+                            isActive = uiState.currentTrack?.id == topSong.id,
+                            isPlaying = uiState.isPlaying,
+                            isLiked = topSong.id in likedSet,
+                            isPinned = topSong.id in pinnedSet,
+                            isDownloaded = topSong.id in downloadedTrackIds,
+                            accent = accent,
+                            userPlaylists = uiState.allPlaylists,
+                            onPlay = { onPlayTrack(topSong, ytmResults.songs) },
+                            onToggleSave = { onToggleLike(topSong.id) },
+                            onPlayNext = onPlayNext?.let { cb -> { cb(topSong) } },
+                            onAddToQueue = onAddToQueue?.let { cb -> { cb(topSong) } },
+                            onTogglePin = onTogglePin?.let { cb -> { cb(topSong.id) } },
+                            onAddToPlaylist = onAddToPlaylist,
+                            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                            onGoToArtist = onGoToArtist?.let { cb -> { cb(topSong) } },
+                            onStartRadio = onStartRadio?.let { cb -> { cb(topSong) } },
+                            onDownload = onDownload?.let { cb -> { cb(topSong) } },
+                            onRemoveDownload = onRemoveDownload?.let { cb -> { cb(topSong.id) } },
+                        )
+                    }
+                }
             }
-            items(
-                items = ytmResults.songs.take(if (uiState.searchYtmFilter == YtmSearchFilter.SONGS) 30 else 12),
-                key = { "ytms_${it.id}" },
-                contentType = { "ytm_song" },
-            ) { track ->
-                SearchSongRow(
-                    track = track,
-                    isActive = uiState.currentTrack?.id == track.id,
-                    isPlaying = uiState.isPlaying,
-                    isLiked = track.id in likedSet,
-                    isPinned = track.id in pinnedSet,
-                    isDownloaded = track.id in downloadedTrackIds,
-                    accent = accent,
-                    userPlaylists = uiState.allPlaylists,
-                    onPlay = { onPlayTrack(track, ytmResults.songs) },
-                    onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
-                    onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
-                    onToggleLike = { onToggleLike(track.id) },
-                    onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
-                    onAddToPlaylist = onAddToPlaylist,
-                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
-                    onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
-                    onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
-                    onDownload = onDownload?.let { cb -> { cb(track) } },
-                    onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
-                    modifier = Modifier.animateItem(),
-                )
+
+            if (listSongs.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "YouTube Music",
+                        color = tokens.text,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+                items(
+                    items = listSongs.take(if (uiState.searchYtmFilter == YtmSearchFilter.SONGS) 30 else 12),
+                    key = { "ytms_${it.id}" },
+                    contentType = { "ytm_song" },
+                ) { track ->
+                    SearchSongRow(
+                        track = track,
+                        isActive = uiState.currentTrack?.id == track.id,
+                        isPlaying = uiState.isPlaying,
+                        isLiked = track.id in likedSet,
+                        isPinned = track.id in pinnedSet,
+                        isDownloaded = track.id in downloadedTrackIds,
+                        accent = accent,
+                        userPlaylists = uiState.allPlaylists,
+                        onPlay = { onPlayTrack(track, ytmResults.songs) },
+                        onPlayNext = onPlayNext?.let { cb -> { cb(track) } },
+                        onAddToQueue = onAddToQueue?.let { cb -> { cb(track) } },
+                        onToggleLike = { onToggleLike(track.id) },
+                        onTogglePin = onTogglePin?.let { cb -> { cb(track.id) } },
+                        onAddToPlaylist = onAddToPlaylist,
+                        onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                        onGoToArtist = onGoToArtist?.let { cb -> { cb(track) } },
+                        onStartRadio = onStartRadio?.let { cb -> { cb(track) } },
+                        onDownload = onDownload?.let { cb -> { cb(track) } },
+                        onRemoveDownload = onRemoveDownload?.let { cb -> { cb(track.id) } },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         }
 
@@ -769,7 +811,7 @@ fun SearchScreen(
                                 accentHex = "#38bdf8",
                                 accentSecondaryHex = "#4f46e5",
                                 title = album.title,
-                                modifier = Modifier.size(124.dp).clip(RoundedCornerShape(12.dp)),
+                                modifier = Modifier.size(124.dp).clip(RoundedCornerShape(tokens.thumbnailCornerDp)),
                             )
                             Text(
                                 text = album.title,
@@ -825,7 +867,7 @@ fun SearchScreen(
                         accentHex = pl.accent,
                         accentSecondaryHex = pl.accentSecondary,
                         title = pl.name,
-                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(tokens.smallThumbnailCornerDp)),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -908,7 +950,7 @@ fun SearchScreen(
                         title = pl.name,
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(10.dp)),
+                            .clip(RoundedCornerShape(tokens.smallThumbnailCornerDp)),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -986,7 +1028,7 @@ private fun SearchSongRow(
             iconSize = 20.dp,
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(9.dp)),
+                .clip(RoundedCornerShape(tokens.smallThumbnailCornerDp)),
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -1076,11 +1118,11 @@ private fun SearchVideoCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(tokens.thumbnailCornerDp))
                 .border(
                     width = 0.75.dp,
                     color = if (isActive) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(tokens.thumbnailCornerDp),
                 ),
         ) {
             TrackArtwork(
@@ -1189,6 +1231,176 @@ private fun SearchVideoCard(
                 onRemoveDownload = onRemoveDownload,
                 testTag = "video_menu_${track.id}",
             )
+        }
+    }
+}
+
+@Composable
+private fun SearchTopResultCard(
+    track: Track,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    isLiked: Boolean,
+    isPinned: Boolean,
+    isDownloaded: Boolean,
+    accent: Color,
+    userPlaylists: List<Playlist>,
+    onPlay: () -> Unit,
+    onToggleSave: () -> Unit,
+    onPlayNext: (() -> Unit)?,
+    onAddToQueue: (() -> Unit)?,
+    onTogglePin: (() -> Unit)?,
+    onAddToPlaylist: ((String, String) -> Unit)?,
+    onCreatePlaylistAndAdd: ((String, Track) -> Unit)?,
+    onGoToArtist: (() -> Unit)?,
+    onStartRadio: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+    onRemoveDownload: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalUsicTokens.current
+    val durationText = remember(track.durationMs) {
+        val totalSec = (track.durationMs / 1000L).coerceAtLeast(0L)
+        if (totalSec <= 0L) "" else "%d:%02d".format(totalSec / 60L, totalSec % 60L)
+    }
+    val metaText = remember(track.artist, durationText) {
+        listOfNotNull("Song", track.artist.takeIf { it.isNotBlank() }, durationText.takeIf { it.isNotEmpty() })
+            .joinToString(" • ")
+    }
+    val cardBorder = if (isActive) accent.copy(alpha = 0.50f) else tokens.text.copy(alpha = if (tokens.isLight) 0.14f else 0.18f)
+    val saveBg = if (isLiked) accent.copy(alpha = 0.20f) else {
+        if (tokens.isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.08f)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .tapScale(pressedScale = 0.985f)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color.Transparent)
+            .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
+            .clickable(onClick = onPlay)
+            .padding(16.dp)
+            .testTag("search_top_result_card"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            TrackArtwork(
+                track = track,
+                isPlaying = isActive && isPlaying,
+                showEqBadge = true,
+                iconSize = 26.dp,
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(tokens.thumbnailCornerDp)),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = track.title,
+                    color = if (isActive) accent else tokens.text,
+                    fontFamily = LocalAlloFontFamily.current,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metaText,
+                    color = tokens.textMuted,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TrackOverflowMenuButton(
+                track = track,
+                isLiked = isLiked,
+                isPinned = isPinned,
+                isDownloaded = isDownloaded,
+                accent = accent,
+                userPlaylists = userPlaylists,
+                onPlayNow = onPlay,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onToggleLike = onToggleSave,
+                onTogglePin = onTogglePin,
+                onAddToPlaylist = onAddToPlaylist,
+                onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                onGoToArtist = onGoToArtist,
+                onStartRadio = onStartRadio,
+                onDownload = onDownload,
+                onRemoveDownload = onRemoveDownload,
+                testTag = "search_top_result_menu",
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .tapScale(pressedScale = 0.96f)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = if (tokens.isLight) 0.20f else 0.26f))
+                    .border(1.dp, accent.copy(alpha = 0.65f), CircleShape)
+                    .clickable(onClick = onPlay)
+                    .testTag("search_top_result_play"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = tokens.text,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Play",
+                    color = tokens.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .tapScale(pressedScale = 0.96f)
+                    .clip(CircleShape)
+                    .background(saveBg)
+                    .border(
+                        width = 1.dp,
+                        color = if (isLiked) accent.copy(alpha = 0.60f) else tokens.text.copy(alpha = 0.18f),
+                        shape = CircleShape,
+                    )
+                    .clickable(onClick = onToggleSave)
+                    .testTag("search_top_result_save"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.PlaylistAddCheck else Icons.Rounded.PlaylistAdd,
+                    contentDescription = null,
+                    tint = if (isLiked) accent else tokens.text,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = if (isLiked) "Saved" else "Save",
+                    color = if (isLiked) accent else tokens.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }

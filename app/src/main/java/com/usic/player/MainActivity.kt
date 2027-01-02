@@ -107,6 +107,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.usic.player.model.AppFont
+import com.usic.player.model.DialTileStyle
 import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.NavTab
 import com.usic.player.model.RailSection
@@ -114,6 +115,7 @@ import com.usic.player.model.ThemeMode
 import com.usic.player.ui.components.AmbientBackdrop
 import com.usic.player.ui.components.AnimatedModalOverlay
 import com.usic.player.ui.components.MiniPlayer
+import com.usic.player.ui.components.NewPlaylistMiniDialog
 import com.usic.player.ui.components.NowPlayingSheet
 import com.usic.player.ui.components.OfflineIndicator
 import com.usic.player.ui.components.TrackArtwork
@@ -217,8 +219,8 @@ private fun UsicApp(
     }
 
     val isDarkTheme = settings.themeMode != ThemeMode.LIGHT
-    val fallbackPalette = remember(uiState.effectiveAccentHex, uiState.currentTrack?.accentSecondary, isDarkTheme, settings.materialYou, settings.ambientFollowsArtwork) {
-        if (settings.ambientFollowsArtwork && uiState.currentTrack != null) {
+    val fallbackPalette = remember(uiState.effectiveAccentHex, uiState.currentTrack?.accentSecondary, isDarkTheme, settings.materialYou) {
+        if (uiState.currentTrack != null) {
             gradientColorsFromHexPair(
                 uiState.currentTrack!!.accent,
                 uiState.currentTrack!!.accentSecondary,
@@ -233,16 +235,11 @@ private fun UsicApp(
     var extractedPalette by remember { mutableStateOf<GradientPalette?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(
-        settings.ambientFollowsArtwork,
         settings.ambientBackground,
         uiState.currentTrack?.artworkUrl,
         fallbackPalette,
         isDarkTheme,
     ) {
-        if (!settings.ambientFollowsArtwork) {
-            extractedPalette = fallbackPalette
-            return@LaunchedEffect
-        }
         if (!settings.ambientBackground) {
             extractedPalette = fallbackPalette
             val artUrl = uiState.currentTrack?.artworkUrl
@@ -403,7 +400,13 @@ private fun UsicApp(
         isDarkTheme,
         settings.appStyle,
         settings.themeMode,
+        settings.dialTileStyle,
     ) {
+        val thumbnailCorner = when (settings.dialTileStyle) {
+            DialTileStyle.NONE -> 0.dp
+            DialTileStyle.EDGE -> 8.dp
+            DialTileStyle.GLASS -> 18.dp
+        }
         UsicTokens(
             accent = accentColor,
             bg = bgColor,
@@ -427,6 +430,7 @@ private fun UsicApp(
             isLight = !isDarkTheme,
             appStyle = settings.appStyle,
             themeMode = settings.themeMode,
+            thumbnailCornerDp = thumbnailCorner,
         )
     }
 
@@ -617,9 +621,9 @@ private fun UsicApp(
                         // Full-bleed liquid dynamic backdrop
                         AmbientBackdrop(
                             enabled = settings.ambientBackground,
-                            artworkUrl = if (settings.ambientFollowsArtwork) uiState.currentTrack?.artworkUrl else null,
+                            artworkUrl = uiState.currentTrack?.artworkUrl,
                             primaryColorHex = uiState.effectiveAccentHex,
-                            secondaryColorHex = if (settings.ambientFollowsArtwork) uiState.currentTrack?.accentSecondary ?: "#6366f1" else "#6366f1",
+                            secondaryColorHex = uiState.currentTrack?.accentSecondary ?: "#6366f1",
                             isDark = isDarkTheme,
                             motion = settings.backgroundMotion,
                             isPlaying = uiState.isPlaying,
@@ -1442,7 +1446,7 @@ private fun UsicApp(
                             val artW = lerpF(safeMiniArtRect.width, safeFullArtRect.width, morphP).coerceAtLeast(1f)
                             val artH = lerpF(safeMiniArtRect.height, safeFullArtRect.height, morphP).coerceAtLeast(1f)
                             val miniArtCornerPx = with(density) {
-                                if (settings.miniPlayerShape == MiniPlayerShape.CIRCULAR) 22.dp.toPx() else 12.dp.toPx()
+                                if (settings.miniPlayerShape == MiniPlayerShape.CIRCULAR) 21.dp.toPx() else 9.dp.toPx()
                             }
                             val fullArtCornerPx = with(density) { 24.dp.toPx() }
                             val artCornerDp = with(density) { lerpF(miniArtCornerPx, fullArtCornerPx, morphP).toDp() }
@@ -1471,6 +1475,7 @@ private fun UsicApp(
                     AnimatedModalOverlay(
                         visible = uiState.effectsOpen,
                         onDismiss = { vm.setEffectsOpen(false) },
+                        scrimAlpha = 0.22f,
                     ) {
                         val isLocked = uiState.currentTrack?.id?.let { uiState.store.trackFx.containsKey(it) } == true
                         AudioEffectsModal(
@@ -1540,48 +1545,22 @@ private fun UsicApp(
                         )
                     }
                     if (showNewPlaylistDialog) {
-                        AlertDialog(
-                            onDismissRequest = { showNewPlaylistDialog = false },
-                            title = { Text("New playlist") },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedTextField(
-                                        value = newPlaylistName,
-                                        onValueChange = { newPlaylistName = it },
-                                        label = { Text("Playlist name") },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("floating_new_playlist_name_input"),
-                                    )
-                                    OutlinedTextField(
-                                        value = newPlaylistDesc,
-                                        onValueChange = { newPlaylistDesc = it },
-                                        label = { Text("Description (optional)") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                        NewPlaylistMiniDialog(
+                            name = newPlaylistName,
+                            onNameChange = { newPlaylistName = it },
+                            description = newPlaylistDesc,
+                            onDescriptionChange = { newPlaylistDesc = it },
+                            accent = accentColor,
+                            nameTestTag = "floating_new_playlist_name_input",
+                            confirmTestTag = "floating_new_playlist_confirm",
+                            onCreate = {
+                                val cleanName = newPlaylistName.trim()
+                                if (cleanName.isNotEmpty()) {
+                                    vm.createPlaylist(cleanName, newPlaylistDesc.trim())
+                                    showNewPlaylistDialog = false
                                 }
                             },
-                            confirmButton = {
-                                TextButton(
-                                    onClick = {
-                                        val cleanName = newPlaylistName.trim()
-                                        if (cleanName.isNotEmpty()) {
-                                            vm.createPlaylist(cleanName, newPlaylistDesc.trim())
-                                            showNewPlaylistDialog = false
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("floating_new_playlist_confirm"),
-                                ) {
-                                    Text("Create", color = accentColor, fontWeight = FontWeight.Bold)
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showNewPlaylistDialog = false }) {
-                                    Text("Cancel")
-                                }
-                            },
+                            onDismiss = { showNewPlaylistDialog = false },
                         )
                     }
                 }

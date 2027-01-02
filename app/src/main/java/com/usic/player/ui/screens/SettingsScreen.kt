@@ -746,17 +746,6 @@ fun SettingsScreen(
                     }
 
                     item {
-                        SettingsToggleRow(
-                            title = "Dynamic artwork colors",
-                            subtitle = "UI colors adapt to the playing song",
-                            checked = settings.ambientFollowsArtwork,
-                            accent = accent,
-                            onCheckedChange = { v -> onUpdateSettings { it.copy(ambientFollowsArtwork = v) } },
-                            testTag = "settings_artwork_colors_toggle",
-                        )
-                    }
-
-                    item {
                         SettingsCycleRow(
                             title = "Background motion",
                             value = settings.backgroundMotion.name.lowercase().replaceFirstChar { it.uppercase() },
@@ -769,23 +758,6 @@ fun SettingsScreen(
                                 onUpdateSettings { it.copy(backgroundMotion = next) }
                             },
                             testTag = "settings_motion",
-                        )
-                    }
-
-                    item {
-                        SettingsCycleRow(
-                            title = "Surface style",
-                            value = settings.appStyle.name.lowercase().replaceFirstChar { it.uppercase() },
-                            accent = accent,
-                            onClick = {
-                                val next = when (settings.appStyle) {
-                                    AppStyle.GLASS -> AppStyle.FROST
-                                    AppStyle.FROST -> AppStyle.SOLID
-                                    AppStyle.SOLID -> AppStyle.GLASS
-                                }
-                                onUpdateSettings { it.copy(appStyle = next, quickTheme = QuickThemeId.CUSTOM) }
-                            },
-                            testTag = "settings_surface_style",
                         )
                     }
 
@@ -856,15 +828,6 @@ fun SettingsScreen(
                             trailing = { Icon(Icons.Rounded.AutoAwesome, null, tint = accent, modifier = Modifier.size(20.dp)) },
                             onClick = onOpenEffects,
                             testTag = "settings_open_fx",
-                        )
-                    }
-                    item {
-                        SettingsActionRow(
-                            title = "Advanced Equalizer",
-                            subtitle = "Dynamic tone pad or 7-band manual EQ",
-                            trailing = { Icon(Icons.Rounded.Equalizer, null, tint = accent, modifier = Modifier.size(20.dp)) },
-                            onClick = onOpenEq,
-                            testTag = "settings_open_eq",
                         )
                     }
                     item {
@@ -965,16 +928,6 @@ fun SettingsScreen(
                                 onUpdateSettings { it.copy(lyricsAlignment = next) }
                             },
                             testTag = "settings_lyrics_alignment",
-                        )
-                    }
-                    item {
-                        SettingsToggleRow(
-                            title = "Keep screen on for lyrics",
-                            subtitle = "Prevent the display from sleeping in lyrics view",
-                            checked = settings.lyricsKeepScreenOn,
-                            accent = accent,
-                            onCheckedChange = { v -> onUpdateSettings { it.copy(lyricsKeepScreenOn = v) } },
-                            testTag = "settings_lyrics_screen_on_toggle",
                         )
                     }
                     item {

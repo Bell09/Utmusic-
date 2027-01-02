@@ -2,6 +2,7 @@ package com.usic.player.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -20,10 +21,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -131,6 +135,7 @@ fun AnimatedModalOverlay(
     visible: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    scrimAlpha: Float = 0.48f,
     content: @Composable () -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onDismiss)
@@ -144,7 +149,7 @@ fun AnimatedModalOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.62f))
+                    .background(Color.Black.copy(alpha = scrimAlpha))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -173,5 +178,37 @@ fun AnimatedModalOverlay(
                 content()
             }
         }
+    }
+}
+
+/** Smooth staggered spring entrance for home headings, icons, and artwork cards. */
+fun Modifier.staggeredEntrance(
+    key: Any?,
+    index: Int = 0,
+    delayStepMs: Long = 38L,
+    offsetYDp: Float = 16f,
+    initialScale: Float = 0.94f,
+): Modifier = composed {
+    val alpha = remember(key) { Animatable(0f) }
+    val shiftY = remember(key) { Animatable(offsetYDp) }
+    val scale = remember(key) { Animatable(initialScale) }
+    LaunchedEffect(key) {
+        val delayMs = (index.coerceIn(0, 8) * delayStepMs)
+        if (delayMs > 0L) delay(delayMs)
+        launch {
+            alpha.animateTo(1f, tween(durationMillis = 280, easing = UtEasing))
+        }
+        launch {
+            shiftY.animateTo(0f, spring(dampingRatio = 0.70f, stiffness = 340f))
+        }
+        launch {
+            scale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 360f))
+        }
+    }
+    graphicsLayer {
+        this.alpha = alpha.value
+        translationY = shiftY.value * density
+        scaleX = scale.value
+        scaleY = scale.value
     }
 }

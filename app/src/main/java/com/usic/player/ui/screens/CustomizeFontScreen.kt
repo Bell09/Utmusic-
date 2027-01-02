@@ -174,13 +174,9 @@ fun CustomizeFontScreen(
         // Exact same ambient backdrop as Home / MainActivity
         AmbientBackdrop(
             enabled = settings.ambientBackground,
-            artworkUrl = if (settings.ambientFollowsArtwork) uiState.currentTrack?.artworkUrl else null,
+            artworkUrl = uiState.currentTrack?.artworkUrl,
             primaryColorHex = uiState.effectiveAccentHex,
-            secondaryColorHex = if (settings.ambientFollowsArtwork) {
-                uiState.currentTrack?.accentSecondary ?: "#6366f1"
-            } else {
-                "#6366f1"
-            },
+            secondaryColorHex = uiState.currentTrack?.accentSecondary ?: "#6366f1",
             isDark = !tokens.isLight,
             motion = settings.backgroundMotion,
         )
@@ -584,7 +580,7 @@ private fun HomePreviewPage(
 
     val tileCorner = when (uiState.store.settings.dialTileStyle) {
         DialTileStyle.EDGE -> 8.dp
-        DialTileStyle.GLASS -> 16.dp
+        DialTileStyle.GLASS -> 18.dp
         DialTileStyle.NONE -> 0.dp
     }
     val isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS

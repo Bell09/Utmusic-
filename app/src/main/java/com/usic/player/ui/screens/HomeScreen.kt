@@ -2,6 +2,8 @@ package com.usic.player.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +63,7 @@ import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtQuickTween
 import com.usic.player.ui.components.YtmShelfSection
 import com.usic.player.ui.components.headingGlowShadow
+import com.usic.player.ui.components.staggeredEntrance
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
@@ -143,11 +147,7 @@ fun HomeScreen(
     val likedSet = remember(uiState.store.likedTrackIds) { uiState.store.likedTrackIds.toSet() }
     val pinnedSet = remember(uiState.store.speedDialIds) { uiState.store.speedDialIds.toSet() }
 
-    val tileCorner = when (uiState.store.settings.dialTileStyle) {
-        DialTileStyle.EDGE -> 12.dp
-        DialTileStyle.GLASS -> 16.dp
-        DialTileStyle.NONE -> 0.dp
-    }
+    val tileCorner = tokens.thumbnailCornerDp
     val isGlass = uiState.store.settings.dialTileStyle == DialTileStyle.GLASS
 
     val sections = remember(
@@ -214,6 +214,7 @@ fun HomeScreen(
                                 textAlign = TextAlign.End,
                                 shadow = headingGlowShadow(accent, isLight = tokens.isLight, blurRadius = 14f, alpha = 0.30f),
                             ),
+                            modifier = Modifier.staggeredEntrance(key = "home_title", index = 0, offsetYDp = 12f, initialScale = 0.92f),
                         )
                     }
 
@@ -223,15 +224,20 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(22.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        items(
+                        itemsIndexed(
                             items = HomeMoodLabels,
-                            key = { "mood_${it.lowercase()}" },
-                        ) { moodLabel ->
+                            key = { _, label -> "mood_${label.lowercase()}" },
+                        ) { idx, moodLabel ->
                             val selected = selectedMood.equals(moodLabel, ignoreCase = true)
                             val textColor by animateColorAsState(
                                 targetValue = if (selected) tokens.textHeading else tokens.textMuted.copy(alpha = 0.78f),
                                 animationSpec = UtColorTween,
                                 label = "mood_text_$moodLabel",
+                            )
+                            val moodScale by animateFloatAsState(
+                                targetValue = if (selected) 1.08f else 0.96f,
+                                animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
+                                label = "mood_scale_$moodLabel",
                             )
                             Text(
                                 text = moodLabel,
@@ -251,6 +257,12 @@ fun HomeScreen(
                                     } else null,
                                 ),
                                 modifier = Modifier
+                                    .staggeredEntrance(key = "mood_enter_$moodLabel", index = idx, delayStepMs = 24L, offsetYDp = 8f)
+                                    .graphicsLayer {
+                                        scaleX = moodScale
+                                        scaleY = moodScale
+                                    }
+                                    .tapScale(pressedScale = 0.90f)
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable { onSelectMood(moodLabel) }
                                     .padding(vertical = 8.dp, horizontal = 2.dp)
@@ -365,7 +377,10 @@ fun HomeScreen(
             if (sections.speedDial.isNotEmpty() || sections.quickPicks.isNotEmpty()) {
                 item(key = "home_speed_dial_and_quick_picks") {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .staggeredEntrance(key = "home_top_group", index = 1),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         if (sections.speedDial.isNotEmpty()) {
@@ -434,6 +449,9 @@ fun HomeScreen(
                         isPlaying = uiState.isPlaying,
                         accent = accent,
                         onPlayTrack = onPlayTrack,
+                        modifier = Modifier
+                            .animateItem()
+                            .staggeredEntrance(key = "home_discover_enter", index = 2),
                     )
                 }
             }
@@ -442,7 +460,10 @@ fun HomeScreen(
             if (hasYtmMoods) {
                 item(key = "home_ytm_moods") {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .staggeredEntrance(key = "home_moods_enter", index = 3),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
@@ -610,6 +631,9 @@ fun HomeScreen(
                     accent = accent,
                     onOpenAlbum = onOpenYtmBrowse,
                     onOpenPlaylist = onOpenPlaylist,
+                    modifier = Modifier
+                        .animateItem()
+                        .staggeredEntrance(key = "home_albums_enter", index = 4),
                 )
             }
         }
@@ -625,6 +649,9 @@ fun HomeScreen(
                     accent = accent,
                     sectionTag = "home_music_videos_section",
                     onPlayTrack = onPlayTrack,
+                    modifier = Modifier
+                        .animateItem()
+                        .staggeredEntrance(key = "home_videos_enter", index = 5),
                 )
             }
         }
@@ -713,6 +740,9 @@ fun HomeScreen(
                     accent = accent,
                     sectionTag = "home_live_performances_section",
                     onPlayTrack = onPlayTrack,
+                    modifier = Modifier
+                        .animateItem()
+                        .staggeredEntrance(key = "home_live_enter", index = 6),
                 )
             }
         }

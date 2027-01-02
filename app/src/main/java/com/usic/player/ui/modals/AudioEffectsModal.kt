@@ -66,12 +66,16 @@ fun AudioEffectsModal(
 ) {
     val tokens = LocalUsicTokens.current
 
+    val glassBg = if (tokens.isLight) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.20f)
+    val glassBorder = if (tokens.isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.20f)
+    val rowBg = if (tokens.isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.07f)
+
     Column(
         modifier = Modifier
             .fillMaxWidth(0.92f)
             .clip(RoundedCornerShape(24.dp))
-                .background(if (tokens.isLight) Color(0xFFF8F8FA) else Color(0xFF14141A))
-                .border(1.dp, tokens.cardBorder, RoundedCornerShape(24.dp))
+                .background(glassBg)
+                .border(1.dp, glassBorder, RoundedCornerShape(24.dp))
                 .verticalScroll(rememberScrollState())
                 .padding(18.dp)
                 .testTag("audio_effects_modal"),
@@ -121,7 +125,8 @@ fun AudioEffectsModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(tokens.cardBg)
+                    .background(rowBg)
+                    .border(0.75.dp, glassBorder.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                     .clickable { onUpdateFx(fx.copy(pitchShift = !fx.pitchShift)) }
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .testTag("fx_pitch_shift_row"),
@@ -198,14 +203,18 @@ fun AudioEffectsModal(
                     onDismiss()
                     onOpenEqualizer()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = tokens.textOnAccent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent.copy(alpha = 0.26f),
+                    contentColor = tokens.text,
+                ),
+                border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("fx_open_eq_button"),
             ) {
-                Icon(Icons.Rounded.Equalizer, null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Equalizer, null, modifier = Modifier.size(18.dp), tint = accent)
                 Spacer(Modifier.width(8.dp))
                 Text("Open Equalizer", fontWeight = FontWeight.Bold)
             }
@@ -252,12 +261,16 @@ private fun FxPillToggle(
 ) {
     val tokens = LocalUsicTokens.current
     val pillBg by animateColorAsState(
-        targetValue = if (active) accent.copy(alpha = 0.2f) else tokens.cardBg,
+        targetValue = if (active) accent.copy(alpha = 0.22f) else {
+            if (tokens.isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.07f)
+        },
         animationSpec = UtColorTween,
         label = "fx_pill_bg",
     )
     val pillBorder by animateColorAsState(
-        targetValue = if (active) accent else tokens.cardBorder,
+        targetValue = if (active) accent else {
+            if (tokens.isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.18f)
+        },
         animationSpec = UtColorTween,
         label = "fx_pill_border",
     )

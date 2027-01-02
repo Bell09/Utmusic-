@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
@@ -126,7 +127,11 @@ data class UsicTokens(
     val isLight: Boolean = false,
     val appStyle: AppStyle = AppStyle.FROST,
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val thumbnailCornerDp: Dp = 8.dp,
 ) {
+    val smallThumbnailCornerDp: Dp
+        get() = (thumbnailCornerDp * 0.75f).coerceAtLeast(0.dp)
+
     val cardBg: Color
         get() = when (appStyle) {
             AppStyle.GLASS -> if (isLight) Color.Black.copy(alpha = 0.045f) else Color.White.copy(alpha = 0.07f)

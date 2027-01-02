@@ -226,7 +226,7 @@ fun TrackRowItem(
             iconSize = 18.dp,
             modifier = Modifier
                 .size(46.dp)
-                .clip(RoundedCornerShape(8.dp)),
+                .clip(RoundedCornerShape(tokens.smallThumbnailCornerDp)),
         )
 
         Column(modifier = Modifier.weight(1f)) {

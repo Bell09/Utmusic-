@@ -735,7 +735,7 @@ fun LibraryScreen(
                                         accentHex = "#38bdf8",
                                         accentSecondaryHex = "#6366f1",
                                         title = album.title,
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(tokens.thumbnailCornerDp)),
                                     )
                                     Text(
                                         text = album.title,
@@ -785,7 +785,7 @@ fun LibraryScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(10.dp)),
+                                            .clip(RoundedCornerShape(tokens.thumbnailCornerDp)),
                                     )
                                     Text(
                                         text = album,

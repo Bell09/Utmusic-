@@ -423,8 +423,8 @@ private fun YtmShelfReleaseCardView(
                     iconSize = 32.dp,
                     modifier = Modifier
                         .size(158.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp)),
+                        .clip(RoundedCornerShape(tokens.thumbnailCornerDp))
+                        .border(0.75.dp, cardBorder, RoundedCornerShape(tokens.thumbnailCornerDp)),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -471,8 +471,8 @@ private fun YtmShelfReleaseCardView(
                     iconSize = 32.dp,
                     modifier = Modifier
                         .size(158.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(0.75.dp, cardBorder, RoundedCornerShape(12.dp)),
+                        .clip(RoundedCornerShape(tokens.thumbnailCornerDp))
+                        .border(0.75.dp, cardBorder, RoundedCornerShape(tokens.thumbnailCornerDp)),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -554,7 +554,7 @@ private fun YtmShelfSongRow(
             iconSize = 20.dp,
             modifier = Modifier
                 .size(50.dp)
-                .clip(RoundedCornerShape(9.dp)),
+                .clip(RoundedCornerShape(tokens.smallThumbnailCornerDp)),
         )
 
         Column(

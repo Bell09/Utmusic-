@@ -248,7 +248,7 @@ data class AppSettingsState(
     val lyricsTextZoom: Float = 1f,
     val lyricsTextSizeSp: Float = 35f,
     val lyricsLineSpacing: Float = 1.8f,
-    val lyricsKeepScreenOn: Boolean = false,
+    val lyricsKeepScreenOn: Boolean = true,
     val lyricsRomanize: Boolean = false,
     val lyricsTranslationLanguage: String = "",
     val lyricsTextPosition: String = "CENTER",

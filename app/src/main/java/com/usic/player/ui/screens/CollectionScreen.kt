@@ -4,11 +4,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -54,7 +58,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -391,14 +397,20 @@ fun CollectionScreen(
                         transitionSpec = {
                             val movingDown = targetState.ordinal > initialState.ordinal
                             val enter = slideInVertically(
-                                initialOffsetY = { h -> if (movingDown) h else -h },
-                                animationSpec = tween(360, easing = FastOutSlowInEasing),
-                            ) + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                                initialOffsetY = { h -> if (movingDown) (h * 0.42f).toInt() else -(h * 0.42f).toInt() },
+                                animationSpec = spring(dampingRatio = 0.62f, stiffness = 340f),
+                            ) + scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = spring(dampingRatio = 0.64f, stiffness = 360f),
+                            ) + fadeIn(tween(220, easing = FastOutSlowInEasing))
                             val exit = slideOutVertically(
-                                targetOffsetY = { h -> if (movingDown) -h else h },
-                                animationSpec = tween(360, easing = FastOutSlowInEasing),
-                            ) + fadeOut(tween(200, easing = FastOutSlowInEasing))
-                            (enter togetherWith exit).using(SizeTransform(clip = true))
+                                targetOffsetY = { h -> if (movingDown) -(h * 0.28f).toInt() else (h * 0.28f).toInt() },
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f),
+                            ) + scaleOut(
+                                targetScale = 0.97f,
+                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                            ) + fadeOut(tween(170, easing = FastOutSlowInEasing))
+                            (enter togetherWith exit).using(SizeTransform(clip = false))
                         },
                         label = "collection_section_slide",
                     ) { section ->
@@ -559,11 +571,30 @@ private fun CollectionVerticalRail(
     accent: Color,
 ) {
     val tokens = LocalUsicTokens.current
+    val railBounceOffset = remember { Animatable(0f) }
+    var lastOrdinal by remember { mutableIntStateOf(selected.ordinal) }
+
+    LaunchedEffect(selected) {
+        val currentOrdinal = selected.ordinal
+        if (currentOrdinal != lastOrdinal) {
+            val dir = if (currentOrdinal > lastOrdinal) 1f else -1f
+            lastOrdinal = currentOrdinal
+            railBounceOffset.snapTo(dir * 10f)
+            railBounceOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.48f, stiffness = 400f),
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .width(38.dp)
             .fillMaxHeight()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 12.dp)
+            .graphicsLayer {
+                translationY = railBounceOffset.value.dp.toPx()
+            },
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -581,8 +612,8 @@ private fun CollectionVerticalRail(
                 label = "collection_rail_color_${sec.name}",
             )
             val activeScale by animateFloatAsState(
-                targetValue = if (active) 1.06f else 0.96f,
-                animationSpec = utSpring(0.72f, 420f),
+                targetValue = if (active) 1.12f else 0.96f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
                 label = "collection_rail_scale_${sec.name}",
             )
             val glow = if (active) {

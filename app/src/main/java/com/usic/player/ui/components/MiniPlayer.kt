@@ -2,6 +2,7 @@ package com.usic.player.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -223,7 +225,18 @@ fun MiniPlayer(
         else lerpColor(glowEnd, Color.White, 0.45f)
     }
 
-    val pillShape = CircleShape
+    val pillCornerDp by animateDpAsState(
+        targetValue = if (shape == MiniPlayerShape.CIRCULAR) 30.dp else 14.dp,
+        animationSpec = utSpring(0.76f, 380f),
+        label = "mini_pill_corner",
+    )
+    val artCornerDp by animateDpAsState(
+        targetValue = if (shape == MiniPlayerShape.CIRCULAR) 21.dp else 9.dp,
+        animationSpec = utSpring(0.76f, 380f),
+        label = "mini_art_corner",
+    )
+    val pillShape = RoundedCornerShape(pillCornerDp)
+    val artShape = RoundedCornerShape(artCornerDp)
     val glassTint = if (tokens.isLight) {
         lerpColor(Color.White, glassBaseTint, 0.16f).copy(alpha = 0.34f)
     } else {
@@ -589,7 +602,7 @@ fun MiniPlayer(
                                     }
                                 }
                                 .graphicsLayer { alpha = artworkAlpha }
-                                .clip(CircleShape),
+                                .clip(artShape),
                         )
 
                         Column(
