@@ -1,5 +1,6 @@
 package com.usic.player.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -559,16 +560,36 @@ fun SettingsScreen(
                         }
                     }
 
+                    if (currentSection == SettingsSection.APPEARANCE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        item {
+                            SettingsToggleRow(
+                                title = "Material You",
+                                subtitle = "Accent follows system wallpaper colors",
+                                checked = settings.materialYou,
+                                accent = accent,
+                                onCheckedChange = { v ->
+                                    onUpdateSettings { it.copy(materialYou = v, quickTheme = QuickThemeId.CUSTOM) }
+                                },
+                                testTag = "settings_material_you_toggle",
+                            )
+                        }
+                    }
+
                     item {
                         SettingsActionRow(
                             title = "Accent color",
-                            subtitle = ACCENT_SWATCHES.find { it.hex.equals(settings.accentColor, true) }?.name ?: settings.accentColor,
+                            subtitle =
+                                if (settings.materialYou && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    "Material You"
+                                } else {
+                                    ACCENT_SWATCHES.find { it.hex.equals(settings.accentColor, true) }?.name ?: settings.accentColor
+                                },
                             trailing = {
                                 Box(
                                     modifier = Modifier
                                         .size(26.dp)
                                         .clip(CircleShape)
-                                        .background(parseHexColor(settings.accentColor))
+                                        .background(parseHexColor(uiState.effectiveAccentHex))
                                         .border(2.dp, Color.White.copy(alpha = 0.5f), CircleShape),
                                 )
                             },
@@ -599,7 +620,7 @@ fun SettingsScreen(
                                                 .background(parseHexColor(sw.hex))
                                                 .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(0.25f), CircleShape)
                                                 .clickable {
-                                                    onUpdateSettings { it.copy(accentColor = sw.hex, quickTheme = QuickThemeId.CUSTOM) }
+                                                    onUpdateSettings { it.copy(accentColor = sw.hex, quickTheme = QuickThemeId.CUSTOM, materialYou = false) }
                                                 }
                                                 .testTag("swatch_${sw.name.lowercase().replace(' ', '_')}"),
                                             contentAlignment = Alignment.Center,

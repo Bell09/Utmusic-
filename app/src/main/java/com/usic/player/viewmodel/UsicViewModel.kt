@@ -5,8 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.webkit.CookieManager
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.metrolist.innertubex.extraction.AudioQuality
@@ -71,6 +76,7 @@ import com.usic.player.model.QuickThemeId
 import com.usic.player.model.RailSection
 import com.usic.player.model.RepeatMode
 import com.usic.player.model.StoredState
+import com.usic.player.model.ThemeMode
 import com.usic.player.model.Track
 import com.usic.player.model.TrackSource
 import com.usic.player.model.applyQuickThemePreset
@@ -101,6 +107,10 @@ data class UsicUiState(
     val user: AuthUser? = AuthUser(uid = "guest-user", displayName = "Listener", isGuest = true),
     val authNotice: String? = null,
     val isOnline: Boolean = true,
+
+    // Material You: wallpaper-derived accents, empty when unavailable (pre-Android 12).
+    val materialYouAccentLight: String = "",
+    val materialYouAccentDark: String = "",
 
     val store: StoredState = StoredState(),
     val feedTracks: List<Track> = emptyList(),
@@ -259,10 +269,18 @@ data class UsicUiState(
         get() = store.localTracks.sumOf { it.sizeBytes }
 
     val effectiveAccentHex: String
-        get() = if (store.settings.ambientFollowsArtwork && currentTrack != null) {
-            currentTrack.accent
-        } else {
-            store.settings.accentColor
+        get() {
+            val appSettings = store.settings
+            if (appSettings.materialYou) {
+                val wallpaperAccent =
+                    if (appSettings.themeMode == ThemeMode.LIGHT) materialYouAccentLight else materialYouAccentDark
+                if (wallpaperAccent.isNotEmpty()) return wallpaperAccent
+            }
+            return if (appSettings.ambientFollowsArtwork && currentTrack != null) {
+                currentTrack.accent
+            } else {
+                appSettings.accentColor
+            }
         }
 }
 
@@ -341,7 +359,27 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
 
+    /** Material You accent seeds taken from the system wallpaper palette; empty before Android 12. */
+    private fun resolveMaterialYouAccents(): Pair<String, String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "" to ""
+        return runCatching {
+            formatHexColor(dynamicLightColorScheme(appContext).primary) to
+                formatHexColor(dynamicDarkColorScheme(appContext).primary)
+        }.getOrDefault("" to "")
+    }
+
+    private fun formatHexColor(color: Color): String = String.format("#%06X", 0xFFFFFF and color.toArgb())
+
+    private fun refreshMaterialYouAccents() {
+        val accents = resolveMaterialYouAccents()
+        val st = _uiState.value
+        if (accents.first != st.materialYouAccentLight || accents.second != st.materialYouAccentDark) {
+            _uiState.update { it.copy(materialYouAccentLight = accents.first, materialYouAccentDark = accents.second) }
+        }
+    }
+
     init {
+        refreshMaterialYouAccents()
         audioEngine.onEnded = {
             val st = _uiState.value
             if (st.sleepTimer.atTrackEnd) {
@@ -775,6 +813,8 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppForeground() {
+        // The wallpaper may have changed while the app was in the background.
+        refreshMaterialYouAccents()
         if (!hasEnteredBackground) return
         hasEnteredBackground = false
         val st = _uiState.value

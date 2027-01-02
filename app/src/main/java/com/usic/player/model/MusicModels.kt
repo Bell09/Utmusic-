@@ -1,5 +1,6 @@
 package com.usic.player.model
 
+import android.os.Build
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -188,6 +189,8 @@ data class AppSettingsState(
     val fontRoundness: Int = 50,
     val fontOpticalSize: Int = 21,
     val accentColor: String = "#fa2d48",
+    // Material You: accent follows the system wallpaper palette, like Metrolist dynamic color.
+    val materialYou: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
     val ambientBackground: Boolean = true,
     val ambientFollowsArtwork: Boolean = true,
     val backgroundMotion: BackgroundMotion = BackgroundMotion.LIQUID,
@@ -355,6 +358,7 @@ fun applyQuickThemePreset(current: AppSettingsState, preset: QuickThemeId): AppS
             quickTheme = QuickThemeId.DEFAULT,
             themeMode = ThemeMode.DARK,
             appStyle = AppStyle.FROST,
+            materialYou = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
             ambientBackground = true,
             ambientFollowsArtwork = true,
             progressBarStyle = ProgressBarStyle.GLOW,
@@ -366,6 +370,7 @@ fun applyQuickThemePreset(current: AppSettingsState, preset: QuickThemeId): AppS
             quickTheme = QuickThemeId.APPLE,
             themeMode = ThemeMode.DARK,
             appStyle = AppStyle.GLASS,
+            materialYou = false,
             ambientBackground = false,
             ambientFollowsArtwork = true,
             progressBarStyle = ProgressBarStyle.PLAIN,
@@ -377,6 +382,7 @@ fun applyQuickThemePreset(current: AppSettingsState, preset: QuickThemeId): AppS
             quickTheme = QuickThemeId.GOOGLE,
             themeMode = ThemeMode.VIBRANT,
             appStyle = AppStyle.SOLID,
+            materialYou = false,
             ambientBackground = false,
             ambientFollowsArtwork = true,
             progressBarStyle = ProgressBarStyle.SQUIGGLE,

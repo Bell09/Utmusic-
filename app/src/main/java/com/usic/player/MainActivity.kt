@@ -217,13 +217,15 @@ private fun UsicApp(
     }
 
     val isDarkTheme = settings.themeMode != ThemeMode.LIGHT
-    val fallbackPalette = remember(uiState.effectiveAccentHex, uiState.currentTrack?.accentSecondary, isDarkTheme) {
+    val fallbackPalette = remember(uiState.effectiveAccentHex, uiState.currentTrack?.accentSecondary, isDarkTheme, settings.materialYou, settings.ambientFollowsArtwork) {
         if (settings.ambientFollowsArtwork && uiState.currentTrack != null) {
             gradientColorsFromHexPair(
                 uiState.currentTrack!!.accent,
                 uiState.currentTrack!!.accentSecondary,
                 isDarkTheme,
             )
+        } else if (settings.materialYou) {
+            gradientColorsFromHexPair(uiState.effectiveAccentHex, null, isDarkTheme)
         } else {
             defaultGradientColors(isDarkTheme)
         }
