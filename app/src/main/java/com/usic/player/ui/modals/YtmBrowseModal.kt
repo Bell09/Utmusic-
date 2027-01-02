@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -42,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.usic.player.data.ytm.YtmBrowseDetail
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ArtworkCard
+import com.usic.player.ui.components.ContainedExpressiveLoadingIndicator
 import com.usic.player.ui.components.TrackRowItem
 import com.usic.player.ui.theme.LocalUsicTokens
 
@@ -98,7 +98,12 @@ fun YtmBrowseModal(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(color = accent)
+                ContainedExpressiveLoadingIndicator(
+                    modifier = Modifier.size(48.dp),
+                    color = accent,
+                    containerColor = Color.White.copy(alpha = 0.10f),
+                    contentDescription = "Loading YouTube Music",
+                )
             }
             return@Column
         }

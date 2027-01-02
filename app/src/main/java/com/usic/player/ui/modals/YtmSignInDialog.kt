@@ -34,10 +34,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.usic.player.data.ytm.YouTubeCookieUtils
+import com.usic.player.ui.components.ContainedExpressiveLoadingIndicator
+import com.usic.player.ui.components.WavyLinearProgressIndicator
 import com.usic.player.ui.theme.LocalUsicTokens
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -308,10 +308,10 @@ fun YtmSignInDialog(
         }
 
         if (isLoadingPage || isVerifying) {
-            LinearProgressIndicator(
+            WavyLinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
                 color = accent,
                 trackColor = Color.White.copy(alpha = 0.12f),
-                modifier = Modifier.fillMaxWidth().height(2.5.dp),
             )
         }
 
@@ -460,7 +460,12 @@ fun YtmSignInDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        CircularProgressIndicator(color = accent)
+                        ContainedExpressiveLoadingIndicator(
+                            modifier = Modifier.size(48.dp),
+                            color = accent,
+                            containerColor = Color.White.copy(alpha = 0.14f),
+                            contentDescription = "Verifying YouTube Music session",
+                        )
                         Text(
                             text = "Verifying YouTube Music session…",
                             color = Color.White,

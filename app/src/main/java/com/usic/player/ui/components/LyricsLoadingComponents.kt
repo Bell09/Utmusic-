@@ -13,8 +13,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,8 +34,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -49,9 +44,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.usic.player.model.LyricsAlignment
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 private val PlaceholderLineWidths =
     listOf(0.72f, 0.54f, 0.86f, 0.62f, 0.78f, 0.46f, 0.68f, 0.58f)
@@ -169,85 +161,6 @@ fun LyricsLoadingPlaceholder(
                             delayMs = index * 90,
                         ),
                 )
-            }
-        }
-    }
-}
-
-/**
- * Self-contained Material 3 Expressive-style wavy loading indicator.
- * [contained] = true draws the wavy blob inside a rounded container (like M3 ContainedLoadingIndicator);
- * false draws only the wavy blob (use for tiny inline spinners).
- */
-@Composable
-fun ExpressiveLoadingIndicator(
-    modifier: Modifier = Modifier,
-    color: Color = Color.White,
-    containerColor: Color = Color.White.copy(alpha = 0.14f),
-    contained: Boolean = true,
-    contentDescription: String = "Loading",
-) {
-    val transition = rememberInfiniteTransition(label = "expressiveLoading")
-    val rotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "expressiveRotation",
-    )
-    val morph by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "expressiveMorph",
-    )
-
-    val containerModifier = modifier
-        .semantics {
-            this.contentDescription = contentDescription
-            liveRegion = LiveRegionMode.Polite
-        }
-        .then(
-            if (contained) {
-                Modifier.background(containerColor, RoundedCornerShape(percent = 50))
-            } else {
-                Modifier
-            },
-        )
-
-    Box(modifier = containerModifier, contentAlignment = Alignment.Center) {
-        val blobPath = remember { Path() }
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize(if (contained) 0.58f else 1f),
-        ) {
-            val minDim = size.minDimension
-            if (minDim <= 0f) return@Canvas
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            val baseRadius = minDim * (0.37f + 0.03f * morph)
-            val waveAmp = minDim * (0.09f + 0.055f * morph)
-            val lobes = 7
-            val steps = 72
-            val rotRad = rotation * (PI / 180.0)
-
-            blobPath.reset()
-            for (i in 0 until steps) {
-                val angle = (2.0 * PI * i) / steps
-                val r = baseRadius + waveAmp * sin(lobes * angle + morph * PI * 0.5).toFloat()
-                val x = (r * cos(angle + rotRad)).toFloat()
-                val y = (r * sin(angle + rotRad)).toFloat()
-                if (i == 0) blobPath.moveTo(x, y) else blobPath.lineTo(x, y)
-            }
-            blobPath.close()
-
-            translate(left = cx, top = cy) {
-                drawPath(path = blobPath, color = color)
             }
         }
     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -26,12 +27,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +53,8 @@ import com.usic.player.model.DialTileStyle
 import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.ApiWarningBanner
+import com.usic.player.ui.components.ContainedExpressiveLoadingIndicator
+import com.usic.player.ui.components.ExpressiveRefreshIndicator
 import com.usic.player.ui.components.HomeLoadingSkeleton
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtQuickTween
@@ -166,7 +167,7 @@ fun HomeScreen(
         onRefresh = onRefreshHome,
         state = pullState,
         indicator = {
-            PullToRefreshDefaults.Indicator(
+            ExpressiveRefreshIndicator(
                 state = pullState,
                 isRefreshing = uiState.isHomeRefreshing,
                 containerColor = if (tokens.isLight) Color.White else Color(0xFF1C1E26),
@@ -541,7 +542,12 @@ fun HomeScreen(
                                 .height(80.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(color = accent)
+                            ContainedExpressiveLoadingIndicator(
+                                modifier = Modifier.size(48.dp),
+                                color = accent,
+                                containerColor = accent.copy(alpha = 0.16f),
+                                contentDescription = "Loading mood",
+                            )
                         }
                     }
                 } else if (!uiState.ytmMoodError.isNullOrBlank()) {

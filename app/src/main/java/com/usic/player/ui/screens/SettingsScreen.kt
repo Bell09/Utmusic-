@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -111,6 +110,7 @@ import com.usic.player.model.MiniPlayerShape
 import com.usic.player.model.QuickThemeId
 import com.usic.player.model.ThemeMode
 import com.usic.player.model.formatBytes
+import com.usic.player.ui.components.ExpressiveLoadingIndicator
 import com.usic.player.ui.components.UtColorTween
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.UtQuickTween
@@ -362,7 +362,12 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.padding(vertical = 8.dp),
                                     ) {
-                                        CircularProgressIndicator(color = accent, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        ExpressiveLoadingIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = accent,
+                                            contained = false,
+                                            contentDescription = "Checking YouTube Music session",
+                                        )
                                         Text("Checking YouTube Music session…", color = tokens.textMuted, fontSize = 13.sp)
                                     }
                                 }
@@ -1167,10 +1172,11 @@ fun SettingsScreen(
                             },
                             trailing = {
                                 if (uiState.updateChecking) {
-                                    CircularProgressIndicator(
-                                        color = accent,
-                                        strokeWidth = 2.dp,
+                                    ExpressiveLoadingIndicator(
                                         modifier = Modifier.size(18.dp),
+                                        color = accent,
+                                        contained = false,
+                                        contentDescription = "Checking for updates",
                                     )
                                 } else {
                                     Icon(Icons.Rounded.Refresh, null, tint = accent, modifier = Modifier.size(20.dp))

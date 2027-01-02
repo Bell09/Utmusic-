@@ -49,7 +49,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -94,6 +93,8 @@ import com.usic.player.model.Playlist
 import com.usic.player.model.Track
 import com.usic.player.ui.components.AmbientBackdrop
 import com.usic.player.ui.components.ArtworkCard
+import com.usic.player.ui.components.ContainedExpressiveLoadingIndicator
+import com.usic.player.ui.components.ExpressiveLoadingIndicator
 import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.TrackMetaLine
 import com.usic.player.ui.components.TrackOverflowMenuButton
@@ -406,7 +407,12 @@ fun CollectionScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator(color = accent)
+                                ContainedExpressiveLoadingIndicator(
+                                    modifier = Modifier.size(48.dp),
+                                    color = accent,
+                                    containerColor = accent.copy(alpha = 0.16f),
+                                    contentDescription = "Loading collection",
+                                )
                             }
                         } else if (!errorMessage.isNullOrBlank() && tracks.isEmpty()) {
                             Box(
@@ -527,10 +533,11 @@ fun CollectionScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 if (radioLoading) {
-                    CircularProgressIndicator(
-                        color = tokens.textHeading,
-                        strokeWidth = 2.dp,
+                    ExpressiveLoadingIndicator(
                         modifier = Modifier.size(22.dp),
+                        color = tokens.textHeading,
+                        contained = false,
+                        contentDescription = "Starting radio",
                     )
                 } else {
                     Icon(
@@ -700,10 +707,11 @@ private fun CollectionOverviewContent(
                         modifier = Modifier.fillMaxSize(),
                     )
                     if (isLoading && artworkUrl.isNullOrBlank()) {
-                        CircularProgressIndicator(
-                            color = accent,
-                            strokeWidth = 2.dp,
+                        ExpressiveLoadingIndicator(
                             modifier = Modifier.size(28.dp),
+                            color = accent,
+                            contained = false,
+                            contentDescription = "Loading artwork",
                         )
                     }
                 }
@@ -835,7 +843,12 @@ private fun CollectionOverviewContent(
                         .height(90.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    ContainedExpressiveLoadingIndicator(
+                        modifier = Modifier.size(48.dp),
+                        color = accent,
+                        containerColor = accent.copy(alpha = 0.16f),
+                        contentDescription = "Loading tracks",
+                    )
                 }
             }
         } else if (tracks.isEmpty()) {
