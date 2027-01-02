@@ -121,6 +121,8 @@ fun HomeScreen(
     onSelectYtmMood: (YtmMoodCategory) -> Unit = {},
     onClearYtmMood: () -> Unit = {},
     refreshIndicatorColor: Color = accent,
+    refreshWaveColors: List<Color> = emptyList(),
+    isDarkSurface: Boolean = !LocalUsicTokens.current.isLight,
 ) {
     val tokens = LocalUsicTokens.current
     val listState = rememberLazyListState()
@@ -173,6 +175,9 @@ fun HomeScreen(
                 isRefreshing = uiState.isHomeRefreshing,
                 containerColor = Color.Transparent,
                 color = refreshIndicatorColor,
+                glowColors = refreshWaveColors,
+                glowEnabled = refreshWaveColors.size >= 2,
+                isDarkSurface = isDarkSurface,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         },

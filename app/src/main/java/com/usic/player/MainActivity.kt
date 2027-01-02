@@ -279,19 +279,37 @@ private fun UsicApp(
         animationSpec = androidx.compose.animation.core.tween(550),
         label = "dyn_accent",
     )
-    val targetProgressBarColor = remember(activePalette, isDarkTheme) {
+    val targetWavePalette = remember(activePalette, isDarkTheme) {
         resolveExpressiveWaveBarColors(
             primaryColor = activePalette.primary,
             secondaryColor = activePalette.secondary,
             highlightColor = activePalette.highlight,
             isDarkSurface = isDarkTheme,
-        ).indicator
+        )
     }
     val progressBarColor by androidx.compose.animation.animateColorAsState(
-        targetValue = targetProgressBarColor,
+        targetValue = targetWavePalette.indicator,
         animationSpec = androidx.compose.animation.core.tween(420),
         label = "dyn_progress_indicator",
     )
+    val waveStartColor by androidx.compose.animation.animateColorAsState(
+        targetValue = targetWavePalette.start,
+        animationSpec = androidx.compose.animation.core.tween(420),
+        label = "dyn_wave_start",
+    )
+    val waveMidColor by androidx.compose.animation.animateColorAsState(
+        targetValue = targetWavePalette.mid,
+        animationSpec = androidx.compose.animation.core.tween(420),
+        label = "dyn_wave_mid",
+    )
+    val waveTipColor by androidx.compose.animation.animateColorAsState(
+        targetValue = targetWavePalette.tip,
+        animationSpec = androidx.compose.animation.core.tween(420),
+        label = "dyn_wave_tip",
+    )
+    val progressWaveColors = remember(waveStartColor, waveMidColor, waveTipColor) {
+        listOf(waveStartColor, waveMidColor, waveTipColor)
+    }
     val dynText by androidx.compose.animation.animateColorAsState(
         targetValue = textPalette.text,
         animationSpec = androidx.compose.animation.core.tween(550),
@@ -618,6 +636,8 @@ private fun UsicApp(
                                         onSelectYtmMood = vm::selectYtmMood,
                                         onClearYtmMood = vm::clearYtmMood,
                                         refreshIndicatorColor = progressBarColor,
+                                        refreshWaveColors = progressWaveColors,
+                                        isDarkSurface = isDarkTheme,
                                     )
 
                                     NavTab.LIBRARY -> LibraryScreen(

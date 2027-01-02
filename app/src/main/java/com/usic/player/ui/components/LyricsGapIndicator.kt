@@ -106,6 +106,9 @@ internal fun LyricsGapIndicator(
     color: Color,
     modifier: Modifier = Modifier,
     trackColor: Color = color.copy(alpha = 0.30f),
+    waveColors: List<Color> = emptyList(),
+    glowEnabled: Boolean = waveColors.size >= 2,
+    isDarkSurface: Boolean = true,
     reducedMotion: Boolean = rememberLyricsReducedMotion(),
     animateClose: Boolean = true,
     onLayoutShift: (Float) -> Unit = {},
@@ -226,6 +229,9 @@ internal fun LyricsGapIndicator(
                     },
                 color = color,
                 trackColor = trackColor,
+                waveColors = waveColors,
+                glowEnabled = glowEnabled,
+                isDarkSurface = isDarkSurface,
             )
         }
     }

@@ -462,6 +462,9 @@ fun NowPlayingSheet(
             isDarkSurface = isDark,
         )
     }
+    val waveBarGradientColors = remember(waveBarPalette) {
+        listOf(waveBarPalette.start, waveBarPalette.mid, waveBarPalette.tip)
+    }
     val waveTrackColor = remember(primaryColor) {
         lerp(primaryColor, Color.White, 0.34f).copy(alpha = 0.24f)
     }
@@ -965,6 +968,8 @@ fun NowPlayingSheet(
                                             onRefreshLyrics = onRefreshLyrics,
                                             progressColor = progressCircleColor,
                                             progressTrackColor = progressCircleTrackColor,
+                                            progressWaveColors = waveBarGradientColors,
+                                            isDarkSurface = isDark,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(top = 2.dp, bottom = 4.dp),
@@ -1324,6 +1329,8 @@ fun NowPlayingSheet(
                                             showBackgroundLines = settings.lyricsShowBackgroundLines,
                                             progressColor = progressCircleColor,
                                             progressTrackColor = progressCircleTrackColor,
+                                            progressWaveColors = waveBarGradientColors,
+                                            isDarkSurface = isDark,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(Color.Transparent)
@@ -1757,6 +1764,8 @@ fun NowPlayingSheet(
                             },
                             progressColor = progressCircleColor,
                             progressTrackColor = progressCircleTrackColor,
+                            progressWaveColors = waveBarGradientColors,
+                            isDarkSurface = isDark,
                             onSaveLyrics = null,
                         )
                     }
@@ -2101,6 +2110,8 @@ private fun LyricsPane(
     onSelectTranslationLanguage: (String) -> Unit = {},
     progressColor: Color = accent,
     progressTrackColor: Color = progressColor.copy(alpha = 0.30f),
+    progressWaveColors: List<Color> = emptyList(),
+    isDarkSurface: Boolean = true,
     onSaveLyrics: ((List<LyricLine>) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
@@ -2532,6 +2543,9 @@ private fun LyricsPane(
                                     isPlaying = isPlaying,
                                     color = progressColor,
                                     trackColor = progressTrackColor,
+                                    waveColors = progressWaveColors,
+                                    glowEnabled = progressWaveColors.size >= 2,
+                                    isDarkSurface = isDarkSurface,
                                     reducedMotion = reducedMotion,
                                     animateClose = !selection.isActive,
                                     modifier = Modifier.fillMaxWidth(),
@@ -2676,6 +2690,9 @@ private fun LyricsPane(
                                                 isPlaying = isPlaying,
                                                 color = progressColor,
                                                 trackColor = progressTrackColor,
+                                                waveColors = progressWaveColors,
+                                                glowEnabled = progressWaveColors.size >= 2,
+                                                isDarkSurface = isDarkSurface,
                                                 reducedMotion = reducedMotion,
                                                 animateClose = !selection.isActive,
                                                 modifier = Modifier.fillMaxWidth(),
@@ -2782,6 +2799,8 @@ private fun InlinePopUpLyricBar(
     showBackgroundLines: Boolean = false,
     progressColor: Color = accent,
     progressTrackColor: Color = progressColor.copy(alpha = 0.30f),
+    progressWaveColors: List<Color> = emptyList(),
+    isDarkSurface: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberLyricsReducedMotion()
@@ -2894,6 +2913,9 @@ private fun InlinePopUpLyricBar(
                                 isPlaying = isPlaying,
                                 color = progressColor,
                                 trackColor = progressTrackColor,
+                                waveColors = progressWaveColors,
+                                glowEnabled = progressWaveColors.size >= 2,
+                                isDarkSurface = isDarkSurface,
                                 reducedMotion = reducedMotion,
                                 ringSize = 22.dp,
                                 containerHeight = 26.dp,

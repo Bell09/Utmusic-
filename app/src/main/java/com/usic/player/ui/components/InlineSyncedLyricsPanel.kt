@@ -129,6 +129,8 @@ fun InlineSyncedLyricsPanel(
     onRefreshLyrics: (() -> Unit)? = null,
     progressColor: Color = accent,
     progressTrackColor: Color = progressColor.copy(alpha = 0.30f),
+    progressWaveColors: List<Color> = emptyList(),
+    isDarkSurface: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val safeDurMs = durationMs.coerceAtLeast(1L)
@@ -622,6 +624,9 @@ fun InlineSyncedLyricsPanel(
                                     isPlaying = isPlaying,
                                     color = progressColor,
                                     trackColor = progressTrackColor,
+                                    waveColors = progressWaveColors,
+                                    glowEnabled = progressWaveColors.size >= 2,
+                                    isDarkSurface = isDarkSurface,
                                     reducedMotion = reducedMotion,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -763,6 +768,9 @@ fun InlineSyncedLyricsPanel(
                                                 isPlaying = isPlaying,
                                                 color = progressColor,
                                                 trackColor = progressTrackColor,
+                                                waveColors = progressWaveColors,
+                                                glowEnabled = progressWaveColors.size >= 2,
+                                                isDarkSurface = isDarkSurface,
                                                 reducedMotion = reducedMotion,
                                                 modifier = Modifier.fillMaxWidth(),
                                             )
