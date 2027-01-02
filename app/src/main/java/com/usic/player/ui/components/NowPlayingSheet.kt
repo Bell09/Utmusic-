@@ -142,6 +142,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -379,6 +380,10 @@ fun NowPlayingSheet(
     val activeLyricIndex = remember(uiState.lyrics, syncedPosMs, isTrackLoadingAtStart) {
         if (uiState.lyrics.isEmpty() || isTrackLoadingAtStart) -1
         else uiState.lyrics.indexOfLast { syncedPosMs >= it.startMs }
+    }
+    val activeLyricIndices = remember(uiState.lyrics, activeLyricIndex, syncedPosMs, isTrackLoadingAtStart) {
+        if (isTrackLoadingAtStart) emptyList()
+        else lyricActiveGroupIndices(uiState.lyrics, activeLyricIndex, syncedPosMs)
     }
 
     val artScale by animateFloatAsState(
@@ -950,6 +955,7 @@ fun NowPlayingSheet(
                                             lyrics = uiState.lyrics,
                                             loading = uiState.loadingLyrics,
                                             activeIndex = activeLyricIndex,
+                                            activeIndices = activeLyricIndices,
                                             syncedPosMs = syncedPosMs,
                                             isPlaying = uiState.isPlaying,
                                             durationMs = durMs,
@@ -1705,6 +1711,7 @@ fun NowPlayingSheet(
                             lyrics = uiState.lyrics,
                             loading = uiState.loadingLyrics,
                             activeIndex = activeLyricIndex,
+                            activeIndices = activeLyricIndices,
                             syncedPosMs = syncedPosMs,
                             isPlaying = uiState.isPlaying,
                             durationMs = durMs,
@@ -1717,7 +1724,6 @@ fun NowPlayingSheet(
                             translating = uiState.lyricsTranslating,
                             textSize = settings.lyricsTextSize,
                             alignment = settings.lyricsAlignment,
-                            autoScrollDefault = settings.lyricsAutoScroll,
                             provider = uiState.lyricsProvider,
                             wordSynced = uiState.lyricsWordSynced,
                             onRefreshLyrics = onRefreshLyrics,
@@ -2083,6 +2089,7 @@ private fun LyricsPane(
     textSize: LyricsTextSize = LyricsTextSize.MEDIUM,
     alignment: LyricsAlignment = LyricsAlignment.CENTER,
     autoScrollDefault: Boolean = true,
+    activeIndices: List<Int> = emptyList(),
     provider: String? = null,
     wordSynced: Boolean = false,
     onRefreshLyrics: (() -> Unit)? = null,
@@ -2130,6 +2137,13 @@ private fun LyricsPane(
     val clampedLineSpacing = lineSpacing.coerceIn(1.0f, 1.8f)
     val activeGap = remember(lyrics, activeIndex) { lyricGapForActiveLine(lyrics, activeIndex) }
     val activeGapVisible = activeGap != null && syncedPosMs in activeGap.gapStartMs..activeGap.gapEndMs
+    val activeIndicesSet = remember(activeIndices, activeIndex, lyrics.size) {
+        when {
+            activeIndices.isNotEmpty() -> activeIndices.toSet()
+            activeIndex in lyrics.indices -> setOf(activeIndex)
+            else -> emptySet()
+        }
+    }
 
     val targetActiveFont = baseTextSizeSp
     val targetInactiveFont = baseTextSizeSp * 0.8f
@@ -2168,17 +2182,6 @@ private fun LyricsPane(
             autoScroll = false
         }
     }
-
-    LyricsAutoScrollEffect(
-        listState = listState,
-        lyrics = lyrics,
-        activeIndex = activeIndex,
-        positionMs = syncedPosMs,
-        enabled = autoScroll && !loading,
-        shifter = scrollShifter,
-        reducedMotion = reducedMotion,
-        anchorFraction = lyricsTextPositionAnchor(textPosition),
-    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -2450,13 +2453,11 @@ private fun LyricsPane(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                 )
                 LyricsLayoutControls(
-                    textPosition = textPosition,
                     clickToSeek = clickToSeek,
                     progressiveBlur = progressiveBlur,
                     showTranslations = showTranslations,
                     showBackgroundLines = backgroundLines,
                     accent = accent,
-                    onSelectTextPosition = onSetTextPosition,
                     onToggleClickToSeek = onSetClickToSeek,
                     onToggleProgressiveBlur = onSetProgressiveBlur,
                     onToggleShowTranslations = onSetShowTranslations,
@@ -2499,6 +2500,41 @@ private fun LyricsPane(
                     }
                 }
                 else -> {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds(),
+                    ) {
+                    val density = LocalDensity.current
+                    val viewportHeight = maxHeight
+                    val viewportHeightPx = with(density) { viewportHeight.toPx() }
+                    val anchorFraction = lyricsTextPositionAnchor(textPosition)
+                    val keepAliveZone = lyricsKeepAliveZoneDp(viewportHeight, baseTextSizeSp)
+                    val keepAlivePx = with(density) { keepAliveZone.roundToPx() }
+                    val gapInsetPx = if (lyricGapRingExpanded(activeGap, syncedPosMs)) {
+                        with(density) { LyricsGapIndicatorHeight.roundToPx().toFloat() }
+                    } else {
+                        0f
+                    }
+                    val contentTopPadding = viewportHeight * anchorFraction + keepAliveZone
+                    val contentBottomPadding = viewportHeight * (1f - anchorFraction) + keepAliveZone
+
+                    LyricsAutoScrollEffect(
+                        listState = listState,
+                        lyrics = lyrics,
+                        activeIndex = activeIndex,
+                        positionMs = syncedPosMs,
+                        enabled = autoScroll && !loading,
+                        shifter = scrollShifter,
+                        reducedMotion = reducedMotion,
+                        anchorFraction = anchorFraction,
+                        activeIndices = activeIndices,
+                        viewportHeightPx = viewportHeightPx,
+                        keepAlivePx = keepAlivePx.toFloat(),
+                        gapInsetPx = gapInsetPx,
+                        itemSpacingPx = with(density) { LYRICS_ITEM_SPACING.toPx() },
+                    )
+
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -2530,9 +2566,15 @@ private fun LyricsPane(
                                     ),
                                     blendMode = BlendMode.DstIn,
                                 )
-                            },
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                            }
+                            .lyricsKeepAliveViewport(keepAlivePx),
+                        contentPadding = PaddingValues(
+                            start = 24.dp,
+                            end = 24.dp,
+                            top = contentTopPadding,
+                            bottom = contentBottomPadding,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(LYRICS_ITEM_SPACING),
                     ) {
                         if (activeIndex < 0 && activeGap != null) {
                             item(key = "lyr_intro_dots") {
@@ -2557,8 +2599,10 @@ private fun LyricsPane(
                             key = { idx, l -> "lyr_${idx}_${l.startMs}" },
                             contentType = { _, _ -> "lyric_line" },
                         ) { idx, line ->
-                            val isActive = idx == activeIndex
-                            val dist = if (activeIndex >= 0) abs(idx - activeIndex) else 1
+                            val isActive = idx in activeIndicesSet
+                            val dist = if (activeIndicesSet.isNotEmpty()) {
+                                activeIndicesSet.minOf { abs(idx - it) }
+                            } else 1
                             val translated = if (showTranslations) {
                                 translations.getOrNull(idx)?.trim()
                                     ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
@@ -2682,7 +2726,7 @@ private fun LyricsPane(
                                                     .lyricsTranslatingShimmer(active = translating),
                                             )
                                         }
-                                        if (isActive && activeGap != null) {
+                                        if (idx == activeIndex && activeGap != null) {
                                             LyricsGapIndicator(
                                                 gap = activeGap,
                                                 currentPositionMs = { syncedPosMs },
@@ -2702,6 +2746,7 @@ private fun LyricsPane(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

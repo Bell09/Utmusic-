@@ -45,7 +45,7 @@ private const val GAP_SHOW_DELAY_MS = 300L
 private const val GAP_FADE_MS = 200
 private const val GAP_HIDE_FADE_DELAY_MS = 500L
 private const val GAP_ENDED_MS = 800
-private const val GAP_CLOSE_MS = 850L
+internal const val LYRICS_GAP_CLOSE_MS = 850L
 private const val PROGRESS_SEMANTICS_STEPS = 100
 
 internal val LyricsGapIndicatorHeight = 72.dp
@@ -92,6 +92,12 @@ internal fun lyricIntroGap(lyrics: List<LyricLine>): LyricGap? {
 
 internal fun lyricGapForActiveLine(lyrics: List<LyricLine>, activeIndex: Int): LyricGap? =
     if (activeIndex < 0) lyricIntroGap(lyrics) else lyricGapAfterLine(lyrics, activeIndex)
+
+/** True while the gap ring's layout height is expanded, including its close animation. */
+internal fun lyricGapRingExpanded(gap: LyricGap?, positionMs: Long): Boolean =
+    gap != null &&
+        positionMs >= gap.gapStartMs &&
+        positionMs <= gap.gapEndMs + LYRICS_GAP_CLOSE_MS
 
 /**
  * Circular wavy determinate ring shown between lyric lines during long instrumental breaks.
@@ -153,7 +159,7 @@ internal fun LyricsGapIndicator(
                     )
                 }
             }
-            delay(GAP_CLOSE_MS - GAP_ENDED_MS)
+            delay(LYRICS_GAP_CLOSE_MS - GAP_ENDED_MS)
             open = false
         } else {
             animAlpha.snapTo(0f)

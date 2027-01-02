@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -73,6 +74,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -131,11 +133,12 @@ fun InlineSyncedLyricsPanel(
     progressTrackColor: Color = progressColor.copy(alpha = 0.30f),
     progressWaveColors: List<Color> = emptyList(),
     isDarkSurface: Boolean = true,
+    activeIndices: List<Int> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val safeDurMs = durationMs.coerceAtLeast(1L)
     var showDisplayControls by remember { mutableStateOf(false) }
-    var autoScroll by remember(settings.lyricsAutoScroll) { mutableStateOf(settings.lyricsAutoScroll) }
+    var autoScroll by remember { mutableStateOf(true) }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -160,17 +163,13 @@ fun InlineSyncedLyricsPanel(
     val activeGap = remember(lyrics, activeIndex) { lyricGapForActiveLine(lyrics, activeIndex) }
     val introGap = remember(lyrics) { lyricIntroGap(lyrics) }
     val activeGapVisible = activeGap != null && syncedPosMs in activeGap.gapStartMs..activeGap.gapEndMs
-
-    LyricsAutoScrollEffect(
-        listState = listState,
-        lyrics = lyrics,
-        activeIndex = activeIndex,
-        positionMs = syncedPosMs,
-        enabled = autoScroll && !loading,
-        shifter = scrollShifter,
-        reducedMotion = reducedMotion,
-        anchorFraction = lyricsTextPositionAnchor(settings.lyricsTextPosition),
-    )
+    val activeIndicesSet = remember(activeIndices, activeIndex, lyrics.size) {
+        when {
+            activeIndices.isNotEmpty() -> activeIndices.toSet()
+            activeIndex in lyrics.indices -> setOf(activeIndex)
+            else -> emptySet()
+        }
+    }
 
     val alignment = settings.lyricsAlignment
 
@@ -443,13 +442,11 @@ fun InlineSyncedLyricsPanel(
                 )
 
                 LyricsLayoutControls(
-                    textPosition = settings.lyricsTextPosition,
                     clickToSeek = settings.lyricsClickToSeek,
                     progressiveBlur = settings.lyricsProgressiveBlur,
                     showTranslations = settings.lyricsShowTranslations,
                     showBackgroundLines = settings.lyricsShowBackgroundLines,
                     accent = accent,
-                    onSelectTextPosition = { v -> onUpdateSettings { it.copy(lyricsTextPosition = v) } },
                     onToggleClickToSeek = { v -> onUpdateSettings { it.copy(lyricsClickToSeek = v) } },
                     onToggleProgressiveBlur = { v -> onUpdateSettings { it.copy(lyricsProgressiveBlur = v) } },
                     onToggleShowTranslations = { v -> onUpdateSettings { it.copy(lyricsShowTranslations = v) } },
@@ -469,7 +466,6 @@ fun InlineSyncedLyricsPanel(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -496,55 +492,47 @@ fun InlineSyncedLyricsPanel(
                             Text("+0.2s", color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp)
                         }
                     }
-
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable {
-                                val next = !autoScroll
-                                autoScroll = next
-                                onUpdateSettings { it.copy(lyricsAutoScroll = next) }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (autoScroll) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
-                                .border(
-                                    1.dp,
-                                    if (autoScroll) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.18f),
-                                    CircleShape,
-                                )
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = "Auto-scroll",
-                                tint = if (autoScroll) Color.White else Color.White.copy(alpha = 0.65f),
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = "Auto",
-                                color = if (autoScroll) Color.White else Color.White.copy(alpha = 0.65f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
                 }
             }
         }
 
         // Scrollable word-synced lyrics viewport with vertical edge fade mask
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .clipToBounds(),
         ) {
+            val density = LocalDensity.current
+            val viewportHeight = maxHeight
+            val viewportHeightPx = with(density) { viewportHeight.toPx() }
+            val anchorFraction = lyricsTextPositionAnchor(settings.lyricsTextPosition)
+            val keepAliveZone = lyricsKeepAliveZoneDp(viewportHeight, baseTextSizeSp)
+            val keepAlivePx = with(density) { keepAliveZone.roundToPx() }
+            val gapInsetPx = if (lyricGapRingExpanded(activeGap, syncedPosMs)) {
+                with(density) { LyricsGapIndicatorHeight.roundToPx().toFloat() }
+            } else {
+                0f
+            }
+            val contentTopPadding = viewportHeight * anchorFraction + keepAliveZone
+            val contentBottomPadding = viewportHeight * (1f - anchorFraction) + keepAliveZone
+
+            LyricsAutoScrollEffect(
+                listState = listState,
+                lyrics = lyrics,
+                activeIndex = activeIndex,
+                positionMs = syncedPosMs,
+                enabled = autoScroll && !loading,
+                shifter = scrollShifter,
+                reducedMotion = reducedMotion,
+                anchorFraction = anchorFraction,
+                activeIndices = activeIndices,
+                viewportHeightPx = viewportHeightPx,
+                keepAlivePx = keepAlivePx.toFloat(),
+                gapInsetPx = gapInsetPx,
+                itemSpacingPx = with(density) { LYRICS_ITEM_SPACING.toPx() },
+            )
+
             when {
                 loading && lyrics.isEmpty() -> {
                     LyricsLoadingPlaceholder(
@@ -611,9 +599,15 @@ fun InlineSyncedLyricsPanel(
                                     ),
                                     blendMode = BlendMode.DstIn,
                                 )
-                            },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 56.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                            }
+                            .lyricsKeepAliveViewport(keepAlivePx),
+                        contentPadding = PaddingValues(
+                            start = 10.dp,
+                            end = 10.dp,
+                            top = contentTopPadding,
+                            bottom = contentBottomPadding,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(LYRICS_ITEM_SPACING),
                     ) {
                         if (activeIndex < 0 && introGap != null) {
                             item(key = "il_intro_dots") {
@@ -638,8 +632,10 @@ fun InlineSyncedLyricsPanel(
                             key = { idx, l -> "il_lyr_${idx}_${l.startMs}" },
                             contentType = { _, _ -> "il_lyric_line" },
                         ) { idx, line ->
-                            val isActive = idx == activeIndex
-                            val dist = if (activeIndex >= 0) abs(idx - activeIndex) else idx + 1
+                            val isActive = idx in activeIndicesSet
+                            val dist = if (activeIndicesSet.isNotEmpty()) {
+                                activeIndicesSet.minOf { abs(idx - it) }
+                            } else idx + 1
                             val translated = if (settings.lyricsShowTranslations) {
                                 translations.getOrNull(idx)?.trim()
                                     ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) }
@@ -760,7 +756,7 @@ fun InlineSyncedLyricsPanel(
                                                     .lyricsTranslatingShimmer(active = translating),
                                             )
                                         }
-                                        if (isActive && activeGap != null) {
+                                        if (idx == activeIndex && activeGap != null) {
                                             LyricsGapIndicator(
                                                 gap = activeGap,
                                                 currentPositionMs = { syncedPosMs },

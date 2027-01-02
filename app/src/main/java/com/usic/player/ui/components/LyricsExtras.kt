@@ -68,12 +68,8 @@ const val LYRICS_TEXT_POSITION_TOP = "TOP"
 const val LYRICS_TEXT_POSITION_CENTER = "CENTER"
 const val LYRICS_TEXT_POSITION_BOTTOM = "BOTTOM"
 
-fun lyricsTextPositionAnchor(position: String): Float =
-    when (position.uppercase()) {
-        LYRICS_TEXT_POSITION_TOP -> 0.16f
-        LYRICS_TEXT_POSITION_BOTTOM -> 0.56f
-        else -> LYRICS_SCROLL_ANCHOR
-    }
+/** Metrolist auto-positions the active lyric line at the viewport center. */
+fun lyricsTextPositionAnchor(position: String): Float = LYRICS_SCROLL_ANCHOR
 
 /**
  * Display-rate interpolated playback clock anchored to ExoPlayer's position for smooth
@@ -475,13 +471,11 @@ fun LyricsTranslationControl(
 
 @Composable
 fun LyricsLayoutControls(
-    textPosition: String,
     clickToSeek: Boolean,
     progressiveBlur: Boolean,
     showTranslations: Boolean,
     showBackgroundLines: Boolean,
     accent: Color,
-    onSelectTextPosition: (String) -> Unit,
     onToggleClickToSeek: (Boolean) -> Unit,
     onToggleProgressiveBlur: (Boolean) -> Unit,
     onToggleShowTranslations: (Boolean) -> Unit,
@@ -489,25 +483,6 @@ fun LyricsLayoutControls(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Position", color = Color.White.copy(alpha = 0.68f), fontSize = 11.5.sp)
-            listOf(
-                LYRICS_TEXT_POSITION_TOP to "Top",
-                LYRICS_TEXT_POSITION_CENTER to "Center",
-                LYRICS_TEXT_POSITION_BOTTOM to "Bottom",
-            ).forEach { (value, label) ->
-                LyricsControlChip(
-                    label = label,
-                    selected = textPosition.equals(value, ignoreCase = true),
-                    accent = accent,
-                    onClick = { onSelectTextPosition(value) },
-                )
-            }
-        }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),

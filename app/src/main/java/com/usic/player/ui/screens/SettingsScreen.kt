@@ -967,16 +967,6 @@ fun SettingsScreen(
                     }
                     item {
                         SettingsToggleRow(
-                            title = "Lyrics auto-scroll",
-                            subtitle = "Follow the active synced lyric line",
-                            checked = settings.lyricsAutoScroll,
-                            accent = accent,
-                            onCheckedChange = { v -> onUpdateSettings { it.copy(lyricsAutoScroll = v) } },
-                            testTag = "settings_lyrics_autoscroll_toggle",
-                        )
-                    }
-                    item {
-                        SettingsToggleRow(
                             title = "Keep screen on for lyrics",
                             subtitle = "Prevent the display from sleeping in lyrics view",
                             checked = settings.lyricsKeepScreenOn,

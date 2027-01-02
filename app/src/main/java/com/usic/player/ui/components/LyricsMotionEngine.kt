@@ -54,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.MotionDurationScale
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.TextMeasurer
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,6 +95,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -583,28 +588,128 @@ fun Modifier.lyricsScrollFlipItem(
 //    pre-scroll and reduced-motion snap (Metrolist-style)
 // ---------------------------------------------------------------------------
 
-/** Fraction of the lyrics viewport height where the active line is parked. */
-const val LYRICS_SCROLL_ANCHOR = 0.33f
+/** Fraction of the lyrics viewport height where the active line is parked (Metrolist centers at 50%). */
+const val LYRICS_SCROLL_ANCHOR = 0.5f
 
-private fun LazyListState.targetScrollDelta(index: Int, anchorFraction: Float): Float? {
-    val info = layoutInfo
-    val visible = info.visibleItemsInfo
-    val viewportHeight = info.viewportSize.height
-    if (visible.isEmpty() || viewportHeight <= 0) return null
-    val desiredTop = info.viewportStartOffset + viewportHeight * anchorFraction
-    visible.firstOrNull { it.index == index }?.let { return it.offset - desiredTop }
-    val first = visible.first()
-    val last = visible.last()
-    val avg = visible.sumOf { it.size }.toFloat() / visible.size
-    return if (index > last.index) {
-        last.offset + last.size + (index - last.index - 1) * avg - desiredTop
-    } else {
-        first.offset - (first.index - index) * avg - desiredTop
+/** Metrolist keep-alive scroll zone, scaled by lyric text size. */
+private const val LYRICS_KEEP_ALIVE_ZONE_BASE_DP = 350f
+private const val LYRICS_KEEP_ALIVE_TEXT_SIZE_BASE_SP = 36f
+
+/** Gap between lyric rows in both lyric views. */
+val LYRICS_ITEM_SPACING = 16.dp
+
+/**
+ * Extra scroll range above and below the 50% anchor so the first and last lines can both be
+ * centered, matching Metrolist's keep-alive zone.
+ */
+fun lyricsKeepAliveZoneDp(viewportHeight: Dp, textSizeSp: Float): Dp {
+    val scaled = LYRICS_KEEP_ALIVE_ZONE_BASE_DP.dp *
+        (textSizeSp / LYRICS_KEEP_ALIVE_TEXT_SIZE_BASE_SP).coerceAtLeast(1f)
+    return minOf(scaled, viewportHeight)
+}
+
+/**
+ * Measures the lyrics list with extra height above and below the visible viewport and offsets it
+ * upward by the keep-alive zone, matching Metrolist's overscroll setup.
+ */
+fun Modifier.lyricsKeepAliveViewport(keepAlivePx: Int): Modifier = this.layout { measurable, constraints ->
+    val viewportHeight = constraints.maxHeight
+    val requestedHeight = (viewportHeight.toLong() + keepAlivePx.toLong() * 2L)
+        .coerceAtMost(Int.MAX_VALUE.toLong())
+        .toInt()
+    val placeable = measurable.measure(
+        Constraints(
+            minWidth = constraints.minWidth,
+            maxWidth = constraints.maxWidth,
+            minHeight = constraints.minHeight,
+            maxHeight = requestedHeight,
+        ),
+    )
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        placeable.place(
+            x = 0,
+            y = -minOf(keepAlivePx, (placeable.height - constraints.maxHeight) / 2),
+        )
     }
 }
 
 /**
+ * Contiguous group of lyric lines active at [positionMs], containing [activeIndex].
+ * Falls back to the single displayed line during gaps and for lyrics without end times.
+ */
+fun lyricActiveGroupIndices(
+    lyrics: List<LyricLine>,
+    activeIndex: Int,
+    positionMs: Long,
+): List<Int> {
+    if (activeIndex !in lyrics.indices) return emptyList()
+    if (lyrics.size == 1) return listOf(activeIndex)
+    val active = BooleanArray(lyrics.size)
+    var anyActive = false
+    for (i in lyrics.indices) {
+        val line = lyrics[i]
+        val end = line.endMs
+        if (end > line.startMs && line.startMs <= positionMs && positionMs < end) {
+            active[i] = true
+            anyActive = true
+        }
+    }
+    if (!anyActive || !active[activeIndex]) return listOf(activeIndex)
+    var start = activeIndex
+    var end = activeIndex
+    while (start > 0 && active[start - 1]) start--
+    while (end < lyrics.lastIndex && active[end + 1]) end++
+    return (start..end).toList()
+}
+
+private data class LyricsReflowSnapshot(
+    val activeItemSize: Int,
+    val visibleCount: Int,
+    val visibleTotalSize: Int,
+    val viewportWidth: Int,
+    val viewportHeight: Int,
+)
+
+private fun LazyListState.targetScrollDelta(
+    index: Int,
+    activeIndices: List<Int>,
+    anchorFraction: Float,
+    itemSpacingPx: Float,
+    viewportHeightPx: Float,
+    keepAlivePx: Float,
+    gapInsetPx: Float,
+): Float? {
+    val info = layoutInfo
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty() || viewportHeightPx <= 0f) return null
+    val desiredCenter = info.viewportStartOffset + keepAlivePx + viewportHeightPx * anchorFraction
+    val group = activeIndices.ifEmpty { listOf(index) }.toSet()
+    val groupItems = visible.filter { it.index in group }
+    if (groupItems.isNotEmpty() && groupItems.size == group.size) {
+        val top = groupItems.minOf { it.offset }
+        val bottom = groupItems.maxOf { it.offset + it.size } - gapInsetPx
+        return (top + bottom) / 2f - desiredCenter
+    }
+    val target = visible.firstOrNull { it.index == index }
+    if (target != null) {
+        return target.offset + (target.size - gapInsetPx) / 2f - desiredCenter
+    }
+    val first = visible.first()
+    val last = visible.last()
+    val avg = visible.sumOf { it.size }.toFloat() / visible.size
+    val avgStep = avg + itemSpacingPx
+    val center = if (index > last.index) {
+        last.offset + last.size + itemSpacingPx +
+            (index - last.index - 1) * avgStep + avg / 2f
+    } else {
+        first.offset - (first.index - index) * avgStep + avg / 2f
+    }
+    return center - desiredCenter
+}
+
+/**
  * Metrolist-style lyric auto scroll:
+ *  - active line group centered at the viewport anchor, with keep-alive padding on the list
  *  - instant `scrollBy` for the layout, per-line staggered spring flips for the visual motion
  *  - deadline pre-scroll so the next line is parked before it becomes active
  *  - instant snap on first placement and jumps > 5 lines
@@ -620,17 +725,27 @@ fun LyricsAutoScrollEffect(
     shifter: LyricsScrollShifter,
     reducedMotion: Boolean = false,
     anchorFraction: Float = LYRICS_SCROLL_ANCHOR,
+    activeIndices: List<Int> = emptyList(),
+    viewportHeightPx: Float,
+    keepAlivePx: Float = 0f,
+    gapInsetPx: Float = 0f,
+    itemSpacingPx: Float = 0f,
     scrollDurationMs: (distance: Int) -> Int = { distance -> (400 + distance * 70).coerceIn(400, 760) },
 ) {
     val position by rememberUpdatedState(positionMs)
     val anchor by rememberUpdatedState(anchorFraction)
+    val viewportHeight by rememberUpdatedState(viewportHeightPx)
+    val keepAlive by rememberUpdatedState(keepAlivePx)
+    val gapInset by rememberUpdatedState(gapInsetPx)
+    val spacingPx by rememberUpdatedState(itemSpacingPx)
     val durationFor by rememberUpdatedState(scrollDurationMs)
     val reduced by rememberUpdatedState(reducedMotion)
     val linesBefore = remember(lyrics) { IntArray(lyrics.size + 1) { it } }
     var centeredIndex by remember(lyrics) { mutableIntStateOf(Int.MIN_VALUE) }
+    var centeredGroup by remember(lyrics) { mutableStateOf<List<Int>>(emptyList()) }
     var needsInitialSnap by remember(lyrics) { mutableStateOf(true) }
 
-    LaunchedEffect(listState, lyrics, enabled, activeIndex) {
+    LaunchedEffect(listState, lyrics, enabled, activeIndex, activeIndices) {
         if (lyrics.isEmpty()) {
             centeredIndex = Int.MIN_VALUE
             needsInitialSnap = true
@@ -649,30 +764,42 @@ fun LyricsAutoScrollEffect(
             }
             return@LaunchedEffect
         }
+        if (shifter.isStaging) shifter.cancelStaging()
         var guard = 0
         while (listState.layoutInfo.viewportSize.height <= 0 && guard < 4) {
             withFrameNanos { }
             guard++
         }
-        val viewportH = listState.layoutInfo.viewportSize.height
-        if (viewportH <= 0) return@LaunchedEffect
+        val viewportH = viewport
+        if (viewportH <= 0f) return@LaunchedEffect
 
+        val activeGroup = activeIndices.ifEmpty {
+            lyricActiveGroupIndices(lyrics, activeIndex, position)
+        }
+        val groupChanged = centeredGroup != activeGroup
         val reference =
             if (centeredIndex == Int.MIN_VALUE) listState.firstVisibleItemIndex else centeredIndex
         val distance = abs(activeIndex - reference)
 
-        if (needsInitialSnap) {
-            val offset = -(viewportH * anchor).roundToInt()
+        suspend fun snapToActive() {
             shifter.suppress(0L)
-            listState.scrollToItem(index = activeIndex, scrollOffset = offset)
+            listState.scrollToItem(index = activeIndex, scrollOffset = 0)
+            repeat(2) { withFrameNanos { } }
+            val snapDelta = listState.targetScrollDelta(activeIndex, activeGroup, anchor, spacingPx, viewportH, keepAlive, gapInset)
+            if (snapDelta != null && abs(snapDelta) > 0.5f) {
+                listState.scrollBy(snapDelta)
+            }
+        }
+
+        if (needsInitialSnap) {
+            snapToActive()
             centeredIndex = activeIndex
+            centeredGroup = activeGroup
             needsInitialSnap = false
         } else if (distance > 5) {
-            val delta = listState.targetScrollDelta(activeIndex, anchor)
+            val delta = listState.targetScrollDelta(activeIndex, activeGroup, anchor, spacingPx, viewportH, keepAlive, gapInset)
             if (reduced || delta == null || abs(delta) <= 0.5f) {
-                val offset = -(viewportH * anchor).roundToInt()
-                shifter.suppress(0L)
-                listState.scrollToItem(index = activeIndex, scrollOffset = offset)
+                snapToActive()
             } else {
                 val direction = if (delta >= 0f) 1f else -1f
                 val leadPx = direction * viewportH * FORCED_LEAD_VIEWPORT_RATIO
@@ -687,16 +814,32 @@ fun LyricsAutoScrollEffect(
                 )
             }
             centeredIndex = activeIndex
-        } else if (centeredIndex != activeIndex) {
-            val delta = listState.targetScrollDelta(activeIndex, anchor)
+            centeredGroup = activeGroup
+        } else if (centeredIndex != activeIndex || groupChanged) {
+            val delta = listState.targetScrollDelta(activeIndex, activeGroup, anchor, spacingPx, viewportH, keepAlive, gapInset)
             if (delta != null && abs(delta) > 0.5f) {
                 if (reduced) {
                     shifter.cancelStaging()
                     listState.scrollBy(delta)
                 } else {
+                    // Stage layout for two frames so the new active line's font/translation
+                    // reflow is folded into the scroll distance and its flips, like Metrolist.
+                    shifter.clearSuppression()
+                    shifter.beginStaging()
+                    repeat(2) { withFrameNanos { } }
+                    val settledDelta =
+                        listState.targetScrollDelta(
+                            activeIndex,
+                            activeGroup,
+                            anchor,
+                            spacingPx,
+                            viewportH,
+                            keepAlive,
+                            gapInset,
+                        ) ?: delta
                     val scrollingDown =
-                        activeIndex > centeredIndex ||
-                            (centeredIndex == Int.MIN_VALUE && delta > 0f)
+                        if (activeIndex != centeredIndex) activeIndex > centeredIndex
+                        else settledDelta > 0f
                     val visible = listState.layoutInfo.visibleItemsInfo
                     val firstVisible = visible.firstOrNull()?.index ?: activeIndex
                     val lastVisible = visible.lastOrNull()?.index ?: activeIndex
@@ -707,7 +850,7 @@ fun LyricsAutoScrollEffect(
                     val staggerReference =
                         if (scrollingDown) boundedFirst else boundedLast
                     val dur = durationFor(distance)
-                    val zeta = if (abs(delta) > viewportH * 0.5f) 0.85f else 0.78f
+                    val zeta = if (abs(settledDelta) > viewportH * 0.5f) 0.85f else 0.78f
                     val stagger = LyricsScrollStagger(
                         scrollingDown = scrollingDown,
                         referenceIndex = staggerReference,
@@ -718,16 +861,64 @@ fun LyricsAutoScrollEffect(
                         zeta = zeta,
                         maxSteps = MAX_STAGGER_STEPS,
                     )
-                    shifter.clearSuppression()
                     shifter.arm(stagger)
-                    listState.scrollBy(delta)
+                    if (abs(settledDelta) > 0.5f) {
+                        listState.scrollBy(settledDelta)
+                    }
                     shifter.commitStaged()
                 }
             }
             centeredIndex = activeIndex
+            centeredGroup = activeGroup
         }
 
         if (reduced) return@LaunchedEffect
+
+        // Reflow pass: track active item size and viewport/layout changes while this line is settled.
+        launch {
+            snapshotFlow {
+                val info = listState.layoutInfo
+                val visible = info.visibleItemsInfo
+                LyricsReflowSnapshot(
+                    activeItemSize = visible.firstOrNull { it.index == activeIndex }?.size ?: 0,
+                    visibleCount = visible.size,
+                    visibleTotalSize = visible.sumOf { it.size },
+                    viewportWidth = info.viewportSize.width,
+                    viewportHeight = info.viewportSize.height,
+                )
+            }.distinctUntilChanged().collect {
+                if (centeredIndex != activeIndex || shifter.isStaging) return@collect
+                val group = activeIndices.ifEmpty {
+                    lyricActiveGroupIndices(lyrics, activeIndex, position)
+                }
+                val residual = listState.targetScrollDelta(
+                    activeIndex,
+                    group,
+                    anchor,
+                    spacingPx,
+                    viewportH,
+                    keepAlive,
+                    gapInset,
+                )
+                if (residual != null && abs(residual) > 1f && abs(residual) < viewportH * 0.5f) {
+                    if (!shifter.isRunning && !shifter.isSuppressed) {
+                        val dur = durationFor(1)
+                        val stagger = LyricsScrollStagger(
+                            scrollingDown = residual >= 0f,
+                            referenceIndex = activeIndex,
+                            staggerAfterIndex = activeIndex,
+                            durationMs = dur.toLong(),
+                            delayIncrementMs = 0f,
+                            linesBefore = linesBefore,
+                            zeta = 0.78f,
+                        )
+                        shifter.arm(stagger)
+                    }
+                    listState.scrollBy(residual)
+                    shifter.commitStaged()
+                }
+            }
+        }
 
         // Deadline pre-scroll toward following lines.
         var next = centeredIndex + 1
@@ -740,7 +931,8 @@ fun LyricsAutoScrollEffect(
                 continue
             }
             if (position > lyrics[next].endMs + 500L) break
-            val delta = listState.targetScrollDelta(next, anchor)
+            val nextGroup = lyricActiveGroupIndices(lyrics, next, lyrics[next].startMs)
+            val delta = listState.targetScrollDelta(next, nextGroup, anchor, spacingPx, viewportH, keepAlive, gapInset)
             if (delta != null && abs(delta) > 0.5f) {
                 val visible = listState.layoutInfo.visibleItemsInfo
                 val firstVisible = visible.firstOrNull()?.index ?: next
@@ -764,6 +956,7 @@ fun LyricsAutoScrollEffect(
                 shifter.commitStaged()
             }
             centeredIndex = next
+            centeredGroup = nextGroup
             next = centeredIndex + 1
         }
     }
