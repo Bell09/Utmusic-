@@ -47,8 +47,10 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private const val SCRIM_COLOR_1 = 0x80000000.toInt()
-private const val SCRIM_COLOR_2 = 0x0DFFFFFF
+private const val DARK_SCRIM_COLOR_1 = 0x78000000.toInt()
+private const val DARK_SCRIM_COLOR_2 = 0x0DFFFFFF
+private const val LIGHT_SCRIM_COLOR_1 = 0x3DFFFFFF
+private const val LIGHT_SCRIM_COLOR_2 = 0x1AFFFFFF
 
 internal class FastStackBlurBuffers(
     width: Int,
@@ -300,12 +302,15 @@ private class AndroidLiquidBlurCache(
     private var lastAlpha: Float = -1f
     private var lastRotation: Long = Long.MIN_VALUE
 
+    private var lastIsDark: Boolean = true
+
     fun render(
         activeBitmap: Bitmap?,
         previousBitmap: Bitmap?,
         crossfadeAlpha: Float,
         rotationTimeMs: Long,
         saturation: Float,
+        isDark: Boolean = true,
     ): ImageBitmap {
         val cached = lastResult
         if (cached != null &&
@@ -313,7 +318,8 @@ private class AndroidLiquidBlurCache(
             previousBitmap === lastPrevious &&
             crossfadeAlpha == lastAlpha &&
             rotationTimeMs == lastRotation &&
-            saturation == cachedSaturation
+            saturation == cachedSaturation &&
+            isDark == lastIsDark
         ) {
             return cached
         }
@@ -321,12 +327,13 @@ private class AndroidLiquidBlurCache(
         lastPrevious = previousBitmap
         lastAlpha = crossfadeAlpha
         lastRotation = rotationTimeMs
+        lastIsDark = isDark
 
         useA = !useA
         val targetBmp = if (useA) bitmapA else bitmapB
         val targetCanvas = if (useA) canvasA else canvasB
 
-        targetBmp.eraseColor(0)
+        targetBmp.eraseColor(if (isDark) 0xFF0A0B10.toInt() else 0xFFF7F7FA.toInt())
 
         if (cachedSaturation != saturation) {
             cachedSaturation = saturation
@@ -343,9 +350,9 @@ private class AndroidLiquidBlurCache(
         }
         drawLayers(targetCanvas, activeBitmap, crossfadeAlpha, curRotM, curRotN, curRotO)
 
-        scrimPaint.color = SCRIM_COLOR_1
+        scrimPaint.color = if (isDark) DARK_SCRIM_COLOR_1 else LIGHT_SCRIM_COLOR_1
         targetCanvas.drawPaint(scrimPaint)
-        scrimPaint.color = SCRIM_COLOR_2
+        scrimPaint.color = if (isDark) DARK_SCRIM_COLOR_2 else LIGHT_SCRIM_COLOR_2
         targetCanvas.drawPaint(scrimPaint)
 
         fastStackBlurInPlace(targetBmp, blurRadius, pixels, blurBuffers)
@@ -482,7 +489,8 @@ fun MetrolistLiquidBackground(
                 previousBitmap = previousBitmap,
                 crossfadeAlpha = crossfade.value,
                 rotationTimeMs = rotationTimeMs,
-                saturation = 2.5f,
+                saturation = if (isDark) 2.3f else 1.55f,
+                isDark = isDark,
             )
 
         // Overscan the composited cache by 1.3x and center it, as in Metrolist's CPU renderer.
@@ -497,9 +505,9 @@ fun MetrolistLiquidBackground(
             filterQuality = FilterQuality.Low,
         )
 
-        // Metrolist light theme washes the liquid with 60% white.
+        // Soft airy wash in light mode keeps artwork color breathing through with high text readability.
         if (!isDark) {
-            drawRect(Color.White.copy(alpha = 0.6f))
+            drawRect(Color.White.copy(alpha = 0.68f))
         }
     }
 }

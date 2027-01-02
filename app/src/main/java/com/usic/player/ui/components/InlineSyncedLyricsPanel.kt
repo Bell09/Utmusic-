@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -89,6 +90,7 @@ import com.usic.player.model.LyricWord
 import com.usic.player.model.LyricsAlignment
 import com.usic.player.model.LyricsTextSize
 import com.usic.player.ui.theme.LocalAlloFontFamily
+import com.usic.player.ui.theme.LocalUsicTokens
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -137,6 +139,9 @@ fun InlineSyncedLyricsPanel(
     modifier: Modifier = Modifier,
 ) {
     val safeDurMs = durationMs.coerceAtLeast(1L)
+    val colorScheme = MaterialTheme.colorScheme
+    val tokens = LocalUsicTokens.current
+    val inactiveLineColor = lerp(colorScheme.onSurfaceVariant, colorScheme.onSurface, 0.34f)
     var showDisplayControls by remember { mutableStateOf(false) }
     var autoScroll by remember { mutableStateOf(true) }
 
@@ -156,10 +161,8 @@ fun InlineSyncedLyricsPanel(
     }
     val reducedMotion = rememberLyricsReducedMotion()
     val scrollShifter = rememberLyricsScrollFlip(lyrics)
-    var pinchZoom by remember { mutableStateOf(1f) }
-    val baseTextSizeSp = (settings.lyricsTextSizeSp * pinchZoom)
-        .coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP)
-    val lineSpacing = settings.lyricsLineSpacing.coerceIn(1.0f, 1.8f)
+    val baseTextSizeSp = LYRICS_TEXT_SIZE_DEFAULT_SP
+    val lineSpacing = 1.8f
     val activeGap = remember(lyrics, activeIndex) { lyricGapForActiveLine(lyrics, activeIndex) }
     val introGap = remember(lyrics) { lyricIntroGap(lyrics) }
     val activeGapVisible = activeGap != null && syncedPosMs in activeGap.gapStartMs..activeGap.gapEndMs
@@ -226,18 +229,18 @@ fun InlineSyncedLyricsPanel(
             ) {
                 Text(
                     text = "Lyrics",
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = tokens.textHeading,
                     fontFamily = LocalAlloFontFamily.current,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 val aaBg by animateColorAsState(
-                    targetValue = if (showDisplayControls) accent.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.10f),
+                    targetValue = if (showDisplayControls) colorScheme.primaryContainer.copy(alpha = 0.88f) else colorScheme.onSurface.copy(alpha = 0.08f),
                     animationSpec = UtColorTween,
                     label = "il_aa_bg",
                 )
                 val aaBorder by animateColorAsState(
-                    targetValue = if (showDisplayControls) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.20f),
+                    targetValue = if (showDisplayControls) accent.copy(alpha = 0.72f) else colorScheme.onSurface.copy(alpha = 0.18f),
                     animationSpec = UtColorTween,
                     label = "il_aa_border",
                 )
@@ -260,7 +263,7 @@ fun InlineSyncedLyricsPanel(
                     ) {
                         Text(
                             text = "Aa",
-                            color = Color.White,
+                            color = if (showDisplayControls) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -277,7 +280,7 @@ fun InlineSyncedLyricsPanel(
                 } else if (!provider.isNullOrBlank()) {
                     Text(
                         text = if (wordSynced) "Word · $provider" else provider,
-                        color = Color.White.copy(alpha = 0.50f),
+                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -296,7 +299,7 @@ fun InlineSyncedLyricsPanel(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Refresh lyrics",
-                            tint = Color.White.copy(alpha = 0.72f),
+                            tint = colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp),
                         )
                     }
@@ -310,7 +313,7 @@ fun InlineSyncedLyricsPanel(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Back to artwork",
-                        tint = Color.White.copy(alpha = 0.82f),
+                        tint = colorScheme.onSurface.copy(alpha = 0.86f),
                         modifier = Modifier.size(21.dp),
                     )
                 }
@@ -328,8 +331,8 @@ fun InlineSyncedLyricsPanel(
                     .fillMaxWidth()
                     .padding(bottom = 6.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.28f))
-                    .border(1.dp, lerp(Color.White, accent, 0.3f).copy(alpha = 0.20f), RoundedCornerShape(14.dp))
+                    .background(colorScheme.surface.copy(alpha = if (tokens.isLight) 0.78f else 0.62f))
+                    .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -338,53 +341,13 @@ fun InlineSyncedLyricsPanel(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        listOf(
-                            LyricsTextSize.SMALL to "S",
-                            LyricsTextSize.MEDIUM to "M",
-                            LyricsTextSize.LARGE to "L",
-                            LyricsTextSize.XLARGE to "XL",
-                        ).forEach { (opt, label) ->
-                            val selected = abs(settings.lyricsTextSizeSp - opt.defaultSp()) < 0.51f
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        pinchZoom = 1f
-                                        onUpdateSettings {
-                                            it.copy(lyricsTextSize = opt, lyricsTextSizeSp = opt.defaultSp())
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .height(28.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (selected) accent.copy(alpha = 0.34f) else Color.Transparent)
-                                        .border(
-                                            1.dp,
-                                            if (selected) accent.copy(alpha = 0.72f) else Color.Transparent,
-                                            RoundedCornerShape(8.dp),
-                                        )
-                                        .padding(horizontal = 9.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
+                    Text(
+                        text = "Alignment",
+                        color = colorScheme.onSurfaceVariant,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         listOf(
                             Triple(LyricsAlignment.START, Icons.AutoMirrored.Rounded.FormatAlignLeft, "Align left"),
@@ -399,7 +362,7 @@ fun InlineSyncedLyricsPanel(
                                     modifier = Modifier
                                         .size(28.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (selected) accent.copy(alpha = 0.34f) else Color.Transparent)
+                                        .background(if (selected) colorScheme.primaryContainer.copy(alpha = 0.88f) else Color.Transparent)
                                         .border(
                                             1.dp,
                                             if (selected) accent.copy(alpha = 0.72f) else Color.Transparent,
@@ -410,7 +373,7 @@ fun InlineSyncedLyricsPanel(
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = cd,
-                                        tint = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                                        tint = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -422,23 +385,7 @@ fun InlineSyncedLyricsPanel(
                 LyricsMotionControls(
                     selectedStyle = wordStyle,
                     accent = accent,
-                    zoom = baseTextSizeSp / LYRICS_TEXT_SIZE_DEFAULT_SP,
                     onSelectStyle = { st -> onUpdateSettings { it.copy(lyricsAnimationStyle = st.key) } },
-                    onResetZoom = {
-                        pinchZoom = 1f
-                        onUpdateSettings { it.copy(lyricsTextSizeSp = LYRICS_TEXT_SIZE_DEFAULT_SP) }
-                    },
-                )
-
-                LyricsTextControls(
-                    textSizeSp = settings.lyricsTextSizeSp,
-                    lineSpacing = settings.lyricsLineSpacing,
-                    accent = accent,
-                    onTextSizeChange = { sp ->
-                        pinchZoom = 1f
-                        onUpdateSettings { it.copy(lyricsTextSizeSp = sp) }
-                    },
-                    onLineSpacingChange = { sp -> onUpdateSettings { it.copy(lyricsLineSpacing = sp) } },
                 )
 
                 LyricsLayoutControls(
@@ -471,16 +418,16 @@ fun InlineSyncedLyricsPanel(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "Sync",
-                            color = Color.White.copy(alpha = 0.68f),
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
                             modifier = Modifier.padding(start = 4.dp),
                         )
                         TextButton(onClick = { onAdjustOffset(-200L) }) {
-                            Text("-0.2s", color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp)
+                            Text("-0.2s", color = colorScheme.onSurface.copy(alpha = 0.88f), fontSize = 11.5.sp)
                         }
                         Text(
                             text = String.format("%+.1fs", offsetMs / 1000f),
-                            color = if (offsetMs != 0L) accent else Color.White.copy(alpha = 0.72f),
+                            color = if (offsetMs != 0L) accent else colorScheme.onSurfaceVariant,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
@@ -489,7 +436,7 @@ fun InlineSyncedLyricsPanel(
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                         )
                         TextButton(onClick = { onAdjustOffset(200L) }) {
-                            Text("+0.2s", color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp)
+                            Text("+0.2s", color = colorScheme.onSurface.copy(alpha = 0.88f), fontSize = 11.5.sp)
                         }
                     }
                 }
@@ -536,7 +483,7 @@ fun InlineSyncedLyricsPanel(
             when {
                 loading && lyrics.isEmpty() -> {
                     LyricsLoadingPlaceholder(
-                        textColor = Color.White,
+                        textColor = colorScheme.onSurface,
                         alignment = alignment,
                         accent = accent,
                         lineHeight = inactiveFont.dp,
@@ -552,12 +499,12 @@ fun InlineSyncedLyricsPanel(
                             Icon(
                                 imageVector = Icons.Rounded.MusicNote,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.44f),
+                                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                 modifier = Modifier.size(38.dp),
                             )
                             Text(
                                 text = "No lyrics available for this track",
-                                color = Color.White.copy(alpha = 0.78f),
+                                color = colorScheme.onSurfaceVariant,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
@@ -570,20 +517,7 @@ fun InlineSyncedLyricsPanel(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .lyricsProgressiveBlur(enabled = settings.lyricsProgressiveBlur && !loading)
-                            .lyricsPinchZoom(
-                                enabled = !loading,
-                                onZoomDelta = { delta -> pinchZoom = (pinchZoom * delta).coerceIn(0.7f, 1.8f) },
-                                onPinchEnd = {
-                                    onUpdateSettings {
-                                        it.copy(
-                                            lyricsTextSizeSp = (it.lyricsTextSizeSp * pinchZoom)
-                                                .coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP),
-                                        )
-                                    }
-                                    pinchZoom = 1f
-                                },
-                            )
+                            .lyricsProgressiveBlur(enabled = !loading)
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
@@ -602,8 +536,8 @@ fun InlineSyncedLyricsPanel(
                             }
                             .lyricsKeepAliveViewport(keepAlivePx),
                         contentPadding = PaddingValues(
-                            start = 10.dp,
-                            end = 10.dp,
+                            start = 12.dp,
+                            end = 12.dp,
                             top = contentTopPadding,
                             bottom = contentBottomPadding,
                         ),
@@ -672,7 +606,7 @@ fun InlineSyncedLyricsPanel(
                                             }
                                         } else Modifier,
                                     )
-                                    .padding(vertical = 3.dp)
+                                    .padding(horizontal = 4.dp, vertical = 6.dp)
                                     .testTag("inline_lyrics_line_$idx"),
                                 contentAlignment = boxAlign,
                             ) {
@@ -703,7 +637,7 @@ fun InlineSyncedLyricsPanel(
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalAlignment = colAlign,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         if (isActive) {
                                             AnimatedGlyphLyrics(
@@ -713,7 +647,7 @@ fun InlineSyncedLyricsPanel(
                                                 fontSize = fittedActiveFont,
                                                 alignment = alignment,
                                                 style = wordStyle,
-                                                maxLines = LYRICS_AUTOSIZE_MAX_LINES,
+                                                maxLines = Int.MAX_VALUE,
                                                 lineHeightMultiplier = lineSpacing,
                                                 backgroundText = if (settings.lyricsShowBackgroundLines) {
                                                     line.backgroundText
@@ -722,20 +656,20 @@ fun InlineSyncedLyricsPanel(
                                         } else {
                                             Text(
                                                 text = line.text,
-                                                color = Color.White,
+                                                color = inactiveLineColor,
                                                 fontFamily = LocalAlloFontFamily.current,
                                                 fontSize = fittedInactiveFont.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 textAlign = textAlign,
                                                 lineHeight = (fittedInactiveFont * lineSpacing).sp,
-                                                maxLines = LYRICS_AUTOSIZE_MAX_LINES,
+                                                maxLines = Int.MAX_VALUE,
                                                 modifier = Modifier.fillMaxWidth(),
                                             )
                                         }
                                         if (romanized != null) {
                                             Text(
                                                 text = romanized,
-                                                color = Color.White.copy(alpha = if (isActive) 0.72f else 0.34f),
+                                                color = colorScheme.secondary.copy(alpha = if (isActive) 0.85f else 0.50f),
                                                 fontSize = (inactiveFont * 0.72f).sp,
                                                 fontWeight = FontWeight.Medium,
                                                 textAlign = textAlign,
@@ -746,7 +680,8 @@ fun InlineSyncedLyricsPanel(
                                         if (translated != null) {
                                             Text(
                                                 text = translated,
-                                                color = Color.White.copy(alpha = if (isActive) 0.88f else 0.44f),
+                                                color = lerp(colorScheme.onSurface, colorScheme.tertiary, 0.28f)
+                                                    .copy(alpha = if (isActive) 0.92f else 0.56f),
                                                 fontSize = (inactiveFont * 0.82f).sp,
                                                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                                 textAlign = textAlign,
@@ -805,8 +740,8 @@ fun InlineSyncedLyricsPanel(
                         .minimumInteractiveComponentSize()
                         .tapScale(pressedScale = 0.93f)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.90f))
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                        .background(colorScheme.primary)
+                        .border(1.dp, colorScheme.onPrimary.copy(alpha = 0.22f), CircleShape)
                         .clickable {
                             autoScroll = true
                         }
@@ -818,12 +753,12 @@ fun InlineSyncedLyricsPanel(
                     Icon(
                         imageVector = Icons.Rounded.Sync,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = colorScheme.onPrimary,
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
                         text = "Re-sync",
-                        color = Color.White,
+                        color = colorScheme.onPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -852,7 +787,10 @@ private fun InlineActiveWordLine(
         LyricsAlignment.CENTER -> TextAlign.Center
         LyricsAlignment.END -> TextAlign.End
     }
-    val glowColor = lerp(accent, Color.White, 0.35f)
+    val colorScheme = MaterialTheme.colorScheme
+    val litColor = lerp(colorScheme.onSurface, colorScheme.secondary, 0.24f)
+    val dimColor = lerp(colorScheme.onSurfaceVariant, accent, 0.14f).copy(alpha = 0.44f)
+    val glowColor = lerp(accent, colorScheme.tertiary, 0.25f)
 
     if (line.words.isEmpty()) {
         val dur = (line.endMs - line.startMs).coerceAtLeast(1L)
@@ -863,10 +801,10 @@ private fun InlineActiveWordLine(
             text = line.text,
             style = TextStyle(
                 brush = Brush.horizontalGradient(
-                    0f to Color.White,
-                    edgeStart to Color.White,
-                    edgeEnd to Color.White.copy(alpha = 0.44f),
-                    1f to Color.White.copy(alpha = 0.44f),
+                    0f to litColor,
+                    edgeStart to litColor,
+                    edgeEnd to dimColor,
+                    1f to dimColor,
                 ),
                 fontFamily = LocalAlloFontFamily.current,
                 fontSize = fontSize.sp,
@@ -874,9 +812,9 @@ private fun InlineActiveWordLine(
                 textAlign = textAlign,
                 lineHeight = (fontSize * 1.24f).sp,
                 shadow = Shadow(
-                    color = glowColor.copy(alpha = 0.28f),
+                    color = glowColor.copy(alpha = 0.18f),
                     offset = Offset.Zero,
-                    blurRadius = 14f,
+                    blurRadius = 9f,
                 ),
             ),
             modifier = Modifier.fillMaxWidth(),
@@ -913,18 +851,18 @@ private fun InlineActiveWordLine(
             )
             val wordColor by animateColorAsState(
                 targetValue = when {
-                    current -> Color.White
-                    reached -> Color.White.copy(alpha = 0.96f)
-                    else -> Color.White.copy(alpha = 0.40f)
+                    current -> litColor
+                    reached -> litColor.copy(alpha = 0.96f)
+                    else -> dimColor
                 },
                 animationSpec = tween(100, easing = FastOutSlowInEasing),
                 label = "il_word_color_$idx",
             )
             val wordShadow = if (current || reached) {
                 Shadow(
-                    color = glowColor.copy(alpha = if (current) 0.40f else 0.14f),
+                    color = glowColor.copy(alpha = if (current) 0.24f else 0.09f),
                     offset = Offset.Zero,
-                    blurRadius = if (current) 16f else 8f,
+                    blurRadius = if (current) 10f else 5f,
                 )
             } else {
                 null
@@ -936,8 +874,8 @@ private fun InlineActiveWordLine(
                     inlineSyllableBrush(
                         word = w,
                         positionMs = positionMs,
-                        lit = Color.White,
-                        dim = Color.White.copy(alpha = 0.40f),
+                        lit = litColor,
+                        dim = dimColor,
                         fontFamily = LocalAlloFontFamily.current,
                         shadow = wordShadow,
                     ).copy(

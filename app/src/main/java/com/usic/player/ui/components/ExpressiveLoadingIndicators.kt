@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -161,7 +162,7 @@ private fun Modifier.tintWithSweepGradient(
     }
 }
 
-/** Material 3 Expressive determinate circular wavy progress indicator with optional multi-stop gradient & glow. */
+/** Material 3 Expressive determinate circular wavy progress indicator with optional multi-stop gradient & normalized soft glow. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun WavyCircularProgressIndicator(
@@ -195,35 +196,28 @@ fun WavyCircularProgressIndicator(
     val baseStroke = remember(baseStrokeWidthPx) {
         Stroke(width = baseStrokeWidthPx, cap = StrokeCap.Round)
     }
-    val glowStrokeWide = remember(baseStrokeWidthPx) {
-        Stroke(width = baseStrokeWidthPx * 2.75f, cap = StrokeCap.Round)
-    }
-    val glowStrokeMid = remember(baseStrokeWidthPx) {
-        Stroke(width = baseStrokeWidthPx * 1.70f, cap = StrokeCap.Round)
-    }
-    val sheenStroke = remember(baseStrokeWidthPx) {
-        Stroke(width = (baseStrokeWidthPx * 0.28f).coerceAtLeast(1f), cap = StrokeCap.Round)
-    }
-    val sheenColors = remember(isDarkSurface) {
-        listOf(
-            Color.White.copy(alpha = if (isDarkSurface) 0.16f else 0.12f),
-            Color.White.copy(alpha = if (isDarkSurface) 0.38f else 0.24f),
-            Color.White.copy(alpha = if (isDarkSurface) 0.72f else 0.45f),
-        )
+    val softGlowStroke = remember(baseStrokeWidthPx) {
+        Stroke(width = baseStrokeWidthPx * 1.45f, cap = StrokeCap.Round)
     }
 
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        // Soft ambient radial glow aura behind the ring
+    Box(
+        modifier = modifier.graphicsLayer { clip = false },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Gentle, normalized ambient tint behind the wavy ring
         if (glowEnabled) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { clip = false },
+            ) {
                 val p = progress().coerceIn(0f, 1f)
                 if (p > 0.005f) {
-                    val auraRadius = (size.maxDimension * 0.85f).coerceAtLeast(1f)
+                    val auraRadius = (size.maxDimension * 0.62f).coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0.0f to c2.copy(alpha = if (isDarkSurface) 0.24f else 0.16f),
-                            0.48f to c1.copy(alpha = if (isDarkSurface) 0.16f else 0.10f),
-                            0.78f to c0.copy(alpha = if (isDarkSurface) 0.07f else 0.04f),
+                            0.0f to c1.copy(alpha = if (isDarkSurface) 0.11f else 0.06f),
+                            0.55f to c0.copy(alpha = if (isDarkSurface) 0.05f else 0.025f),
                             1.0f to Color.Transparent,
                             center = center,
                             radius = auraRadius,
@@ -248,45 +242,33 @@ fun WavyCircularProgressIndicator(
             },
         )
 
-        // Multi-tier stroke glow matching WavyProgress
+        // Single normalized smooth glow pass (no stacked chunky steps)
         if (glowEnabled) {
-            val wideAlpha = if (isDarkSurface) 0.22f else 0.14f
+            val glowAlpha = if (isDarkSurface) 0.34f else 0.18f
+            val glowModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier
+                    .fillMaxSize()
+                    .blur(radius = 5.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer { alpha = glowAlpha }
+                    .tintWithSweepGradient(
+                        colors = listOf(c0, c1, c2),
+                        progressProvider = progress,
+                    )
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = glowAlpha * 0.45f }
+                    .tintWithSweepGradient(
+                        colors = listOf(c0, c1, c2),
+                        progressProvider = progress,
+                    )
+            }
             CircularWavyProgressIndicator(
                 progress = progress,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tintWithSweepGradient(
-                        colors = listOf(
-                            c0.copy(alpha = wideAlpha * 0.72f),
-                            c1.copy(alpha = wideAlpha * 0.88f),
-                            c2.copy(alpha = wideAlpha),
-                        ),
-                        progressProvider = progress,
-                    ),
+                modifier = glowModifier,
                 color = Color.White,
                 trackColor = Color.Transparent,
-                stroke = glowStrokeWide,
-                trackStroke = baseStroke,
-                amplitude = { p ->
-                    if (animateWave) WavyProgressIndicatorDefaults.indicatorAmplitude(p) else 0f
-                },
-            )
-            val midAlpha = if (isDarkSurface) 0.36f else 0.22f
-            CircularWavyProgressIndicator(
-                progress = progress,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tintWithSweepGradient(
-                        colors = listOf(
-                            c0.copy(alpha = midAlpha * 0.72f),
-                            c1.copy(alpha = midAlpha * 0.88f),
-                            c2.copy(alpha = midAlpha),
-                        ),
-                        progressProvider = progress,
-                    ),
-                color = Color.White,
-                trackColor = Color.Transparent,
-                stroke = glowStrokeMid,
+                stroke = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) baseStroke else softGlowStroke,
                 trackStroke = baseStroke,
                 amplitude = { p ->
                     if (animateWave) WavyProgressIndicatorDefaults.indicatorAmplitude(p) else 0f
@@ -308,143 +290,73 @@ fun WavyCircularProgressIndicator(
                 if (animateWave) WavyProgressIndicatorDefaults.indicatorAmplitude(p) else 0f
             },
         )
-
-        // Inner white specular sheen matching WavyProgress
-        if (glowEnabled) {
-            CircularWavyProgressIndicator(
-                progress = progress,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tintWithSweepGradient(colors = sheenColors, progressProvider = progress),
-                color = Color.White,
-                trackColor = Color.Transparent,
-                stroke = sheenStroke,
-                trackStroke = baseStroke,
-                amplitude = { p ->
-                    if (animateWave) WavyProgressIndicatorDefaults.indicatorAmplitude(p) else 0f
-                },
-            )
-        }
     }
 }
 
-/** Material 3 Expressive pull-to-refresh indicator with optional progress-bar gradient & glow. */
+/** Material 3 Expressive pull-to-refresh indicator tinted with the progress-bar gradient (no glow, no cutoff). */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveRefreshIndicator(
     state: PullToRefreshState,
     isRefreshing: Boolean,
     modifier: Modifier = Modifier,
-    containerColor: Color = Color.White,
+    containerColor: Color = Color.Transparent,
     color: Color = Color.White,
-    elevation: Dp = if (containerColor == Color.Transparent) 0.dp else PullToRefreshDefaults.Elevation,
+    elevation: Dp = 0.dp,
     glowColors: List<Color> = emptyList(),
-    glowEnabled: Boolean = false,
-    isDarkSurface: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") glowEnabled: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isDarkSurface: Boolean = true,
 ) {
-    if (glowColors.size < 2) {
-        PullToRefreshDefaults.LoadingIndicator(
-            state = state,
-            isRefreshing = isRefreshing,
-            modifier = modifier,
-            containerColor = containerColor,
-            color = color,
-            elevation = elevation,
-        )
-        return
-    }
+    val pullFraction = if (isRefreshing) 1f else state.distanceFraction.coerceIn(0f, 1.35f)
+    if (pullFraction <= 0.01f && !isRefreshing) return
 
-    val pullStrength = if (isRefreshing) 1f else state.distanceFraction.coerceIn(0f, 1f)
-    val c0 = glowColors[0]
-    val c1 = glowColors[glowColors.size / 2]
-    val c2 = glowColors.last()
+    val hasGradient = glowColors.size >= 2
+    val c0 = if (hasGradient) glowColors[0] else color
+    val c1 = if (hasGradient) glowColors[glowColors.size / 2] else color
+    val c2 = if (hasGradient) glowColors.last() else color
 
+    val density = LocalDensity.current
+    val targetOffsetPx = remember(density) { with(density) { 44.dp.toPx() } }
+    val startOffsetPx = remember(density) { with(density) { (-16).dp.toPx() } }
+    val visualAlpha = (pullFraction * 1.4f).coerceIn(0f, 1f)
+    val visualScale = (0.72f + 0.28f * pullFraction.coerceIn(0f, 1f))
+
+    // Translate the padded layer itself so the SrcIn gradient never slices the morphing wave crest.
     Box(
-        modifier = modifier,
+        modifier = modifier
+            .graphicsLayer {
+                clip = false
+                translationY = startOffsetPx + (targetOffsetPx - startOffsetPx) * pullFraction.coerceIn(0f, 1.25f)
+                alpha = visualAlpha
+                scaleX = visualScale
+                scaleY = visualScale
+            }
+            .padding(10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (glowEnabled && pullStrength > 0.02f) {
-            // Soft outer neon aura matching the progress bar glow
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        val s = 1.55f
-                        scaleX = s
-                        scaleY = s
-                        alpha = pullStrength
-                    },
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val radius = (size.maxDimension * 0.56f).coerceAtLeast(1f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.0f to c2.copy(alpha = if (isDarkSurface) 0.34f else 0.22f),
-                            0.42f to c1.copy(alpha = if (isDarkSurface) 0.22f else 0.14f),
-                            0.72f to c0.copy(alpha = if (isDarkSurface) 0.10f else 0.06f),
-                            1.0f to Color.Transparent,
-                            center = center,
-                            radius = radius,
-                        ),
-                        radius = radius,
-                        center = center,
-                    )
-                }
-            }
-
-            // Blurred glow silhouette of the morphing refresh shape on Android 12+
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PullToRefreshDefaults.LoadingIndicator(
-                    state = state,
-                    isRefreshing = isRefreshing,
-                    modifier = Modifier
-                        .blur(radius = 8.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                        .graphicsLayer {
-                            compositingStrategy = CompositingStrategy.Offscreen
-                            alpha = (0.72f * pullStrength).coerceIn(0f, 1f)
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.linearGradient(
-                                    0.0f to c0,
-                                    0.58f to c1,
-                                    1.0f to c2,
-                                    start = Offset.Zero,
-                                    end = Offset(size.width, size.height),
-                                ),
-                                blendMode = BlendMode.SrcIn,
-                            )
-                        },
-                    containerColor = Color.Transparent,
-                    color = Color.White,
-                    elevation = 0.dp,
-                )
-            }
-        }
-
-        // Foreground morphing indicator tinted with the exact progress-bar gradient
-        PullToRefreshDefaults.LoadingIndicator(
-            state = state,
-            isRefreshing = isRefreshing,
+        LoadingIndicator(
             modifier = Modifier
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .size(44.dp)
+                .graphicsLayer {
+                    clip = false
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
                 .drawWithContent {
                     drawContent()
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            0.0f to c0,
-                            0.58f to c1,
-                            1.0f to c2,
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        ),
-                        blendMode = BlendMode.SrcIn,
-                    )
+                    if (hasGradient) {
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                0.0f to c0,
+                                0.55f to c1,
+                                1.0f to c2,
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            ),
+                            blendMode = BlendMode.SrcIn,
+                        )
+                    }
                 },
-            containerColor = containerColor,
-            color = Color.White,
-            elevation = elevation,
+            color = if (hasGradient) Color.White else color,
         )
     }
 }

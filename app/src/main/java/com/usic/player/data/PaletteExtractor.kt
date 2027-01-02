@@ -192,42 +192,57 @@ object PaletteExtractor {
         isDark: Boolean,
         fallback: GradientPalette,
     ): GradientPalette {
-        val palette = Palette.from(bitmap).resizeBitmapArea(64 * 64).maximumColorCount(16).generate()
-        val ordered = if (isDark) {
-            listOfNotNull(
-                palette.vibrantSwatch,
-                palette.dominantSwatch,
-                palette.lightVibrantSwatch,
-                palette.darkVibrantSwatch,
-                palette.mutedSwatch,
-                palette.darkMutedSwatch,
-            ) + palette.swatches
-        } else {
-            listOfNotNull(
-                palette.vibrantSwatch,
-                palette.dominantSwatch,
-                palette.lightVibrantSwatch,
-                palette.mutedSwatch,
-                palette.lightMutedSwatch,
-                palette.darkVibrantSwatch,
-            ) + palette.swatches
-        }
-        if (ordered.isEmpty()) return fallback
+        val palette = Palette.from(bitmap)
+            .resizeBitmapArea(64 * 64)
+            .maximumColorCount(24)
+            .generate()
+        val allSwatches = palette.swatches
+        if (allSwatches.isEmpty()) return fallback
 
-        val hsls = ordered.map { colorToHsl(Color(it.rgb)) }
+        val maxPop = allSwatches.maxOf { it.population }.coerceAtLeast(1).toFloat()
+
+        data class ScoredSwatch(
+            val hsl: Hsl,
+            val score: Float,
+            val popRatio: Float,
+        )
+
+        val scored = allSwatches.map { sw ->
+            val hsl = colorToHsl(Color(sw.rgb))
+            val popRatio = sw.population.toFloat() / maxPop
+            // Ignore extreme near-black / near-white washes when scoring primary expressive hue
+            val lightnessScore = 1f - abs(hsl.l - 0.50f).coerceIn(0f, 0.50f) * 1.4f
+            val chromaScore = (hsl.s * 1.15f).coerceIn(0f, 1.0f)
+            val totalScore = popRatio * 0.52f + chromaScore * 0.34f + lightnessScore * 0.14f
+            ScoredSwatch(hsl = hsl, score = totalScore, popRatio = popRatio)
+        }.sortedByDescending { it.score }
+
         fun hueDist(a: Float, b: Float): Float {
             val d = abs(a - b) % 360f
             return min(d, 360f - d)
         }
         fun shift(hsl: Hsl, delta: Float): Hsl =
-            Hsl((hsl.h + delta + 360f) % 360f, (hsl.s * 0.95f).coerceIn(0.3f, 0.78f), hsl.l)
+            Hsl((hsl.h + delta + 360f) % 360f, (hsl.s * 0.90f).coerceIn(0.28f, 0.78f), hsl.l)
 
-        val primary = hsls.firstOrNull { it.s >= 0.14f } ?: hsls.first()
-        val secondary = hsls.firstOrNull { it.s >= 0.12f && hueDist(it.h, primary.h) >= 26f } ?: shift(primary, 42f)
-        val tertiary = hsls.firstOrNull {
-            it.s >= 0.1f && hueDist(it.h, primary.h) >= 26f && hueDist(it.h, secondary.h) >= 26f
-        } ?: shift(primary, -48f)
-        val highlight = hsls.firstOrNull { it.s >= 0.22f && it.l in 0.35f..0.78f } ?: shift(secondary, 22f)
+        val primaryCandidate = scored.firstOrNull { it.hsl.s >= 0.18f && it.hsl.l in 0.16f..0.82f }
+            ?: scored.firstOrNull { it.hsl.s >= 0.12f }
+            ?: scored.first()
+        val primary = primaryCandidate.hsl
+
+        val secondary = scored.firstOrNull {
+            it.hsl.s >= 0.16f && it.hsl.l in 0.14f..0.84f && hueDist(it.hsl.h, primary.h) >= 28f
+        }?.hsl ?: shift(primary, 38f)
+
+        val tertiary = scored.firstOrNull {
+            it.hsl.s >= 0.14f &&
+                it.hsl.l in 0.14f..0.86f &&
+                hueDist(it.hsl.h, primary.h) >= 28f &&
+                hueDist(it.hsl.h, secondary.h) >= 28f
+        }?.hsl ?: shift(primary, -46f)
+
+        val highlight = scored.firstOrNull {
+            it.hsl.s >= 0.24f && it.hsl.l in 0.32f..0.78f && hueDist(it.hsl.h, primary.h) <= 110f
+        }?.hsl ?: shift(secondary, 20f)
 
         return buildGradientPaletteFromSwatches(primary, secondary, tertiary, highlight, isDark)
     }

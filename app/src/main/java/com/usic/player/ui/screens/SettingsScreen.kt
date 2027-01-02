@@ -763,10 +763,8 @@ fun SettingsScreen(
                             accent = accent,
                             onClick = {
                                 val next = when (settings.backgroundMotion) {
-                                    BackgroundMotion.AMBIENT -> BackgroundMotion.FLOWING
-                                    BackgroundMotion.FLOWING -> BackgroundMotion.LIQUID
                                     BackgroundMotion.LIQUID -> BackgroundMotion.VIBRANT
-                                    BackgroundMotion.VIBRANT -> BackgroundMotion.AMBIENT
+                                    BackgroundMotion.VIBRANT -> BackgroundMotion.LIQUID
                                 }
                                 onUpdateSettings { it.copy(backgroundMotion = next) }
                             },
@@ -951,23 +949,6 @@ fun SettingsScreen(
                             accent = accent,
                             onCheckedChange = { v -> onUpdateSettings { it.copy(pauseOnMute = v) } },
                             testTag = "settings_pause_on_mute_toggle",
-                        )
-                    }
-                    item {
-                        SettingsCycleRow(
-                            title = "Lyrics text size",
-                            value = settings.lyricsTextSize.label,
-                            accent = accent,
-                            onClick = {
-                                val next = when (settings.lyricsTextSize) {
-                                    LyricsTextSize.SMALL -> LyricsTextSize.MEDIUM
-                                    LyricsTextSize.MEDIUM -> LyricsTextSize.LARGE
-                                    LyricsTextSize.LARGE -> LyricsTextSize.XLARGE
-                                    LyricsTextSize.XLARGE -> LyricsTextSize.SMALL
-                                }
-                                onUpdateSettings { it.copy(lyricsTextSize = next) }
-                            },
-                            testTag = "settings_lyrics_text_size",
                         )
                     }
                     item {

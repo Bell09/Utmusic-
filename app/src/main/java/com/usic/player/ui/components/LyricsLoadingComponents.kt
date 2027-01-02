@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,7 +82,7 @@ fun Modifier.lyricsExpressiveEntrance(
 @Composable
 fun Modifier.lyricsLoadingPill(
     color: Color,
-    highlight: Color = Color.White,
+    highlight: Color = MaterialTheme.colorScheme.primary,
     periodMs: Int = 1300,
     delayMs: Int = 0,
 ): Modifier {
@@ -186,7 +187,7 @@ fun LyricsRefreshIndicator(
         ExpressiveLoadingIndicator(
             modifier = Modifier.size(38.dp),
             color = accent,
-            containerColor = Color.Black.copy(alpha = 0.45f),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f),
             contained = true,
             contentDescription = "Refreshing lyrics",
         )
@@ -199,7 +200,7 @@ fun LyricsRefreshIndicator(
 @Composable
 fun Modifier.lyricsTranslatingShimmer(
     active: Boolean,
-    color: Color = Color.White,
+    color: Color = MaterialTheme.colorScheme.tertiary,
     periodMs: Int = 1200,
 ): Modifier {
     if (!active) return this

@@ -149,6 +149,7 @@ internal fun WavyProgress(
     val wavelength = WavyIndicatorDefaults.LinearDeterminateWavelength * scale
     val containerHeight = WavyIndicatorDefaults.LinearContainerHeight * scale
     val phase = rememberWavePhase(moving, cycleMillis = 1_000L)
+    val liquidShift = rememberWavePhase(moving, cycleMillis = 3_600L)
     val fullPath = remember { Path() }
     val progressPath = remember { Path() }
     val pathMeasure = remember { PathMeasure() }
@@ -220,26 +221,33 @@ internal fun WavyProgress(
                                 val c0 = waveColors[0]
                                 val c1 = waveColors[1]
                                 val c2 = waveColors.last()
+                                // Organic liquid gradient flowing gently along the played wave
+                                val flowWave = kotlin.math.sin(liquidShift.value * (kotlin.math.PI * 2.0)).toFloat()
+                                val midStop = (0.48f + flowWave * 0.16f).coerceIn(0.26f, 0.72f)
+                                val flowStart = shift - activeEnd * 0.22f * flowWave
+                                val flowEnd = shift + activeEnd * (1.0f + 0.18f * (1f - flowWave))
                                 val barBrush = Brush.horizontalGradient(
                                     0.0f to c0,
-                                    0.58f to c1,
-                                    1.0f to c2,
-                                    startX = shift,
-                                    endX = shift + activeEnd,
+                                    (midStop * 0.65f).coerceIn(0.12f, 0.55f) to c1,
+                                    midStop to androidx.compose.ui.graphics.lerp(c1, c2, 0.5f),
+                                    0.86f to c2,
+                                    1.0f to androidx.compose.ui.graphics.lerp(c2, Color.White, if (isDarkSurface) 0.28f else 0.10f),
+                                    startX = flowStart,
+                                    endX = flowEnd.coerceAtLeast(flowStart + 1f),
                                 )
                                 if (glowEnabled) {
+                                    // Smooth, normalized dual-tier liquid halo
                                     val glowTiers = listOf(
-                                        3.8f to (if (isDarkSurface) 0.11f else 0.08f),
-                                        2.4f to (if (isDarkSurface) 0.22f else 0.14f),
-                                        1.55f to (if (isDarkSurface) 0.36f else 0.22f),
+                                        2.85f to (if (isDarkSurface) 0.12f else 0.07f),
+                                        1.70f to (if (isDarkSurface) 0.24f else 0.14f),
                                     )
                                     glowTiers.forEach { (widthMult, tierAlpha) ->
                                         val tierBrush = Brush.horizontalGradient(
-                                            0.0f to c0.copy(alpha = tierAlpha * 0.72f),
-                                            0.58f to c1.copy(alpha = tierAlpha * 0.88f),
+                                            0.0f to c0.copy(alpha = tierAlpha * 0.65f),
+                                            midStop to c1.copy(alpha = tierAlpha * 0.85f),
                                             1.0f to c2.copy(alpha = tierAlpha),
-                                            startX = shift,
-                                            endX = shift + activeEnd,
+                                            startX = flowStart,
+                                            endX = flowEnd.coerceAtLeast(flowStart + 1f),
                                         )
                                         drawPath(
                                             path = progressPath,
@@ -250,10 +258,14 @@ internal fun WavyProgress(
                                 }
                                 drawPath(progressPath, barBrush, style = stroke)
                                 if (glowEnabled) {
+                                    // Moving liquid specular highlight sliding smoothly along the bar
+                                    val crest = (liquidShift.value).coerceIn(0f, 1f)
                                     val sheenBrush = Brush.horizontalGradient(
-                                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.16f else 0.12f),
-                                        0.75f to Color.White.copy(alpha = if (isDarkSurface) 0.38f else 0.24f),
-                                        1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.72f else 0.45f),
+                                        0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.10f else 0.06f),
+                                        (crest - 0.16f).coerceIn(0.05f, 0.88f) to Color.White.copy(alpha = if (isDarkSurface) 0.14f else 0.08f),
+                                        crest.coerceIn(0.10f, 0.94f) to Color.White.copy(alpha = if (isDarkSurface) 0.56f else 0.34f),
+                                        (crest + 0.16f).coerceIn(0.16f, 0.98f) to Color.White.copy(alpha = if (isDarkSurface) 0.20f else 0.12f),
+                                        1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.62f else 0.36f),
                                         startX = shift,
                                         endX = shift + activeEnd,
                                     )

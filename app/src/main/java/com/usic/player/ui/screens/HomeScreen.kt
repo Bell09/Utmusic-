@@ -175,10 +175,13 @@ fun HomeScreen(
                 isRefreshing = uiState.isHomeRefreshing,
                 containerColor = Color.Transparent,
                 color = refreshIndicatorColor,
+                elevation = 0.dp,
                 glowColors = refreshWaveColors,
-                glowEnabled = refreshWaveColors.size >= 2,
+                glowEnabled = false,
                 isDarkSurface = isDarkSurface,
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp),
             )
         },
         modifier = modifier.fillMaxSize(),

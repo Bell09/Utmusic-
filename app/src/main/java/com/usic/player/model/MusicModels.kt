@@ -31,8 +31,24 @@ enum class AppFont(val label: String) {
     ALLO("Allo"),
 }
 
-@Serializable
-enum class BackgroundMotion { AMBIENT, FLOWING, LIQUID, VIBRANT }
+@Serializable(with = BackgroundMotionSerializer::class)
+enum class BackgroundMotion { LIQUID, VIBRANT }
+
+object BackgroundMotionSerializer : kotlinx.serialization.KSerializer<BackgroundMotion> {
+    override val descriptor = kotlinx.serialization.descriptors.PrimitiveSerialDescriptor(
+        "BackgroundMotion",
+        kotlinx.serialization.descriptors.PrimitiveKind.STRING,
+    )
+    override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: BackgroundMotion) {
+        encoder.encodeString(value.name)
+    }
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): BackgroundMotion {
+        return when (decoder.decodeString().uppercase()) {
+            "VIBRANT" -> BackgroundMotion.VIBRANT
+            else -> BackgroundMotion.LIQUID
+        }
+    }
+}
 
 enum class NavTab { HOME, LIBRARY, SEARCH, SETTINGS }
 
@@ -225,19 +241,19 @@ data class AppSettingsState(
     val contentFilterExplicit: Boolean = false,
     val contentFilterShort: Boolean = false,
     val contentFilterMinDurationSec: Int = 45,
-    val lyricsTextSize: LyricsTextSize = LyricsTextSize.MEDIUM,
+    val lyricsTextSize: LyricsTextSize = LyricsTextSize.XLARGE,
     val lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
     val lyricsAutoScroll: Boolean = true,
     val lyricsAnimationStyle: String = "APPLE",
     val lyricsTextZoom: Float = 1f,
-    val lyricsTextSizeSp: Float = 25f,
-    val lyricsLineSpacing: Float = 1.28f,
+    val lyricsTextSizeSp: Float = 35f,
+    val lyricsLineSpacing: Float = 1.8f,
     val lyricsKeepScreenOn: Boolean = false,
     val lyricsRomanize: Boolean = false,
     val lyricsTranslationLanguage: String = "",
     val lyricsTextPosition: String = "CENTER",
     val lyricsClickToSeek: Boolean = true,
-    val lyricsProgressiveBlur: Boolean = false,
+    val lyricsProgressiveBlur: Boolean = true,
     val lyricsShowTranslations: Boolean = true,
     val lyricsShowBackgroundLines: Boolean = false,
     val exploreCountryCode: String = "ZZ",

@@ -52,18 +52,22 @@ val UtBounceSpring = spring<Float>(
     stiffness = 460f,
 )
 
-/** Normalized, subtle dynamic-theme text glow for headings and active navigation labels. */
+/** Normalized, clean Material 3 Expressive text glow for headings and active navigation labels. */
 fun headingGlowShadow(
     accent: Color,
     isLight: Boolean = false,
-    blurRadius: Float = 12f,
-    alpha: Float = 0.28f,
-): Shadow = Shadow(
-    color = if (isLight) accent.copy(alpha = alpha * 0.40f)
-    else lerp(accent, Color.White, 0.14f).copy(alpha = alpha),
-    offset = Offset.Zero,
-    blurRadius = if (isLight) blurRadius * 0.65f else blurRadius,
-)
+    blurRadius: Float = 8f,
+    alpha: Float = 0.20f,
+): Shadow {
+    val safeBlur = if (isLight) (blurRadius * 0.48f).coerceAtMost(5.5f) else (blurRadius * 0.72f).coerceAtMost(9.5f)
+    val safeAlpha = if (isLight) (alpha * 0.34f).coerceAtMost(0.11f) else (alpha * 0.72f).coerceAtMost(0.22f)
+    return Shadow(
+        color = if (isLight) accent.copy(alpha = safeAlpha)
+        else lerp(accent, Color.White, 0.16f).copy(alpha = safeAlpha),
+        offset = Offset.Zero,
+        blurRadius = safeBlur,
+    )
+}
 
 /**
  * Non-consuming tactile press-scale animation that peeks PointerEventPass.Initial

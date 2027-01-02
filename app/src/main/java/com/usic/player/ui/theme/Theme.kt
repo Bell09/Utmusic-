@@ -114,29 +114,38 @@ data class UsicTokens(
     val textHeading: Color = Color(0xFFA6B1FF),
     val accentSoft: Color = Color(0xFF98A6FF),
     val textOnAccent: Color = Color.White,
+    val primaryContainer: Color = Color(0xFF3E1922),
+    val onPrimaryContainer: Color = Color(0xFFFFD9DE),
+    val onSecondary: Color = Color.White,
+    val secondaryContainer: Color = Color(0xFF2D1E32),
+    val onSecondaryContainer: Color = Color(0xFFF3DAF5),
+    val tertiary: Color = Color(0xFF5FC4E8),
+    val onTertiary: Color = Color(0xFF0E1016),
+    val tertiaryContainer: Color = Color(0xFF162D38),
+    val onTertiaryContainer: Color = Color(0xFFCDE9F5),
     val isLight: Boolean = false,
     val appStyle: AppStyle = AppStyle.FROST,
     val themeMode: ThemeMode = ThemeMode.DARK,
 ) {
     val cardBg: Color
         get() = when (appStyle) {
-            AppStyle.GLASS -> if (isLight) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.07f)
-            AppStyle.FROST -> if (isLight) Color(0xFFF4F4F6) else Color(0xFF141418).copy(alpha = 0.88f)
-            AppStyle.SOLID -> if (isLight) Color(0xFFF7F7F9) else Color(0xFF121216)
+            AppStyle.GLASS -> if (isLight) Color.Black.copy(alpha = 0.045f) else Color.White.copy(alpha = 0.07f)
+            AppStyle.FROST -> if (isLight) surface.copy(alpha = 0.78f) else surface.copy(alpha = 0.84f)
+            AppStyle.SOLID -> if (isLight) surface else surface
         }
 
     val cardBorder: Color
         get() = when (appStyle) {
             AppStyle.GLASS -> if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
-            AppStyle.FROST -> if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.08f)
-            AppStyle.SOLID -> if (isLight) Color(0xFFE5E5EA) else outline
+            AppStyle.FROST -> if (isLight) Color.Black.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.08f)
+            AppStyle.SOLID -> outline
         }
 
     val glassPillBg: Color
-        get() = if (isLight) Color.White.copy(alpha = 0.68f) else Color.Black.copy(alpha = 0.36f)
+        get() = if (isLight) Color.White.copy(alpha = 0.74f) else Color.Black.copy(alpha = 0.36f)
 
     val glassPillBorder: Color
-        get() = if (isLight) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f)
+        get() = if (isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.22f)
 }
 
 val LocalUsicTokens = staticCompositionLocalOf { UsicTokens() }
@@ -155,7 +164,16 @@ fun UsicTheme(
         lightColorScheme(
             primary = tokens.accent,
             onPrimary = tokens.textOnAccent,
+            primaryContainer = tokens.primaryContainer,
+            onPrimaryContainer = tokens.onPrimaryContainer,
             secondary = tokens.accentSoft,
+            onSecondary = tokens.onSecondary,
+            secondaryContainer = tokens.secondaryContainer,
+            onSecondaryContainer = tokens.onSecondaryContainer,
+            tertiary = tokens.tertiary,
+            onTertiary = tokens.onTertiary,
+            tertiaryContainer = tokens.tertiaryContainer,
+            onTertiaryContainer = tokens.onTertiaryContainer,
             background = tokens.bg,
             onBackground = tokens.text,
             surface = tokens.surface,
@@ -163,12 +181,22 @@ fun UsicTheme(
             surfaceVariant = tokens.surfaceVariant,
             onSurfaceVariant = tokens.textMuted,
             outline = tokens.outline,
+            outlineVariant = tokens.outline.copy(alpha = 0.55f),
         )
     } else {
         darkColorScheme(
             primary = tokens.accent,
             onPrimary = tokens.textOnAccent,
+            primaryContainer = tokens.primaryContainer,
+            onPrimaryContainer = tokens.onPrimaryContainer,
             secondary = tokens.accentSoft,
+            onSecondary = tokens.onSecondary,
+            secondaryContainer = tokens.secondaryContainer,
+            onSecondaryContainer = tokens.onSecondaryContainer,
+            tertiary = tokens.tertiary,
+            onTertiary = tokens.onTertiary,
+            tertiaryContainer = tokens.tertiaryContainer,
+            onTertiaryContainer = tokens.onTertiaryContainer,
             background = tokens.bg,
             onBackground = tokens.text,
             surface = tokens.surface,
@@ -176,6 +204,7 @@ fun UsicTheme(
             surfaceVariant = tokens.surfaceVariant,
             onSurfaceVariant = tokens.textMuted,
             outline = tokens.outline,
+            outlineVariant = tokens.outline.copy(alpha = 0.55f),
         )
     }
 

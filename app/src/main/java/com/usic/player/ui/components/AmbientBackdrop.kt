@@ -183,8 +183,8 @@ fun AmbientBackdrop(
     }
 
     // Metrolist's exact blurred-rotating-artwork liquid renderer (all API levels).
-    // Forced for ALL BackgroundMotion modes when artwork exists; without artwork the
-    // palette-based AMBIENT/FLOWING/LIQUID/VIBRANT renderers below remain as a fallback.
+    // Forced for LIQUID and VIBRANT modes when artwork exists; without artwork the
+    // palette-based LIQUID/VIBRANT renderers below remain as a fallback.
     val metroLiquid = !artworkUrl.isNullOrBlank()
 
     if (metroLiquid) {
@@ -197,7 +197,7 @@ fun AmbientBackdrop(
         return
     }
 
-    // No artwork URL: the palette/canvas plume fallback for all four motion modes.
+    // No artwork URL: the palette/canvas plume fallback for LIQUID and VIBRANT modes.
     LiquidCanvasFallback(
         paletteProvider = currentPalette,
         timeProvider = { liquidTime },

@@ -262,14 +262,14 @@ private fun UsicApp(
     val targetBgColor = remember(settings.themeMode, uiState.effectiveAccentHex) {
         when (settings.themeMode) {
             ThemeMode.DARK -> Color.Black
-            ThemeMode.LIGHT -> Color(0xFFF4F5FC)
+            ThemeMode.LIGHT -> Color(0xFFFAF9FC)
             ThemeMode.VIBRANT -> computeVibrantBg(uiState.effectiveAccentHex)
         }
     }
-    val targetAccentColor = remember(uiState.effectiveAccentHex) { parseHexColor(uiState.effectiveAccentHex) }
     val textPalette = remember(activePalette, targetBgColor, uiState.effectiveAccentHex) {
         computeDynamicTextPalette(activePalette, targetBgColor, uiState.effectiveAccentHex)
     }
+    val targetAccentColor = textPalette.primary
 
     val bgColor by androidx.compose.animation.animateColorAsState(
         targetValue = targetBgColor,
@@ -332,19 +332,98 @@ private fun UsicApp(
         animationSpec = androidx.compose.animation.core.tween(550),
         label = "dyn_accent_soft",
     )
+    val dynSurface by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.surfaceTinted,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_surface",
+    )
+    val dynSurfaceVariant by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.surfaceVariantTinted,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_surface_variant",
+    )
+    val dynPrimaryContainer by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.primaryContainer,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_primary_container",
+    )
+    val dynOnPrimaryContainer by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.onPrimaryContainer,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_on_primary_container",
+    )
+    val dynSecondaryContainer by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.secondaryContainer,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_secondary_container",
+    )
+    val dynOnSecondaryContainer by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.onSecondaryContainer,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_on_secondary_container",
+    )
+    val dynTertiary by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.tertiary,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_tertiary",
+    )
+    val dynTertiaryContainer by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.tertiaryContainer,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_tertiary_container",
+    )
+    val dynOnTertiaryContainer by androidx.compose.animation.animateColorAsState(
+        targetValue = textPalette.onTertiaryContainer,
+        animationSpec = androidx.compose.animation.core.tween(550),
+        label = "dyn_on_tertiary_container",
+    )
+    val dynTextOnAccent = remember(accentColor) {
+        if (com.usic.player.ui.theme.relativeLuminance(accentColor) > 0.42f) Color(0xFF0E1016) else Color.White
+    }
 
-    val tokens = remember(accentColor, bgColor, dynText, dynTextMuted, dynTextHeading, dynAccentSoft, textPalette.textOnAccent, isDarkTheme, settings.appStyle, settings.themeMode) {
+    val tokens = remember(
+        accentColor,
+        bgColor,
+        dynSurface,
+        dynSurfaceVariant,
+        dynText,
+        dynTextMuted,
+        dynTextHeading,
+        dynAccentSoft,
+        dynTextOnAccent,
+        dynPrimaryContainer,
+        dynOnPrimaryContainer,
+        dynSecondaryContainer,
+        dynOnSecondaryContainer,
+        dynTertiary,
+        dynTertiaryContainer,
+        dynOnTertiaryContainer,
+        textPalette.onSecondary,
+        textPalette.onTertiary,
+        isDarkTheme,
+        settings.appStyle,
+        settings.themeMode,
+    ) {
         UsicTokens(
             accent = accentColor,
             bg = bgColor,
-            surface = if (isDarkTheme) Color(0xFF0D0D12) else Color.White,
-            surfaceVariant = if (isDarkTheme) Color(0xFF1C1C22) else Color(0xFFECECF2),
-            outline = if (isDarkTheme) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f),
+            surface = dynSurface,
+            surfaceVariant = dynSurfaceVariant,
+            outline = if (isDarkTheme) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.12f),
             text = dynText,
             textMuted = dynTextMuted,
             textHeading = dynTextHeading,
             accentSoft = dynAccentSoft,
-            textOnAccent = textPalette.textOnAccent,
+            textOnAccent = dynTextOnAccent,
+            primaryContainer = dynPrimaryContainer,
+            onPrimaryContainer = dynOnPrimaryContainer,
+            onSecondary = textPalette.onSecondary,
+            secondaryContainer = dynSecondaryContainer,
+            onSecondaryContainer = dynOnSecondaryContainer,
+            tertiary = dynTertiary,
+            onTertiary = textPalette.onTertiary,
+            tertiaryContainer = dynTertiaryContainer,
+            onTertiaryContainer = dynOnTertiaryContainer,
             isLight = !isDarkTheme,
             appStyle = settings.appStyle,
             themeMode = settings.themeMode,

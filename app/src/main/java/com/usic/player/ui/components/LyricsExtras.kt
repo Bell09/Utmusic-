@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,8 +69,12 @@ const val LYRICS_TEXT_POSITION_TOP = "TOP"
 const val LYRICS_TEXT_POSITION_CENTER = "CENTER"
 const val LYRICS_TEXT_POSITION_BOTTOM = "BOTTOM"
 
-/** Metrolist auto-positions the active lyric line at the viewport center. */
-fun lyricsTextPositionAnchor(position: String): Float = LYRICS_SCROLL_ANCHOR
+/** Maps the lyrics position setting to its viewport anchor fraction for auto-reflow. */
+fun lyricsTextPositionAnchor(position: String): Float = when (position.uppercase()) {
+    LYRICS_TEXT_POSITION_TOP -> 0.30f
+    LYRICS_TEXT_POSITION_BOTTOM -> 0.70f
+    else -> LYRICS_SCROLL_ANCHOR
+}
 
 /**
  * Display-rate interpolated playback clock anchored to ExoPlayer's position for smooth
@@ -185,7 +190,7 @@ fun AnimatedGlyphLyrics(
             if (cleanBg != null) {
                 Text(
                     text = cleanBg,
-                    color = Color.White.copy(alpha = 0.60f),
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f),
                     fontFamily = LocalAlloFontFamily.current,
                     fontSize = (fontSize * 0.72f).coerceAtLeast(11f).sp,
                     fontWeight = FontWeight.Medium,
@@ -256,10 +261,11 @@ fun LyricsSelectionBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(Color(0xFF14161D).copy(alpha = 0.94f))
+            .background(colorScheme.surfaceVariant.copy(alpha = 0.94f))
             .border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
             .testTag("lyrics_selection_bar"),
@@ -268,7 +274,7 @@ fun LyricsSelectionBar(
     ) {
         Text(
             text = "$count selected",
-            color = Color.White,
+            color = colorScheme.onSurface,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(end = 6.dp),
@@ -277,7 +283,7 @@ fun LyricsSelectionBar(
             Icon(
                 imageVector = Icons.Rounded.ContentCopy,
                 contentDescription = "Copy selected lyrics",
-                tint = Color.White,
+                tint = colorScheme.onSurface,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -293,7 +299,7 @@ fun LyricsSelectionBar(
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Cancel selection",
-                tint = Color.White.copy(alpha = 0.72f),
+                tint = colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -393,6 +399,7 @@ fun LyricsControlChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -404,10 +411,14 @@ fun LyricsControlChip(
             modifier = Modifier
                 .heightIn(min = 28.dp)
                 .clip(RoundedCornerShape(9.dp))
-                .background(if (selected) accent.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.07f))
+                .background(
+                    if (selected) colorScheme.primaryContainer.copy(alpha = 0.88f)
+                    else colorScheme.onSurface.copy(alpha = 0.07f),
+                )
                 .border(
                     1.dp,
-                    if (selected) accent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.14f),
+                    if (selected) accent.copy(alpha = 0.72f)
+                    else colorScheme.onSurface.copy(alpha = 0.14f),
                     RoundedCornerShape(9.dp),
                 )
                 .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -415,7 +426,7 @@ fun LyricsControlChip(
         ) {
             Text(
                 text = label,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
                 fontSize = 11.5.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
@@ -439,7 +450,7 @@ fun LyricsTranslationControl(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Translation", color = Color.White.copy(alpha = 0.68f), fontSize = 11.5.sp)
+            Text("Translation", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
             LyricsControlChip(
                 label = if (showTranslations) "Show" else "Hidden",
                 selected = showTranslations,
@@ -493,12 +504,6 @@ fun LyricsLayoutControls(
                 selected = clickToSeek,
                 accent = accent,
                 onClick = { onToggleClickToSeek(!clickToSeek) },
-            )
-            LyricsControlChip(
-                label = "Edge blur",
-                selected = progressiveBlur,
-                accent = accent,
-                onClick = { onToggleProgressiveBlur(!progressiveBlur) },
             )
             LyricsControlChip(
                 label = "Translations",

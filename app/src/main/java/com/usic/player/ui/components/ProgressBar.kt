@@ -242,13 +242,29 @@ internal fun resolveExpressiveWaveBarColors(
     highlightColor: Color,
     isDarkSurface: Boolean,
 ): ExpressiveWaveBarPalette {
-    val glowStart = boostVibrantGlowColor(primaryColor, isDarkSurface = isDarkSurface, minSat = 0.78f, lightnessBoost = 0.04f)
-    val glowMid = boostVibrantGlowColor(secondaryColor, isDarkSurface = isDarkSurface, minSat = 0.84f, lightnessBoost = 0.08f)
-    val glowEnd = boostVibrantGlowColor(highlightColor, isDarkSurface = isDarkSurface, minSat = 0.82f, lightnessBoost = 0.14f)
-    val barStart = lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
-    val barMid = lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
-    val barTip = lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
-    val indicator = lerpColor(barStart, barMid, 0.45f)
+    val pHsl = com.usic.player.ui.theme.colorToHsl(primaryColor)
+    val sHsl = com.usic.player.ui.theme.colorToHsl(secondaryColor)
+    val hDist = kotlin.math.min(
+        kotlin.math.abs(pHsl.h - sHsl.h) % 360f,
+        360f - (kotlin.math.abs(pHsl.h - sHsl.h) % 360f),
+    )
+    // Guarantee liquid chromatic flow even for monochromatic album covers.
+    val shiftedSecondary = if (hDist < 22f) {
+        com.usic.player.ui.theme.hslToColor(
+            h = (pHsl.h + 34f) % 360f,
+            s = (pHsl.s * 1.05f).coerceIn(0.45f, 0.90f),
+            l = pHsl.l,
+        )
+    } else {
+        secondaryColor
+    }
+    val glowStart = boostVibrantGlowColor(primaryColor, isDarkSurface = isDarkSurface, minSat = 0.68f, maxSat = 0.92f, lightnessBoost = 0.02f)
+    val glowMid = boostVibrantGlowColor(shiftedSecondary, isDarkSurface = isDarkSurface, minSat = 0.72f, maxSat = 0.94f, lightnessBoost = 0.07f)
+    val glowEnd = boostVibrantGlowColor(highlightColor, isDarkSurface = isDarkSurface, minSat = 0.70f, maxSat = 0.94f, lightnessBoost = 0.13f)
+    val barStart = lerpColor(glowStart, if (isDarkSurface) Color.White else glowMid, if (isDarkSurface) 0.10f else 0.08f)
+    val barMid = lerpColor(glowMid, Color.White, if (isDarkSurface) 0.20f else 0.08f)
+    val barTip = lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.44f else 0.18f)
+    val indicator = lerpColor(barStart, barMid, 0.50f)
     return ExpressiveWaveBarPalette(
         start = barStart,
         mid = barMid,

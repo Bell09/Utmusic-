@@ -18,24 +18,6 @@ data class BackgroundMotionSpec(
 )
 
 fun motionSpec(motion: BackgroundMotion): BackgroundMotionSpec = when (motion) {
-    BackgroundMotion.AMBIENT -> BackgroundMotionSpec(
-        id = motion,
-        label = "Ambient",
-        durationScale = 1.50f,
-        orbAlphaBoost = 0.88f,
-        orbitScale = 0.82f,
-        liquidWarp = 0.78f,
-        causticStrength = 0.30f,
-    )
-    BackgroundMotion.FLOWING -> BackgroundMotionSpec(
-        id = motion,
-        label = "Flowing",
-        durationScale = 1.05f,
-        orbAlphaBoost = 1.00f,
-        orbitScale = 1.00f,
-        liquidWarp = 1.08f,
-        causticStrength = 0.45f,
-    )
     BackgroundMotion.LIQUID -> BackgroundMotionSpec(
         id = motion,
         label = "Liquid",
@@ -63,14 +45,6 @@ data class GradientPalette(
     val tertiary: Color,
     val highlight: Color,
     val isDark: Boolean,
-)
-
-data class DynamicTextPalette(
-    val text: Color,
-    val textMuted: Color,
-    val textHeading: Color,
-    val accentSoft: Color,
-    val textOnAccent: Color,
 )
 
 val DefaultDarkGradient = GradientPalette(
@@ -254,64 +228,208 @@ fun contrastRatio(a: Color, b: Color): Float {
     return (max(l1, l2) + 0.05f) / (min(l1, l2) + 0.05f)
 }
 
+data class DynamicTextPalette(
+    val text: Color,
+    val textMuted: Color,
+    val textHeading: Color,
+    val accentSoft: Color,
+    val textOnAccent: Color,
+    val primary: Color = Color(0xFFFA2D48),
+    val primaryContainer: Color = Color(0xFF3E1922),
+    val onPrimaryContainer: Color = Color(0xFFFFD9DE),
+    val secondary: Color = Color(0xFF8C2F8A),
+    val onSecondary: Color = Color.White,
+    val secondaryContainer: Color = Color(0xFF2D1E32),
+    val onSecondaryContainer: Color = Color(0xFFF3DAF5),
+    val tertiary: Color = Color(0xFF197294),
+    val onTertiary: Color = Color.White,
+    val tertiaryContainer: Color = Color(0xFF162D38),
+    val onTertiaryContainer: Color = Color(0xFFCDE9F5),
+    val surfaceTinted: Color = Color(0xFF101116),
+    val surfaceVariantTinted: Color = Color(0xFF1D1E26),
+)
+
+private fun ensureContrast(
+    seedHue: Float,
+    seedSat: Float,
+    initialL: Float,
+    background: Color,
+    isDarkBg: Boolean,
+    minRatio: Float,
+    maxSat: Float = seedSat,
+    minL: Float = 0.06f,
+    maxL: Float = 0.97f,
+): Color {
+    val sat = seedSat.coerceAtMost(maxSat)
+    var l = initialL.coerceIn(minL, maxL)
+    var c = hslToColor(seedHue, sat, l)
+    var step = 0
+    while (contrastRatio(c, background) < minRatio && step < 28) {
+        l = if (isDarkBg) min(maxL, l + 0.022f) else max(minL, l - 0.022f)
+        c = hslToColor(seedHue, sat, l)
+        step++
+    }
+    return c
+}
+
 fun computeDynamicTextPalette(
     colors: GradientPalette,
     bgReference: Color,
     accentHex: String,
 ): DynamicTextPalette {
     val primaryHsl = colorToHsl(colors.primary)
+    val secondaryHsl = colorToHsl(colors.secondary)
+    val tertiaryHsl = colorToHsl(colors.tertiary)
     val highlightHsl = colorToHsl(colors.highlight)
-    val isDarkBg = relativeLuminance(bgReference) < 0.34f
+    val isDarkBg = relativeLuminance(bgReference) < 0.36f
 
-    val effectiveBg = lerpColor(
-        bgReference,
-        lerpColor(colors.primary, colors.secondary, 0.4f),
-        if (isDarkBg) 0.28f else 0.22f,
+    // Match the actual effective luminance of MetrolistLiquidBackground in both modes.
+    val effectiveBg = if (isDarkBg) {
+        lerpColor(
+            bgReference,
+            lerpColor(colors.primary, colors.secondary, 0.42f),
+            0.26f,
+        )
+    } else {
+        lerpColor(
+            Color(0xFFFAF9FC),
+            lerpColor(colors.primary, colors.secondary, 0.38f),
+            0.20f,
+        )
+    }
+
+    val pHue = primaryHsl.h
+    val sHue = if (secondaryHsl.s >= 0.12f) secondaryHsl.h else (pHue + 36f) % 360f
+    val tHue = if (tertiaryHsl.s >= 0.12f) tertiaryHsl.h else (pHue + 312f) % 360f
+    val hHue = if (highlightHsl.s >= 0.16f) highlightHsl.h else pHue
+    val baseSat = max(primaryHsl.s, highlightHsl.s).coerceIn(0.18f, 0.88f)
+
+    // Material 3 Expressive readable body text (very crisp on both dark and light liquid surfaces)
+    val textColor = ensureContrast(
+        seedHue = pHue,
+        seedSat = if (isDarkBg) (baseSat * 0.18f).coerceIn(0.06f, 0.22f) else (baseSat * 0.24f).coerceIn(0.10f, 0.28f),
+        initialL = if (isDarkBg) 0.94f else 0.12f,
+        background = effectiveBg,
+        isDarkBg = isDarkBg,
+        minRatio = if (isDarkBg) 10.5f else 9.0f,
     )
 
-    val textHue = if (highlightHsl.s > 0.12f) highlightHsl.h else primaryHsl.h
-    val baseHueSat = max(primaryHsl.s, highlightHsl.s)
-    var textL = if (isDarkBg) 0.89f else 0.16f
-    val textS = if (isDarkBg) (baseHueSat * 0.62f).coerceIn(0.28f, 0.56f) else (baseHueSat * 0.65f).coerceIn(0.32f, 0.62f)
-    var textColor = hslToColor(textHue, textS, textL)
-    repeat(10) {
-        if (contrastRatio(textColor, effectiveBg) < 7.8f) {
-            textL = if (isDarkBg) min(0.97f, textL + 0.015f) else max(0.05f, textL - 0.015f)
-            textColor = hslToColor(textHue, textS, textL)
-        }
+    // Material 3 Expressive readable secondary/muted text (artists, timestamps, inactive labels)
+    val mutedColor = ensureContrast(
+        seedHue = pHue,
+        seedSat = if (isDarkBg) (baseSat * 0.26f).coerceIn(0.10f, 0.30f) else (baseSat * 0.26f).coerceIn(0.12f, 0.30f),
+        initialL = if (isDarkBg) 0.76f else 0.32f,
+        background = effectiveBg,
+        isDarkBg = isDarkBg,
+        minRatio = if (isDarkBg) 5.5f else 5.0f,
+    )
+
+    // Material 3 Expressive primary accent derived faithfully from artwork hue
+    val expressivePrimary = ensureContrast(
+        seedHue = pHue,
+        seedSat = if (isDarkBg) (baseSat * 0.82f).coerceIn(0.46f, 0.84f) else (baseSat * 0.78f).coerceIn(0.44f, 0.78f),
+        initialL = if (isDarkBg) 0.76f else 0.36f,
+        background = effectiveBg,
+        isDarkBg = isDarkBg,
+        minRatio = if (isDarkBg) 5.8f else 4.9f,
+    )
+
+    // Expressive heading color (Home, Search, Library, active nav label)
+    val headingColor = ensureContrast(
+        seedHue = hHue,
+        seedSat = if (isDarkBg) (baseSat * 0.72f).coerceIn(0.38f, 0.78f) else (baseSat * 0.76f).coerceIn(0.42f, 0.76f),
+        initialL = if (isDarkBg) 0.84f else 0.28f,
+        background = effectiveBg,
+        isDarkBg = isDarkBg,
+        minRatio = if (isDarkBg) 7.0f else 5.8f,
+    )
+
+    val expressiveSecondary = ensureContrast(
+        seedHue = sHue,
+        seedSat = if (isDarkBg) (secondaryHsl.s * 0.74f).coerceIn(0.34f, 0.72f) else (secondaryHsl.s * 0.70f).coerceIn(0.34f, 0.68f),
+        initialL = if (isDarkBg) 0.76f else 0.38f,
+        background = effectiveBg,
+        isDarkBg = isDarkBg,
+        minRatio = if (isDarkBg) 5.4f else 4.6f,
+    )
+
+    val expressiveTertiary = ensureContrast(
+        seedHue = tHue,
+        seedSat = if (isDarkBg) (tertiaryHsl.s * 0.76f).coerceIn(0.34f, 0.74f) else (tertiaryHsl.s * 0.72f).coerceIn(0.34f, 0.68f),
+        initialL = if (isDarkBg) 0.78f else 0.37f,
+        background = effectiveBg,
+        isDarkBg = isDarkBg,
+        minRatio = if (isDarkBg) 5.4f else 4.6f,
+    )
+
+    val primaryContainer = if (isDarkBg) {
+        hslToColor(pHue, (baseSat * 0.45f).coerceIn(0.20f, 0.48f), 0.20f)
+    } else {
+        hslToColor(pHue, (baseSat * 0.68f).coerceIn(0.30f, 0.72f), 0.90f)
+    }
+    val onPrimaryContainer = if (isDarkBg) {
+        hslToColor(pHue, (baseSat * 0.65f).coerceIn(0.30f, 0.72f), 0.92f)
+    } else {
+        hslToColor(pHue, (baseSat * 0.72f).coerceIn(0.32f, 0.76f), 0.14f)
     }
 
-    var mutedL = if (isDarkBg) 0.72f else 0.34f
-    val mutedS = (baseHueSat * 0.58f).coerceIn(0.26f, 0.54f)
-    var mutedColor = hslToColor(primaryHsl.h, mutedS, mutedL)
-    repeat(12) {
-        if (contrastRatio(mutedColor, effectiveBg) < 4.7f) {
-            mutedL = if (isDarkBg) min(0.92f, mutedL + 0.025f) else max(0.12f, mutedL - 0.025f)
-            mutedColor = hslToColor(primaryHsl.h, mutedS, mutedL)
-        }
+    val secondaryContainer = if (isDarkBg) {
+        hslToColor(sHue, (secondaryHsl.s * 0.38f).coerceIn(0.16f, 0.42f), 0.20f)
+    } else {
+        hslToColor(sHue, (secondaryHsl.s * 0.56f).coerceIn(0.24f, 0.60f), 0.91f)
+    }
+    val onSecondaryContainer = if (isDarkBg) {
+        hslToColor(sHue, (secondaryHsl.s * 0.55f).coerceIn(0.22f, 0.62f), 0.92f)
+    } else {
+        hslToColor(sHue, (secondaryHsl.s * 0.64f).coerceIn(0.26f, 0.68f), 0.15f)
     }
 
-    val headingHue = if (highlightHsl.s >= 0.15f) highlightHsl.h else primaryHsl.h
-    var headingL = if (isDarkBg) 0.76f else 0.30f
-    val headingS = (baseHueSat * 0.92f).coerceIn(0.48f, 0.92f)
-    var headingColor = hslToColor(headingHue, headingS, headingL)
-    repeat(12) {
-        if (contrastRatio(headingColor, effectiveBg) < 4.9f) {
-            headingL = if (isDarkBg) min(0.92f, headingL + 0.025f) else max(0.14f, headingL - 0.025f)
-            headingColor = hslToColor(headingHue, headingS, headingL)
-        }
+    val tertiaryContainer = if (isDarkBg) {
+        hslToColor(tHue, (tertiaryHsl.s * 0.38f).coerceIn(0.16f, 0.42f), 0.21f)
+    } else {
+        hslToColor(tHue, (tertiaryHsl.s * 0.56f).coerceIn(0.24f, 0.60f), 0.91f)
+    }
+    val onTertiaryContainer = if (isDarkBg) {
+        hslToColor(tHue, (tertiaryHsl.s * 0.55f).coerceIn(0.22f, 0.62f), 0.92f)
+    } else {
+        hslToColor(tHue, (tertiaryHsl.s * 0.64f).coerceIn(0.26f, 0.68f), 0.15f)
     }
 
-    val accentSoft = hslToColor(headingHue, headingS.coerceIn(0.45f, 0.90f), if (isDarkBg) 0.74f else 0.42f)
+    val surfaceTinted = if (isDarkBg) {
+        hslToColor(pHue, (baseSat * 0.20f).coerceIn(0.06f, 0.22f), 0.065f)
+    } else {
+        hslToColor(pHue, (baseSat * 0.22f).coerceIn(0.06f, 0.24f), 0.975f)
+    }
+    val surfaceVariantTinted = if (isDarkBg) {
+        hslToColor(pHue, (baseSat * 0.22f).coerceIn(0.08f, 0.24f), 0.13f)
+    } else {
+        hslToColor(pHue, (baseSat * 0.24f).coerceIn(0.08f, 0.26f), 0.925f)
+    }
+
     val accentColor = parseHexColor(accentHex)
-    val textOnAccent = if (relativeLuminance(accentColor) > 0.44f) Color(0xFF0C1018) else Color.White
+    val textOnAccent = if (relativeLuminance(accentColor) > 0.42f) Color(0xFF0E1016) else Color.White
+    val onSecondary = if (relativeLuminance(expressiveSecondary) > 0.42f) Color(0xFF0E1016) else Color.White
+    val onTertiary = if (relativeLuminance(expressiveTertiary) > 0.42f) Color(0xFF0E1016) else Color.White
 
     return DynamicTextPalette(
         text = textColor,
-        textMuted = mutedColor.copy(alpha = if (isDarkBg) 0.90f else 0.92f),
+        textMuted = mutedColor,
         textHeading = headingColor,
-        accentSoft = accentSoft,
+        accentSoft = expressiveSecondary,
         textOnAccent = textOnAccent,
+        primary = expressivePrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = expressiveSecondary,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = expressiveTertiary,
+        onTertiary = onTertiary,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
+        surfaceTinted = surfaceTinted,
+        surfaceVariantTinted = surfaceVariantTinted,
     )
 }
 

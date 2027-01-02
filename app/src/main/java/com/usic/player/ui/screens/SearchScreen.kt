@@ -94,14 +94,6 @@ import com.usic.player.ui.theme.LocalAlloFontFamily
 import com.usic.player.ui.theme.LocalUsicTokens
 import com.usic.player.viewmodel.UsicUiState
 
-private val DEFAULT_SUGGESTIONS = listOf(
-    "Daft Punk",
-    "The Weeknd",
-    "Lo-Fi Beats",
-    "Synthwave",
-    "Tame Impala",
-)
-
 @Composable
 fun SearchScreen(
     uiState: UsicUiState,
@@ -142,9 +134,7 @@ fun SearchScreen(
         }
     }
     val hasHistory = uiState.store.searchHistory.isNotEmpty()
-    val suggestions = remember(uiState.store.searchHistory) {
-        if (hasHistory) uiState.store.searchHistory else DEFAULT_SUGGESTIONS
-    }
+    val suggestions = uiState.store.searchHistory
     val ytmResults = uiState.searchYtmResults
     val hasResults = !ytmResults.isEmpty() ||
         uiState.searchLocalResults.isNotEmpty() ||
@@ -481,8 +471,8 @@ fun SearchScreen(
             }
         }
 
-        // Recent searches / default suggestions list
-        if (uiState.searchQuery.isBlank() || (!hasResults && !uiState.searchLoading && !showLiveSuggestions)) {
+        // Recent searches list (only shown when user has real search history — no sample suggestions)
+        if (hasHistory && (uiState.searchQuery.isBlank() || (!hasResults && !uiState.searchLoading && !showLiveSuggestions))) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -492,29 +482,18 @@ fun SearchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        AnimatedContent(
-                            targetState = if (hasHistory) "Recent searches" else "Suggestions",
-                            transitionSpec = {
-                                (fadeIn(tween(180, easing = UtEasing)) + slideInVertically { it / 3 }) togetherWith
-                                    (fadeOut(tween(120)) + slideOutVertically { -it / 3 })
-                            },
-                            label = "search_suggestions_header",
-                        ) { labelText ->
-                            Text(
-                                text = labelText,
-                                color = tokens.textMuted,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.4.sp,
-                            )
-                        }
-                        if (hasHistory) {
-                            TextButton(
-                                onClick = onClearHistory,
-                                modifier = Modifier.testTag("clear_search_history_button"),
-                            ) {
-                                Text("Clear", color = accent, fontSize = 12.5.sp)
-                            }
+                        Text(
+                            text = "Recent searches",
+                            color = tokens.textMuted,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.4.sp,
+                        )
+                        TextButton(
+                            onClick = onClearHistory,
+                            modifier = Modifier.testTag("clear_search_history_button"),
+                        ) {
+                            Text("Clear", color = accent, fontSize = 12.5.sp)
                         }
                     }
 

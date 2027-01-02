@@ -271,16 +271,15 @@ data class UsicUiState(
     val effectiveAccentHex: String
         get() {
             val appSettings = store.settings
+            if (appSettings.ambientFollowsArtwork && currentTrack != null) {
+                return currentTrack.accent
+            }
             if (appSettings.materialYou) {
                 val wallpaperAccent =
                     if (appSettings.themeMode == ThemeMode.LIGHT) materialYouAccentLight else materialYouAccentDark
                 if (wallpaperAccent.isNotEmpty()) return wallpaperAccent
             }
-            return if (appSettings.ambientFollowsArtwork && currentTrack != null) {
-                currentTrack.accent
-            } else {
-                appSettings.accentColor
-            }
+            return appSettings.accentColor
         }
 }
 

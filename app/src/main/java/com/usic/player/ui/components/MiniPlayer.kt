@@ -45,12 +45,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -621,10 +625,38 @@ fun MiniPlayer(
                     }
                 }
 
+                val miniWavePalette = remember(glowStart, glowMid, glowEnd, isDarkSurface) {
+                    resolveExpressiveWaveBarColors(
+                        primaryColor = glowStart,
+                        secondaryColor = glowMid,
+                        highlightColor = glowEnd,
+                        isDarkSurface = isDarkSurface,
+                    )
+                }
+                val miniBarStart = miniWavePalette.start
+                val miniBarMid = miniWavePalette.mid
+                val miniBarTip = miniWavePalette.tip
+                val miniPlayBrush = remember(miniBarStart, miniBarMid, miniBarTip) {
+                    Brush.linearGradient(listOf(miniBarStart, miniBarMid, miniBarTip))
+                }
                 IconButton(
                     onClick = onTogglePlay,
                     modifier = Modifier
                         .tapScale(pressedScale = 0.84f)
+                        .drawBehind {
+                            val r = 20.dp.toPx()
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0f to miniBarTip.copy(alpha = if (isDarkSurface) 0.24f else 0.14f),
+                                    0.48f to miniBarMid.copy(alpha = if (isDarkSurface) 0.12f else 0.07f),
+                                    1f to Color.Transparent,
+                                    center = center,
+                                    radius = r,
+                                ),
+                                radius = r,
+                                center = center,
+                            )
+                        }
                         .testTag("mini_player_toggle_play"),
                 ) {
                     val cdText = stringResource(if (isPlaying) R.string.cd_pause else R.string.cd_play)
@@ -637,7 +669,7 @@ fun MiniPlayer(
                         label = "mini_play_morph",
                     ) { playing ->
                         if (playing) {
-                            // Bold rounded capsule double-bar pause icon matching the reference
+                            // Bold rounded capsule double-bar pause icon matching progress bar gradient
                             Canvas(
                                 modifier = Modifier
                                     .size(width = 14.dp, height = 18.dp)
@@ -647,13 +679,13 @@ fun MiniPlayer(
                                 val barH = size.height
                                 val r = CornerRadius(barW / 2f, barW / 2f)
                                 drawRoundRect(
-                                    color = tokens.text,
+                                    brush = miniPlayBrush,
                                     topLeft = Offset.Zero,
                                     size = Size(barW, barH),
                                     cornerRadius = r,
                                 )
                                 drawRoundRect(
-                                    color = tokens.text,
+                                    brush = miniPlayBrush,
                                     topLeft = Offset(size.width - barW, 0f),
                                     size = Size(barW, barH),
                                     cornerRadius = r,
@@ -663,15 +695,36 @@ fun MiniPlayer(
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = cdText,
-                                tint = tokens.text,
-                                modifier = Modifier.size(28.dp),
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            brush = miniPlayBrush,
+                                            blendMode = BlendMode.SrcIn,
+                                        )
+                                    },
                             )
                         }
                     }
                 }
             }
 
-            // Layer 2: Crisp flush bottom-edge glowing progress bar (matches pill curve with clean straight end)
+            // Layer 2: Flowing liquid Material 3 Expressive bottom-edge progress bar
+            val miniLiquidBarShift = com.usic.player.ui.components.sliders.rememberWavePhase(
+                running = isPlaying,
+                cycleMillis = 3_600L,
+            )
+            val miniBarPalette = remember(glowStart, glowMid, glowEnd, isDarkSurface) {
+                resolveExpressiveWaveBarColors(
+                    primaryColor = glowStart,
+                    secondaryColor = glowMid,
+                    highlightColor = glowEnd,
+                    isDarkSurface = isDarkSurface,
+                )
+            }
             Canvas(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -686,35 +739,41 @@ fun MiniPlayer(
 
                 // Ultra-subtle full-width hairline so the unplayed bottom edge stays clean
                 drawRect(
-                    color = if (tokens.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.06f),
+                    color = if (tokens.isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.07f),
                     topLeft = Offset(0f, h - 1.dp.toPx()),
                     size = Size(w, 1.dp.toPx()),
                 )
 
                 if (activeX > 1f) {
-                    val barStart = lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
-                    val barMid = lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
-                    val barTip = lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
+                    val barStart = miniBarPalette.start
+                    val barMid = miniBarPalette.mid
+                    val barTip = miniBarPalette.tip
+                    val flowWave = kotlin.math.sin(miniLiquidBarShift.value * (kotlin.math.PI * 2.0)).toFloat()
+                    val midStop = (0.48f + flowWave * 0.16f).coerceIn(0.26f, 0.72f)
+                    val flowStart = -activeX * 0.22f * flowWave
+                    val flowEnd = (activeX * (1.0f + 0.18f * (1f - flowWave))).coerceAtLeast(flowStart + 1f)
 
                     val barBrush = Brush.horizontalGradient(
                         0.0f to barStart,
-                        0.58f to barMid,
-                        1.0f to barTip,
-                        startX = 0f,
-                        endX = activeX,
+                        (midStop * 0.65f).coerceIn(0.12f, 0.55f) to barMid,
+                        midStop to lerpColor(barMid, barTip, 0.5f),
+                        0.86f to barTip,
+                        1.0f to lerpColor(barTip, Color.White, if (isDarkSurface) 0.28f else 0.10f),
+                        startX = flowStart,
+                        endX = flowEnd,
                     )
 
-                    // Soft multi-tier upward glow hugging the crisp bar without blurring its edges
+                    // Smooth normalized upward liquid glow hugging the crisp bar
                     val glowTiers = listOf(
-                        18.dp.toPx() to (if (isDarkSurface) 0.10f else 0.07f),
-                        12.dp.toPx() to (if (isDarkSurface) 0.20f else 0.13f),
-                        7.5.dp.toPx() to (if (isDarkSurface) 0.36f else 0.22f),
+                        15.dp.toPx() to (if (isDarkSurface) 0.09f else 0.05f),
+                        9.dp.toPx() to (if (isDarkSurface) 0.19f else 0.11f),
+                        5.5.dp.toPx() to (if (isDarkSurface) 0.30f else 0.18f),
                     )
                     glowTiers.forEach { (tierH, tierAlpha) ->
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.0f to Color.Transparent,
-                                1.0f to barTip.copy(alpha = tierAlpha),
+                                1.0f to lerpColor(barMid, barTip, 0.6f).copy(alpha = tierAlpha),
                                 startY = h - tierH,
                                 endY = h,
                             ),
@@ -723,13 +782,13 @@ fun MiniPlayer(
                         )
                     }
 
-                    // Luminous radial halo around the crisp leading edge
-                    val tipRadius = 18.dp.toPx()
+                    // Soft radial halo around the leading edge
+                    val tipRadius = 15.dp.toPx()
                     val tipCenter = Offset(activeX, h - barH * 0.5f)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.60f else 0.36f),
-                            0.32f to barTip.copy(alpha = if (isDarkSurface) 0.42f else 0.26f),
+                            0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.48f else 0.28f),
+                            0.36f to barTip.copy(alpha = if (isDarkSurface) 0.30f else 0.18f),
                             1.0f to Color.Transparent,
                             center = tipCenter,
                             radius = tipRadius,
@@ -738,19 +797,22 @@ fun MiniPlayer(
                         center = tipCenter,
                     )
 
-                    // Crisp solid gradient fill flush along the bottom edge with a clean vertical cut-off
+                    // Flowing liquid gradient fill flush along the bottom edge
                     drawRect(
                         brush = barBrush,
                         topLeft = Offset(0f, h - barH),
                         size = Size(activeX, barH),
                     )
 
-                    // Delicate bright inner highlight along the top edge of the bar so it feels backlit
+                    // Moving liquid specular highlight sliding smoothly along the top edge
+                    val crest = miniLiquidBarShift.value.coerceIn(0f, 1f)
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.18f else 0.14f),
-                            0.75f to Color.White.copy(alpha = if (isDarkSurface) 0.42f else 0.28f),
-                            1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.80f else 0.52f),
+                            0.0f to Color.White.copy(alpha = if (isDarkSurface) 0.10f else 0.06f),
+                            (crest - 0.16f).coerceIn(0.05f, 0.88f) to Color.White.copy(alpha = if (isDarkSurface) 0.14f else 0.08f),
+                            crest.coerceIn(0.10f, 0.94f) to Color.White.copy(alpha = if (isDarkSurface) 0.54f else 0.32f),
+                            (crest + 0.16f).coerceIn(0.16f, 0.98f) to Color.White.copy(alpha = if (isDarkSurface) 0.20f else 0.12f),
+                            1.0f to Color.White.copy(alpha = if (isDarkSurface) 0.60f else 0.36f),
                             startX = 0f,
                             endX = activeX,
                         ),
