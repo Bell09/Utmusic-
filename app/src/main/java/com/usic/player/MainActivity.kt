@@ -667,14 +667,29 @@ private fun UsicApp(
                                     transitionSpec = {
                                         val movingDown = targetState.ordinal > initialState.ordinal
                                         val enter = slideInVertically(
-                                            initialOffsetY = { h -> if (movingDown) h else -h },
-                                            animationSpec = tween(360, easing = FastOutSlowInEasing),
-                                        ) + fadeIn(tween(240, easing = FastOutSlowInEasing))
+                                            initialOffsetY = { h -> if (movingDown) (h * 0.42f).toInt() else -(h * 0.42f).toInt() },
+                                            animationSpec = spring(
+                                                dampingRatio = 0.62f,
+                                                stiffness = 340f,
+                                            ),
+                                        ) + scaleIn(
+                                            initialScale = 0.96f,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.64f,
+                                                stiffness = 360f,
+                                            ),
+                                        ) + fadeIn(tween(220, easing = FastOutSlowInEasing))
                                         val exit = slideOutVertically(
-                                            targetOffsetY = { h -> if (movingDown) -h else h },
-                                            animationSpec = tween(360, easing = FastOutSlowInEasing),
-                                        ) + fadeOut(tween(200, easing = FastOutSlowInEasing))
-                                        (enter togetherWith exit).using(SizeTransform(clip = true))
+                                            targetOffsetY = { h -> if (movingDown) -(h * 0.28f).toInt() else (h * 0.28f).toInt() },
+                                            animationSpec = spring(
+                                                dampingRatio = 0.86f,
+                                                stiffness = 440f,
+                                            ),
+                                        ) + scaleOut(
+                                            targetScale = 0.97f,
+                                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                        ) + fadeOut(tween(170, easing = FastOutSlowInEasing))
+                                        (enter togetherWith exit).using(SizeTransform(clip = false))
                                     },
                                     label = "main_tab_transition",
                                     modifier = Modifier.graphicsLayer(),

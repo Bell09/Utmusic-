@@ -1,7 +1,9 @@
 package com.usic.player.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +26,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +73,24 @@ fun VerticalNavRail(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalUsicTokens.current
+    val railBounceOffset = remember { Animatable(0f) }
+    var lastSectionOrdinal by remember { mutableIntStateOf(activeSection.ordinal) }
+
+    LaunchedEffect(activeSection) {
+        val currentOrdinal = activeSection.ordinal
+        if (currentOrdinal != lastSectionOrdinal) {
+            val dir = if (currentOrdinal > lastSectionOrdinal) 1f else -1f
+            lastSectionOrdinal = currentOrdinal
+            railBounceOffset.snapTo(dir * 10f)
+            railBounceOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.48f,
+                    stiffness = 400f,
+                ),
+            )
+        }
+    }
 
     Column(
         modifier = modifier
@@ -117,7 +141,10 @@ fun VerticalNavRail(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .graphicsLayer {
+                    translationY = railBounceOffset.value.dp.toPx()
+                },
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -135,8 +162,8 @@ fun VerticalNavRail(
                     label = "rail_color_$label",
                 )
                 val activeScale by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (active) 1.07f else 0.96f,
-                    animationSpec = utSpring(0.70f, 440f),
+                    targetValue = if (active) 1.12f else 0.96f,
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
                     label = "rail_scale_$label",
                 )
                 val labelShadow = if (active) {
