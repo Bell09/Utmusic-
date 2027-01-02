@@ -1,0 +1,32 @@
+[package]
+name = "usic_core"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust DSP, lyrics, and offline fuzzy search core for Utmusic (Kotlin + UniFFI)"
+
+[lib]
+name = "usic_core"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+default = []
+cli = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.28"
+rustfft = "6.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

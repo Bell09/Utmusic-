@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -82,7 +83,66 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            // Required for 16 KB page-size alignment of native .so libraries (Android 15+ / Play).
+            useLegacyPackaging = false
+        }
     }
+
+    sourceSets.getByName("main").java.directories.add("build/generated/source/uniffi")
+}
+
+val rustCoreDir = rootProject.file("rust_core")
+val rustBuildScript = rootProject.file("rust_core/build-android.sh")
+
+fun hasExecutableOnPath(name: String): Boolean {
+    val pathEnv = System.getenv("PATH").orEmpty()
+    val dirs = pathEnv.split(File.pathSeparatorChar).filter { it.isNotBlank() }
+    val userCargo = File(System.getProperty("user.home"), ".cargo/bin/$name")
+    if (userCargo.exists() && userCargo.canExecute()) return true
+    return dirs.any { dir ->
+        val candidate = File(dir, name)
+        candidate.exists() && candidate.canExecute()
+    }
+}
+
+fun hasAndroidNdk(): Boolean {
+    val direct = System.getenv("ANDROID_NDK_HOME") ?: System.getenv("ANDROID_NDK_ROOT")
+    if (!direct.isNullOrBlank() && File(direct).isDirectory) return true
+    val sdkRoots = listOfNotNull(System.getenv("ANDROID_SDK_ROOT"), System.getenv("ANDROID_HOME"))
+    return sdkRoots.any { root ->
+        val ndkDir = File(root, "ndk")
+        ndkDir.isDirectory && !ndkDir.listFiles().isNullOrEmpty()
+    }
+}
+
+val buildRustCore = tasks.register<Exec>("buildRustCore") {
+    group = "rust"
+    description = "Builds rust_core (libusic_core.so) via cargo-ndk and generates UniFFI Kotlin bindings."
+    workingDir = rustCoreDir
+    environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+    commandLine("bash", rustBuildScript.absolutePath)
+
+    inputs.dir(rustCoreDir.resolve("src"))
+    inputs.file(rustCoreDir.resolve("Cargo.toml"))
+    inputs.file(rustCoreDir.resolve("uniffi.toml"))
+    outputs.dir(layout.projectDirectory.dir("src/main/jniLibs"))
+    outputs.dir(layout.buildDirectory.dir("generated/source/uniffi"))
+
+    onlyIf {
+        val ready = rustBuildScript.exists() &&
+            hasExecutableOnPath("cargo") &&
+            hasExecutableOnPath("cargo-ndk") &&
+            hasAndroidNdk()
+        if (!ready) {
+            logger.lifecycle("Skipping buildRustCore: cargo, cargo-ndk, or Android NDK not installed; using Kotlin fallback.")
+        }
+        ready
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(buildRustCore)
 }
 
 dependencies {
