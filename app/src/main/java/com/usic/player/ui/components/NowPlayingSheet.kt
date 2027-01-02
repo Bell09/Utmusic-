@@ -451,6 +451,24 @@ fun NowPlayingSheet(
             ),
         )
     }
+    val waveGlowColors = remember(primaryColor, secondaryColor, highlightColor) {
+        listOf(primaryColor, secondaryColor, highlightColor)
+    }
+    val waveBarPalette = remember(primaryColor, secondaryColor, highlightColor, isDark) {
+        resolveExpressiveWaveBarColors(
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor,
+            highlightColor = highlightColor,
+            isDarkSurface = isDark,
+        )
+    }
+    val waveTrackColor = remember(primaryColor) {
+        lerp(primaryColor, Color.White, 0.34f).copy(alpha = 0.24f)
+    }
+    val progressCircleColor = waveBarPalette.indicator
+    val progressCircleTrackColor = remember(waveTrackColor) {
+        waveTrackColor.copy(alpha = 0.32f)
+    }
 
     val swipeToDismissModifier = Modifier.pointerInput(dismissThresholdPx, animateCollapse, externalMorphMode) {
         val velocityTracker = VelocityTracker()
@@ -945,6 +963,8 @@ fun NowPlayingSheet(
                                             provider = uiState.lyricsProvider,
                                             wordSynced = uiState.lyricsWordSynced,
                                             onRefreshLyrics = onRefreshLyrics,
+                                            progressColor = progressCircleColor,
+                                            progressTrackColor = progressCircleTrackColor,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(top = 2.dp, bottom = 4.dp),
@@ -1302,6 +1322,8 @@ fun NowPlayingSheet(
                                                 .coerceIn(13f, 20f),
                                             lineSpacing = settings.lyricsLineSpacing,
                                             showBackgroundLines = settings.lyricsShowBackgroundLines,
+                                            progressColor = progressCircleColor,
+                                            progressTrackColor = progressCircleTrackColor,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(Color.Transparent)
@@ -1619,12 +1641,6 @@ fun NowPlayingSheet(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(0.dp),
                                 ) {
-                                    val waveGlowColors = remember(primaryColor, secondaryColor, highlightColor) {
-                                        listOf(primaryColor, secondaryColor, highlightColor)
-                                    }
-                                    val waveTrackColor = remember(primaryColor) {
-                                        lerp(primaryColor, Color.White, 0.34f).copy(alpha = 0.24f)
-                                    }
                                     ExpressiveWaveProgressBar(
                                         progress = progress,
                                         waveColor = primaryColor,
@@ -1739,6 +1755,8 @@ fun NowPlayingSheet(
                             onSelectTranslationLanguage = { code ->
                                 onUpdateSettings { it.copy(lyricsTranslationLanguage = code) }
                             },
+                            progressColor = progressCircleColor,
+                            progressTrackColor = progressCircleTrackColor,
                             onSaveLyrics = null,
                         )
                     }
@@ -2081,6 +2099,8 @@ private fun LyricsPane(
     onSetShowTranslations: (Boolean) -> Unit = {},
     onSetBackgroundLines: (Boolean) -> Unit = {},
     onSelectTranslationLanguage: (String) -> Unit = {},
+    progressColor: Color = accent,
+    progressTrackColor: Color = progressColor.copy(alpha = 0.30f),
     onSaveLyrics: ((List<LyricLine>) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
@@ -2503,59 +2523,19 @@ private fun LyricsPane(
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        if (activeIndex < 0 && lyrics.first().startMs > 1800L) {
+                        if (activeIndex < 0 && activeGap != null) {
                             item(key = "lyr_intro_dots") {
-                                val pulse = rememberInfiniteTransition(label = "pane_intro_pulse")
-                                val a1 by pulse.animateFloat(
-                                    initialValue = 0.25f,
-                                    targetValue = 0.95f,
-                                    animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
-                                    label = "pane_intro_d1",
+                                LyricsGapIndicator(
+                                    gap = activeGap,
+                                    currentPositionMs = { syncedPosMs },
+                                    visible = activeGapVisible && !selection.isActive,
+                                    isPlaying = isPlaying,
+                                    color = progressColor,
+                                    trackColor = progressTrackColor,
+                                    reducedMotion = reducedMotion,
+                                    animateClose = !selection.isActive,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
-                                val a2 by pulse.animateFloat(
-                                    initialValue = 0.25f,
-                                    targetValue = 0.95f,
-                                    animationSpec = infiniteRepeatable(tween(750, delayMillis = 180, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
-                                    label = "pane_intro_d2",
-                                )
-                                val a3 by pulse.animateFloat(
-                                    initialValue = 0.25f,
-                                    targetValue = 0.95f,
-                                    animationSpec = infiniteRepeatable(tween(750, delayMillis = 360, easing = FastOutSlowInEasing), AnimRepeatMode.Reverse),
-                                    label = "pane_intro_d3",
-                                )
-                                val dotColor = lerp(Color.White, accent, 0.25f)
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = boxAlign,
-                                    ) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            listOf(a1, a2, a3).forEach { alpha ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(10.dp)
-                                                        .clip(CircleShape)
-                                                        .background(dotColor.copy(alpha = alpha)),
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (activeGap != null) {
-                                        LyricsGapIndicator(
-                                            gap = activeGap,
-                                            currentPositionMs = { syncedPosMs },
-                                            visible = activeGapVisible && !selection.isActive,
-                                            isPlaying = isPlaying,
-                                            color = Color.White,
-                                            reducedMotion = reducedMotion,
-                                            animateClose = !selection.isActive,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
                             }
                         }
                         itemsIndexed(
@@ -2694,7 +2674,8 @@ private fun LyricsPane(
                                                 currentPositionMs = { syncedPosMs },
                                                 visible = activeGapVisible && !selection.isActive,
                                                 isPlaying = isPlaying,
-                                                color = Color.White,
+                                                color = progressColor,
+                                                trackColor = progressTrackColor,
                                                 reducedMotion = reducedMotion,
                                                 animateClose = !selection.isActive,
                                                 modifier = Modifier.fillMaxWidth(),
@@ -2799,6 +2780,8 @@ private fun InlinePopUpLyricBar(
     fontSizeSp: Float = 15.5f,
     lineSpacing: Float = 1.28f,
     showBackgroundLines: Boolean = false,
+    progressColor: Color = accent,
+    progressTrackColor: Color = progressColor.copy(alpha = 0.30f),
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberLyricsReducedMotion()
@@ -2909,7 +2892,8 @@ private fun InlinePopUpLyricBar(
                                 },
                                 visible = gapInRange,
                                 isPlaying = isPlaying,
-                                color = Color.White,
+                                color = progressColor,
+                                trackColor = progressTrackColor,
                                 reducedMotion = reducedMotion,
                                 ringSize = 22.dp,
                                 containerHeight = 26.dp,

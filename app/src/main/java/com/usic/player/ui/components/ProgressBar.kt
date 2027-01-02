@@ -229,6 +229,34 @@ fun UsicProgressBar(
  * - Spring amplitude flattening to straight when paused.
  * - 8dp round thumb with Material 3 track gap and stop indicator dot.
  */
+internal data class ExpressiveWaveBarPalette(
+    val start: Color,
+    val mid: Color,
+    val tip: Color,
+    val indicator: Color,
+)
+
+internal fun resolveExpressiveWaveBarColors(
+    primaryColor: Color,
+    secondaryColor: Color,
+    highlightColor: Color,
+    isDarkSurface: Boolean,
+): ExpressiveWaveBarPalette {
+    val glowStart = boostVibrantGlowColor(primaryColor, isDarkSurface = isDarkSurface, minSat = 0.78f, lightnessBoost = 0.04f)
+    val glowMid = boostVibrantGlowColor(secondaryColor, isDarkSurface = isDarkSurface, minSat = 0.84f, lightnessBoost = 0.08f)
+    val glowEnd = boostVibrantGlowColor(highlightColor, isDarkSurface = isDarkSurface, minSat = 0.82f, lightnessBoost = 0.14f)
+    val barStart = lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
+    val barMid = lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
+    val barTip = lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
+    val indicator = lerpColor(barStart, barMid, 0.45f)
+    return ExpressiveWaveBarPalette(
+        start = barStart,
+        mid = barMid,
+        tip = barTip,
+        indicator = indicator,
+    )
+}
+
 @Composable
 fun ExpressiveWaveProgressBar(
     progress: Float,
@@ -322,26 +350,17 @@ fun ExpressiveWaveProgressBar(
         val rawC2 = glowColors.getOrNull(1) ?: waveColor
         val rawC3 = glowColors.getOrNull(2) ?: lerpColor(rawC1, rawC2, 0.5f)
 
-        val glowStart = remember(rawC1, isDarkSurface) {
-            boostVibrantGlowColor(rawC1, isDarkSurface = isDarkSurface, minSat = 0.78f, lightnessBoost = 0.04f)
+        val resolvedPalette = remember(rawC1, rawC2, rawC3, isDarkSurface) {
+            resolveExpressiveWaveBarColors(
+                primaryColor = rawC1,
+                secondaryColor = rawC2,
+                highlightColor = rawC3,
+                isDarkSurface = isDarkSurface,
+            )
         }
-        val glowMid = remember(rawC2, isDarkSurface) {
-            boostVibrantGlowColor(rawC2, isDarkSurface = isDarkSurface, minSat = 0.84f, lightnessBoost = 0.08f)
-        }
-        val glowEnd = remember(rawC3, isDarkSurface) {
-            boostVibrantGlowColor(rawC3, isDarkSurface = isDarkSurface, minSat = 0.82f, lightnessBoost = 0.14f)
-        }
-        val barStart = remember(glowStart, isDarkSurface) {
-            lerpColor(glowStart, Color.White, if (isDarkSurface) 0.14f else 0.06f)
-        }
-        val barMid = remember(glowMid, isDarkSurface) {
-            lerpColor(glowMid, Color.White, if (isDarkSurface) 0.24f else 0.10f)
-        }
-        val barTip = remember(glowEnd, isDarkSurface) {
-            lerpColor(glowEnd, Color.White, if (isDarkSurface) 0.56f else 0.28f)
-        }
-        val barColors = remember(barStart, barMid, barTip) {
-            listOf(barStart, barMid, barTip)
+        val barTip = resolvedPalette.tip
+        val barColors = remember(resolvedPalette) {
+            listOf(resolvedPalette.start, resolvedPalette.mid, resolvedPalette.tip)
         }
 
         Box(

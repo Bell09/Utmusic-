@@ -119,6 +119,7 @@ import com.usic.player.ui.components.OfflineIndicator
 import com.usic.player.ui.components.TrackArtwork
 import com.usic.player.ui.components.UtEasing
 import com.usic.player.ui.components.VerticalNavRail
+import com.usic.player.ui.components.resolveExpressiveWaveBarColors
 import com.usic.player.ui.components.tapScale
 import com.usic.player.ui.components.utSpring
 import com.usic.player.data.ytm.YtmAuthStatus
@@ -277,6 +278,19 @@ private fun UsicApp(
         targetValue = targetAccentColor,
         animationSpec = androidx.compose.animation.core.tween(550),
         label = "dyn_accent",
+    )
+    val targetProgressBarColor = remember(activePalette, isDarkTheme) {
+        resolveExpressiveWaveBarColors(
+            primaryColor = activePalette.primary,
+            secondaryColor = activePalette.secondary,
+            highlightColor = activePalette.highlight,
+            isDarkSurface = isDarkTheme,
+        ).indicator
+    }
+    val progressBarColor by androidx.compose.animation.animateColorAsState(
+        targetValue = targetProgressBarColor,
+        animationSpec = androidx.compose.animation.core.tween(420),
+        label = "dyn_progress_indicator",
     )
     val dynText by androidx.compose.animation.animateColorAsState(
         targetValue = textPalette.text,
@@ -603,6 +617,7 @@ private fun UsicApp(
                                         onRemoveDownload = vm::removeDownloadedTrack,
                                         onSelectYtmMood = vm::selectYtmMood,
                                         onClearYtmMood = vm::clearYtmMood,
+                                        refreshIndicatorColor = progressBarColor,
                                     )
 
                                     NavTab.LIBRARY -> LibraryScreen(

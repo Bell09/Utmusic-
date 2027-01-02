@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -145,6 +146,7 @@ fun ExpressiveRefreshIndicator(
     modifier: Modifier = Modifier,
     containerColor: Color = Color.White,
     color: Color = Color.White,
+    elevation: Dp = if (containerColor == Color.Transparent) 0.dp else PullToRefreshDefaults.Elevation,
 ) {
     PullToRefreshDefaults.LoadingIndicator(
         state = state,
@@ -152,5 +154,6 @@ fun ExpressiveRefreshIndicator(
         modifier = modifier,
         containerColor = containerColor,
         color = color,
+        elevation = elevation,
     )
 }

@@ -127,6 +127,8 @@ fun InlineSyncedLyricsPanel(
     provider: String? = null,
     wordSynced: Boolean = false,
     onRefreshLyrics: (() -> Unit)? = null,
+    progressColor: Color = accent,
+    progressTrackColor: Color = progressColor.copy(alpha = 0.30f),
     modifier: Modifier = Modifier,
 ) {
     val safeDurMs = durationMs.coerceAtLeast(1L)
@@ -154,6 +156,7 @@ fun InlineSyncedLyricsPanel(
         .coerceIn(LYRICS_TEXT_SIZE_MIN_SP, LYRICS_TEXT_SIZE_MAX_SP)
     val lineSpacing = settings.lyricsLineSpacing.coerceIn(1.0f, 1.8f)
     val activeGap = remember(lyrics, activeIndex) { lyricGapForActiveLine(lyrics, activeIndex) }
+    val introGap = remember(lyrics) { lyricIntroGap(lyrics) }
     val activeGapVisible = activeGap != null && syncedPosMs in activeGap.gapStartMs..activeGap.gapEndMs
 
     LyricsAutoScrollEffect(
@@ -610,23 +613,18 @@ fun InlineSyncedLyricsPanel(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 56.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        if (activeIndex < 0 && lyrics.first().startMs > 1800L) {
+                        if (activeIndex < 0 && introGap != null) {
                             item(key = "il_intro_dots") {
-                                val introGap = remember(lyrics) { lyricIntroGap(lyrics) }
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    InlineIntroPulseDots(boxAlign = boxAlign, accent = accent)
-                                    if (introGap != null) {
-                                        LyricsGapIndicator(
-                                            gap = introGap,
-                                            currentPositionMs = { syncedPosMs },
-                                            visible = syncedPosMs in introGap.gapStartMs..introGap.gapEndMs,
-                                            isPlaying = isPlaying,
-                                            color = Color.White,
-                                            reducedMotion = reducedMotion,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
+                                LyricsGapIndicator(
+                                    gap = introGap,
+                                    currentPositionMs = { syncedPosMs },
+                                    visible = syncedPosMs in introGap.gapStartMs..introGap.gapEndMs,
+                                    isPlaying = isPlaying,
+                                    color = progressColor,
+                                    trackColor = progressTrackColor,
+                                    reducedMotion = reducedMotion,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
                         }
 
@@ -763,7 +761,8 @@ fun InlineSyncedLyricsPanel(
                                                 currentPositionMs = { syncedPosMs },
                                                 visible = activeGapVisible,
                                                 isPlaying = isPlaying,
-                                                color = Color.White,
+                                                color = progressColor,
+                                                trackColor = progressTrackColor,
                                                 reducedMotion = reducedMotion,
                                                 modifier = Modifier.fillMaxWidth(),
                                             )
@@ -989,48 +988,4 @@ private fun inlineSyllableBrush(
         fontFamily = fontFamily,
         shadow = shadow,
     )
-}
-
-@Composable
-private fun InlineIntroPulseDots(
-    boxAlign: Alignment,
-    accent: Color,
-) {
-    val inf = rememberInfiniteTransition(label = "il_intro_dots")
-    val a1 by inf.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "il_d1",
-    )
-    val a2 by inf.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(750, delayMillis = 180, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "il_d2",
-    )
-    val a3 by inf.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(750, delayMillis = 360, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "il_d3",
-    )
-    val dotColor = lerp(Color.White, accent, 0.25f)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        contentAlignment = boxAlign,
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf(a1, a2, a3).forEach { alpha ->
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(dotColor.copy(alpha = alpha)),
-                )
-            }
-        }
-    }
 }

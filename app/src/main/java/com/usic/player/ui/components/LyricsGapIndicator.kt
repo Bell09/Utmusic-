@@ -105,6 +105,7 @@ internal fun LyricsGapIndicator(
     isPlaying: Boolean,
     color: Color,
     modifier: Modifier = Modifier,
+    trackColor: Color = color.copy(alpha = 0.30f),
     reducedMotion: Boolean = rememberLyricsReducedMotion(),
     animateClose: Boolean = true,
     onLayoutShift: (Float) -> Unit = {},
@@ -224,7 +225,7 @@ internal fun LyricsGapIndicator(
                         }
                     },
                 color = color,
-                trackColor = color.copy(alpha = 0.4f),
+                trackColor = trackColor,
             )
         }
     }

@@ -120,6 +120,7 @@ fun HomeScreen(
     onRemoveDownload: ((String) -> Unit)? = null,
     onSelectYtmMood: (YtmMoodCategory) -> Unit = {},
     onClearYtmMood: () -> Unit = {},
+    refreshIndicatorColor: Color = accent,
 ) {
     val tokens = LocalUsicTokens.current
     val listState = rememberLazyListState()
@@ -170,8 +171,8 @@ fun HomeScreen(
             ExpressiveRefreshIndicator(
                 state = pullState,
                 isRefreshing = uiState.isHomeRefreshing,
-                containerColor = if (tokens.isLight) Color.White else Color(0xFF1C1E26),
-                color = accent,
+                containerColor = Color.Transparent,
+                color = refreshIndicatorColor,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         },
