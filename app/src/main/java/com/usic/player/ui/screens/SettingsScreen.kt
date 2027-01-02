@@ -716,7 +716,7 @@ fun SettingsScreen(
                     item {
                         SettingsToggleRow(
                             title = "Animated dynamic background",
-                            subtitle = "Harmonic ambient orbs behind content",
+                            subtitle = "Liquid dynamic backdrop behind content",
                             checked = settings.ambientBackground,
                             accent = accent,
                             onCheckedChange = { v -> onUpdateSettings { it.copy(ambientBackground = v) } },
@@ -743,7 +743,8 @@ fun SettingsScreen(
                             onClick = {
                                 val next = when (settings.backgroundMotion) {
                                     BackgroundMotion.AMBIENT -> BackgroundMotion.FLOWING
-                                    BackgroundMotion.FLOWING -> BackgroundMotion.VIBRANT
+                                    BackgroundMotion.FLOWING -> BackgroundMotion.LIQUID
+                                    BackgroundMotion.LIQUID -> BackgroundMotion.VIBRANT
                                     BackgroundMotion.VIBRANT -> BackgroundMotion.AMBIENT
                                 }
                                 onUpdateSettings { it.copy(backgroundMotion = next) }

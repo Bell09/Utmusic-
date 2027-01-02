@@ -588,7 +588,7 @@ fun NowPlayingSheet(
                 .background(tokens.bg)
                 .testTag("now_playing_sheet"),
         ) {
-            // Exact same dynamic vibrant backdrop & palette as the main app background
+            // Exact same liquid dynamic backdrop & palette as the main app background
             AmbientBackdrop(
                 enabled = settings.ambientBackground,
                 artworkUrl = if (settings.ambientFollowsArtwork) track.artworkUrl else null,
@@ -596,7 +596,8 @@ fun NowPlayingSheet(
                 secondaryColorHex = if (settings.ambientFollowsArtwork) track.accentSecondary else "#6366f1",
                 isDark = isDark,
                 motion = settings.backgroundMotion,
-                emphasize = false,
+                emphasize = innerTab == NowPlayingTab.LYRICS || centerPanel == InlineCenterPanel.LYRICS,
+                isPlaying = uiState.isPlaying,
                 initialPalette = activePalette,
             )
 

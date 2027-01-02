@@ -31,7 +31,7 @@ enum class AppFont(val label: String) {
 }
 
 @Serializable
-enum class BackgroundMotion { AMBIENT, FLOWING, VIBRANT }
+enum class BackgroundMotion { AMBIENT, FLOWING, LIQUID, VIBRANT }
 
 enum class NavTab { HOME, LIBRARY, SEARCH, SETTINGS }
 
@@ -190,7 +190,7 @@ data class AppSettingsState(
     val accentColor: String = "#fa2d48",
     val ambientBackground: Boolean = true,
     val ambientFollowsArtwork: Boolean = true,
-    val backgroundMotion: BackgroundMotion = BackgroundMotion.FLOWING,
+    val backgroundMotion: BackgroundMotion = BackgroundMotion.LIQUID,
     val dialColumns: Int = 3,
     val audioFxChain: Boolean = false,
     // Phase A: offline-first mode

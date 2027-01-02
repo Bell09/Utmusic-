@@ -501,7 +501,7 @@ private fun UsicApp(
                             .background(bgColor)
                             .hazeSource(state = hazeState),
                     ) {
-                        // Full-bleed harmonic ambient backdrop
+                        // Full-bleed liquid dynamic backdrop
                         AmbientBackdrop(
                             enabled = settings.ambientBackground,
                             artworkUrl = if (settings.ambientFollowsArtwork) uiState.currentTrack?.artworkUrl else null,
@@ -509,6 +509,7 @@ private fun UsicApp(
                             secondaryColorHex = if (settings.ambientFollowsArtwork) uiState.currentTrack?.accentSecondary ?: "#6366f1" else "#6366f1",
                             isDark = isDarkTheme,
                             motion = settings.backgroundMotion,
+                            isPlaying = uiState.isPlaying,
                             onPaletteChange = { extractedPalette = it },
                         )
 

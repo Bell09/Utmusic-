@@ -13,12 +13,47 @@ data class BackgroundMotionSpec(
     val durationScale: Float,
     val orbAlphaBoost: Float,
     val orbitScale: Float,
+    val liquidWarp: Float,
+    val causticStrength: Float,
 )
 
 fun motionSpec(motion: BackgroundMotion): BackgroundMotionSpec = when (motion) {
-    BackgroundMotion.AMBIENT -> BackgroundMotionSpec(motion, "Ambient", 1.45f, 0.85f, 0.8f)
-    BackgroundMotion.FLOWING -> BackgroundMotionSpec(motion, "Flowing", 1.0f, 1.0f, 1.0f)
-    BackgroundMotion.VIBRANT -> BackgroundMotionSpec(motion, "Vibrant", 0.68f, 1.15f, 1.15f)
+    BackgroundMotion.AMBIENT -> BackgroundMotionSpec(
+        id = motion,
+        label = "Ambient",
+        durationScale = 1.50f,
+        orbAlphaBoost = 0.88f,
+        orbitScale = 0.82f,
+        liquidWarp = 0.78f,
+        causticStrength = 0.30f,
+    )
+    BackgroundMotion.FLOWING -> BackgroundMotionSpec(
+        id = motion,
+        label = "Flowing",
+        durationScale = 1.05f,
+        orbAlphaBoost = 1.00f,
+        orbitScale = 1.00f,
+        liquidWarp = 1.08f,
+        causticStrength = 0.45f,
+    )
+    BackgroundMotion.LIQUID -> BackgroundMotionSpec(
+        id = motion,
+        label = "Liquid",
+        durationScale = 0.84f,
+        orbAlphaBoost = 1.12f,
+        orbitScale = 1.14f,
+        liquidWarp = 1.38f,
+        causticStrength = 0.65f,
+    )
+    BackgroundMotion.VIBRANT -> BackgroundMotionSpec(
+        id = motion,
+        label = "Vibrant",
+        durationScale = 0.66f,
+        orbAlphaBoost = 1.18f,
+        orbitScale = 1.22f,
+        liquidWarp = 1.50f,
+        causticStrength = 0.74f,
+    )
 }
 
 data class GradientPalette(
