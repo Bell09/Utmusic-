@@ -1,6 +1,9 @@
 package com.usic.player.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
@@ -22,14 +25,21 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.usic.player.data.PaletteExtractor
 import com.usic.player.model.BackgroundMotion
 import com.usic.player.ui.theme.BackgroundMotionSpec
@@ -43,6 +53,7 @@ import com.usic.player.ui.theme.motionSpec
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val COLOR_TRANSITION_MS = 650
@@ -60,6 +71,12 @@ uniform float3 uPrimary;
 uniform float3 uSecondary;
 uniform float3 uTertiary;
 uniform float3 uHighlight;
+uniform shader uArtA;
+uniform shader uArtB;
+uniform float2 uArtSizeA;
+uniform float2 uArtSizeB;
+uniform float uArtWeightA;
+uniform float uArtWeightB;
 
 float2 fluidCurl(float2 p, float t) {
     float2 v = float2(0.0, 0.0);
@@ -68,16 +85,49 @@ float2 fluidCurl(float2 p, float t) {
     return v;
 }
 
+float2 rot2D(float2 p, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+    return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float2 artUv1(float2 ap, float2 flow, float t) {
+    return rot2D(ap * 0.54 + flow * 0.62, t * 0.14)
+        + float2(0.09 * sin(t * 0.28), 0.08 * cos(t * 0.23)) + 0.5;
+}
+
+float2 artUv2(float2 ap, float2 flow, float t) {
+    return rot2D(ap * 0.42 - flow * 0.54, -t * 0.11 + 1.85)
+        + float2(-0.10 * cos(t * 0.22 + 0.9), 0.09 * sin(t * 0.27)) + 0.5;
+}
+
+float3 toneMapLiquidArt(float3 rawArt, float3 paletteCol) {
+    float lum = dot(rawArt, float3(0.299, 0.587, 0.114));
+    float3 vivid = clamp(mix(float3(lum, lum, lum), rawArt, 1.24), 0.0, 1.0);
+    if (uIsDark > 0.5) {
+        // Compress bright highlights into velvety midtones so white text & lyrics stay crisp
+        float cap = mix(0.46, 0.52, uEmphasize);
+        float scale = lum > cap ? (cap + (lum - cap) * 0.22) / max(lum, 0.001) : 1.0;
+        float3 toned = vivid * scale;
+        // Lift crushed near-black covers slightly with extracted palette depth
+        float3 lifted = max(toned, paletteCol * 0.48);
+        return clamp(mix(toned, lifted, 0.28), 0.0, 1.0);
+    } else {
+        return clamp(mix(vivid, uBase, 0.56), 0.0, 1.0);
+    }
+}
+
 half4 main(float2 fragCoord) {
     float2 res = max(uResolution, float2(1.0, 1.0));
     float2 uv = fragCoord / res - 0.5;
     float minDim = min(res.x, res.y);
-    float2 ap = uv * (res / max(minDim, 1.0)) * 0.72;
+    float2 ap = uv * (res / max(minDim, 1.0));
 
     float t = uTime;
-    float2 q = fluidCurl(ap * 1.45, t * 0.72);
-    float2 r = fluidCurl(ap * 1.95 + q * (0.95 * uWarp), -t * 0.58 + 1.7);
-    float2 warped = uv + (q * 0.16 + r * 0.11) * uWarp;
+    float2 q = fluidCurl(ap * 1.15, t * 0.62);
+    float2 r = fluidCurl(ap * 1.65 + q * (0.90 * uWarp), -t * 0.48 + 1.7);
+    float2 flow = (q * 0.14 + r * 0.10) * uWarp;
+    float2 warped = uv + flow;
 
     float2 c1 = float2(0.32 * sin(t * 0.55), 0.28 * cos(t * 0.43));
     float2 c2 = float2(-0.34 * cos(t * 0.47 + 1.2), 0.31 * sin(t * 0.61 + 0.6));
@@ -94,21 +144,42 @@ half4 main(float2 fragCoord) {
     float w3 = exp(-d3 * d3 * 2.75) * (0.85 * uBoost);
     float w4 = exp(-d4 * d4 * 3.20) * mix(0.45, 0.74, uEmphasize) * uBoost;
 
-    float3 col = uBase;
-    col = mix(col, uPrimary, clamp(w1 * 0.78, 0.0, 0.94));
-    col = mix(col, uSecondary, clamp(w2 * 0.74, 0.0, 0.92));
-    col = mix(col, uTertiary, clamp(w3 * 0.68, 0.0, 0.90));
-    col = mix(col, uHighlight, clamp(w4 * 0.62, 0.0, 0.88));
+    float3 paletteCol = uBase;
+    paletteCol = mix(paletteCol, uPrimary, clamp(w1 * 0.78, 0.0, 0.94));
+    paletteCol = mix(paletteCol, uSecondary, clamp(w2 * 0.74, 0.0, 0.92));
+    paletteCol = mix(paletteCol, uTertiary, clamp(w3 * 0.68, 0.0, 0.90));
+    paletteCol = mix(paletteCol, uHighlight, clamp(w4 * 0.62, 0.0, 0.88));
+
+    float totalArt = clamp(uArtWeightA + uArtWeightB, 0.0, 1.0);
+    float3 col = paletteCol;
+
+    if (totalArt > 0.001) {
+        float2 p1 = artUv1(ap, flow, t);
+        float2 p2 = artUv2(ap, flow, t);
+        float3 artAccum = float3(0.0, 0.0, 0.0);
+        if (uArtWeightA > 0.001) {
+            float3 sA1 = uArtA.eval(p1 * uArtSizeA).rgb;
+            float3 sA2 = uArtA.eval(p2 * uArtSizeA).rgb;
+            artAccum += toneMapLiquidArt(mix(sA1, sA2, 0.42), paletteCol) * uArtWeightA;
+        }
+        if (uArtWeightB > 0.001) {
+            float3 sB1 = uArtB.eval(p1 * uArtSizeB).rgb;
+            float3 sB2 = uArtB.eval(p2 * uArtSizeB).rgb;
+            artAccum += toneMapLiquidArt(mix(sB1, sB2, 0.42), paletteCol) * uArtWeightB;
+        }
+        float3 artBlended = artAccum / totalArt;
+        col = mix(paletteCol, artBlended, clamp(totalArt * mix(0.82, 0.88, uEmphasize), 0.0, 0.90));
+    }
 
     float crest = clamp(dot(q, r) * 0.55 + 0.5, 0.0, 1.0);
-    float ribbon = pow(crest, 2.8) * uCaustic * mix(0.28, 0.48, uEmphasize);
+    float ribbon = pow(crest, 2.8) * uCaustic * mix(0.18, 0.30, uEmphasize);
     col += (uHighlight - uBase) * ribbon;
 
     float vNorm = clamp(fragCoord.y / res.y, 0.0, 1.0);
     float scrimBase = uIsDark > 0.5
-        ? mix(0.20, 0.12, uEmphasize)
-        : mix(0.14, 0.07, uEmphasize);
-    float scrimAmt = mix(scrimBase * 0.42, scrimBase, vNorm);
+        ? mix(0.16, 0.10, uEmphasize)
+        : mix(0.12, 0.06, uEmphasize);
+    float scrimAmt = mix(scrimBase * 0.38, scrimBase, vNorm);
     col = mix(col, uBase, scrimAmt);
 
     float dither = (fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
@@ -144,6 +215,10 @@ fun AmbientBackdrop(
     var targetPalette by remember { mutableStateOf(initialPalette ?: fallback) }
     val transitionProgress = remember { Animatable(1f) }
 
+    var prevArtBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var curArtBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val artTransition = remember { Animatable(1f) }
+
     LaunchedEffect(enabled, artworkUrl, fallback, isDark, initialPalette) {
         if (initialPalette != null) {
             if (initialPalette != targetPalette) {
@@ -175,6 +250,27 @@ fun AmbientBackdrop(
             }
         }
         transitionProgress.animateTo(1f, tween(COLOR_TRANSITION_MS, easing = UtEasing))
+    }
+
+    LaunchedEffect(enabled, artworkUrl) {
+        if (!enabled || artworkUrl.isNullOrBlank()) {
+            if (curArtBitmap != null) {
+                prevArtBitmap = curArtBitmap
+                curArtBitmap = null
+                artTransition.snapTo(0f)
+                artTransition.animateTo(1f, tween(COLOR_TRANSITION_MS, easing = UtEasing))
+                prevArtBitmap = null
+            }
+            return@LaunchedEffect
+        }
+        val loaded = PaletteExtractor.loadBlurredArtwork(context, artworkUrl)
+        if (loaded !== curArtBitmap) {
+            prevArtBitmap = curArtBitmap
+            curArtBitmap = loaded
+            artTransition.snapTo(0f)
+            artTransition.animateTo(1f, tween(COLOR_TRANSITION_MS, easing = UtEasing))
+            prevArtBitmap = null
+        }
     }
 
     if (!enabled) return
@@ -226,6 +322,9 @@ fun AmbientBackdrop(
                 timeProvider = { liquidTime },
                 spec = spec,
                 emphasizeProvider = { emphasizeFraction },
+                curArt = curArtBitmap,
+                prevArt = prevArtBitmap,
+                artBlendProvider = { fastOutSlowIn(artTransition.value.coerceIn(0f, 1f)) },
                 modifier = modifier,
             )
             return
@@ -237,6 +336,9 @@ fun AmbientBackdrop(
         timeProvider = { liquidTime },
         spec = spec,
         emphasizeProvider = { emphasizeFraction },
+        curArt = curArtBitmap,
+        prevArt = prevArtBitmap,
+        artBlendProvider = { fastOutSlowIn(artTransition.value.coerceIn(0f, 1f)) },
         modifier = modifier,
     )
 }
@@ -249,14 +351,27 @@ private fun LiquidShaderRenderer(
     timeProvider: () -> Float,
     spec: BackgroundMotionSpec,
     emphasizeProvider: () -> Float,
+    curArt: Bitmap?,
+    prevArt: Bitmap?,
+    artBlendProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val brush = remember(shader) { ShaderBrush(shader) }
+    val dummyArt = remember { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
+    val artShaderA = remember(curArt) {
+        BitmapShader(curArt ?: dummyArt, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
+    }
+    val artShaderB = remember(prevArt) {
+        BitmapShader(prevArt ?: dummyArt, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
+    }
 
     Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
         val c = paletteProvider()
         val t = timeProvider()
         val emp = emphasizeProvider().coerceIn(0f, 1f)
+        val artBlend = artBlendProvider().coerceIn(0f, 1f)
+        val weightA = if (curArt != null) artBlend else 0f
+        val weightB = if (prevArt != null) (1f - artBlend) else 0f
 
         shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
         shader.setFloatUniform("uTime", t)
@@ -271,6 +386,21 @@ private fun LiquidShaderRenderer(
         shader.setFloatUniform("uTertiary", c.tertiary.red, c.tertiary.green, c.tertiary.blue)
         shader.setFloatUniform("uHighlight", c.highlight.red, c.highlight.green, c.highlight.blue)
 
+        shader.setInputShader("uArtA", artShaderA)
+        shader.setInputShader("uArtB", artShaderB)
+        shader.setFloatUniform(
+            "uArtSizeA",
+            (curArt?.width ?: 1).toFloat().coerceAtLeast(1f),
+            (curArt?.height ?: 1).toFloat().coerceAtLeast(1f),
+        )
+        shader.setFloatUniform(
+            "uArtSizeB",
+            (prevArt?.width ?: 1).toFloat().coerceAtLeast(1f),
+            (prevArt?.height ?: 1).toFloat().coerceAtLeast(1f),
+        )
+        shader.setFloatUniform("uArtWeightA", weightA)
+        shader.setFloatUniform("uArtWeightB", weightB)
+
         drawRect(brush = brush)
     }
 }
@@ -281,16 +411,30 @@ private fun LiquidCanvasFallback(
     timeProvider: () -> Float,
     spec: BackgroundMotionSpec,
     emphasizeProvider: () -> Float,
+    curArt: Bitmap?,
+    prevArt: Bitmap?,
+    artBlendProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val wavePath1 = remember { Path() }
     val wavePath2 = remember { Path() }
+    val curImage = remember(curArt) { curArt?.asImageBitmap() }
+    val prevImage = remember(prevArt) { prevArt?.asImageBitmap() }
+    val canvasModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        modifier
+            .fillMaxSize()
+            .blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+            .graphicsLayer()
+    } else {
+        modifier.fillMaxSize().graphicsLayer()
+    }
 
-    Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
+    Canvas(modifier = canvasModifier) {
         val c = paletteProvider()
         val phase = timeProvider()
         val emp = emphasizeProvider().coerceIn(0f, 1f)
         val orbit = spec.orbitScale
+        val artBlend = artBlendProvider().coerceIn(0f, 1f)
 
         val w = size.width
         val h = size.height
@@ -300,7 +444,7 @@ private fun LiquidCanvasFallback(
 
         val baseOrb = if (c.isDark) 0.72f + 0.14f * emp else 0.68f + 0.14f * emp
         val orbAlpha = (baseOrb * spec.orbAlphaBoost).coerceIn(0f, 0.95f)
-        val scrimAlpha = if (c.isDark) 0.22f - 0.08f * emp else 0.16f - 0.08f * emp
+        val scrimAlpha = if (c.isDark) 0.22f - 0.08f * emp else 0.18f - 0.06f * emp
 
         val bgStart = lerpColor(c.base, c.primary, if (c.isDark) 0.26f else 0.19f)
         val bgEnd = lerpColor(c.base, c.secondary, if (c.isDark) 0.24f else 0.17f)
@@ -382,7 +526,52 @@ private fun LiquidCanvasFallback(
             alpha = orbAlpha * (0.38f + 0.22f * emp),
         )
 
-        val ribbonAlpha = (spec.causticStrength * (0.22f + 0.14f * emp)).coerceIn(0.05f, 0.45f)
+        fun drawBlurredArtLayer(img: androidx.compose.ui.graphics.ImageBitmap, weight: Float) {
+            if (weight <= 0.01f) return
+            val tile1 = (maxDim * 1.48f).roundToInt().coerceAtLeast(1)
+            val tile2 = (maxDim * 1.72f).roundToInt().coerceAtLeast(1)
+            val layerAlpha = (if (c.isDark) 0.78f else 0.38f) * weight
+
+            withTransform({
+                translate(
+                    left = w * (0.5f + 0.08f * sin(phase * 0.28f)),
+                    top = h * (0.5f + 0.07f * cos(phase * 0.23f)),
+                )
+                rotate(degrees = (phase * 8.5f) % 360f, pivot = Offset.Zero)
+            }) {
+                drawImage(
+                    image = img,
+                    dstOffset = IntOffset(-tile1 / 2, -tile1 / 2),
+                    dstSize = IntSize(tile1, tile1),
+                    alpha = layerAlpha,
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+            withTransform({
+                translate(
+                    left = w * (0.5f - 0.09f * cos(phase * 0.22f + 0.9f)),
+                    top = h * (0.5f + 0.08f * sin(phase * 0.27f)),
+                )
+                rotate(degrees = (-phase * 6.8f + 105f) % 360f, pivot = Offset.Zero)
+            }) {
+                drawImage(
+                    image = img,
+                    dstOffset = IntOffset(-tile2 / 2, -tile2 / 2),
+                    dstSize = IntSize(tile2, tile2),
+                    alpha = layerAlpha * 0.45f,
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+
+        if (prevImage != null) {
+            drawBlurredArtLayer(prevImage, 1f - artBlend)
+        }
+        if (curImage != null) {
+            drawBlurredArtLayer(curImage, artBlend)
+        }
+
+        val ribbonAlpha = (spec.causticStrength * (0.14f + 0.10f * emp)).coerceIn(0.04f, 0.32f)
         val yMid1 = h * (0.38f + 0.10f * sin(phase * 0.52f))
         wavePath1.reset()
         wavePath1.moveTo(-w * 0.1f, h)
@@ -432,8 +621,8 @@ private fun LiquidCanvasFallback(
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    c.base.copy(alpha = scrimAlpha * 0.45f),
-                    c.base.copy(alpha = scrimAlpha * 0.95f),
+                    c.base.copy(alpha = if (c.isDark) scrimAlpha * 0.72f else scrimAlpha * 0.55f),
+                    c.base.copy(alpha = if (c.isDark) scrimAlpha * 1.15f else scrimAlpha * 0.85f),
                 ),
             ),
         )
