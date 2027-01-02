@@ -182,6 +182,11 @@ dependencies {
     implementation(libs.ktor.serialization.kotlinx.json)
     implementation(libs.ktor.client.encoding)
 
+    val uniffiGeneratedDir = file("build/generated/source/uniffi")
+    if (uniffiGeneratedDir.exists() && !uniffiGeneratedDir.listFiles().isNullOrEmpty()) {
+        implementation("net.java.dev.jna:jna:5.17.0@aar")
+    }
+
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)

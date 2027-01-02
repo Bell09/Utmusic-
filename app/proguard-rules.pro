@@ -7,3 +7,5 @@
 -keepclassmembers class com.usic.player.** {
     *** Companion;
 }
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.**

@@ -109,6 +109,71 @@ jobs:
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
 
+      - name: Install Android NDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_PATH=""
+          if [ -d "$SDK_ROOT/ndk" ] && [ -n "$(ls -A "$SDK_ROOT/ndk" 2>/dev/null || true)" ]; then
+            NDK_PATH="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+            echo "Using pre-installed Android NDK at: $NDK_PATH"
+          else
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$SDKMANAGER" ]; then
+              SDKMANAGER="$(command -v sdkmanager)"
+            fi
+            (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1) || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018"
+            NDK_PATH="$SDK_ROOT/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "Configured ANDROID_NDK_HOME=$NDK_PATH"
+
+      - name: Install Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_core
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Build Rust core and UniFFI Kotlin bindings
+        run: |
+          set -euo pipefail
+          chmod +x rust_core/build-android.sh
+          ./rust_core/build-android.sh
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            SO="app/src/main/jniLibs/$abi/libusic_core.so"
+            if [ ! -f "$SO" ]; then
+              echo "::error::Missing compiled native library: $SO"
+              exit 1
+            fi
+          done
+          if ! find app/build/generated/source/uniffi -name '*.kt' | grep -q .; then
+            echo "::error::UniFFI Kotlin bindings were not generated under app/build/generated/source/uniffi"
+            exit 1
+          fi
+          if command -v readelf >/dev/null 2>&1; then
+            echo "LOAD segment alignment (arm64-v8a):"
+            readelf -l app/src/main/jniLibs/arm64-v8a/libusic_core.so | grep -A1 LOAD || true
+          fi
+
+      - name: Upload Rust core artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: utmusic-rust-core
+          path: |
+            app/src/main/jniLibs/
+            app/build/generated/source/uniffi/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Restore debug keystore
         run: |
           set -euo pipefail
@@ -163,7 +228,7 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest -x buildRustCore --stacktrace
 
       - name: Upload unit test results
         if: always()
@@ -176,7 +241,7 @@ jobs:
 
       - name: Build debug APK
         if: env.BUILD_TYPE == 'debug' || env.BUILD_TYPE == 'both'
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDebug -x buildRustCore --stacktrace
 
       - name: Upload debug APK
         if: env.BUILD_TYPE == 'debug' || env.BUILD_TYPE == 'both'
@@ -189,7 +254,7 @@ jobs:
 
       - name: Build release APK
         if: env.BUILD_TYPE == 'release' || env.BUILD_TYPE == 'both'
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleRelease -x buildRustCore --stacktrace
 
       - name: Upload release APK
         if: env.BUILD_TYPE == 'release' || env.BUILD_TYPE == 'both'
