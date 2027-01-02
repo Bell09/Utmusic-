@@ -11,7 +11,6 @@ import com.metrolist.innertubex.bodyAsJsonObjectLimited
 import com.metrolist.innertubex.fetchCaptionText
 import com.metrolist.innertubex.models.YouTubeClient
 import com.metrolist.innertubex.transcriptCues
-import com.metrolist.innertubex.cipher.PlayerConfigRepository
 import com.metrolist.innertubex.cipher.RemotePlayerConfigStore
 import com.metrolist.innertubex.cipher.YouTubeCipherService
 import com.metrolist.innertubex.extraction.AudioQuality
@@ -109,7 +108,7 @@ class InnerTubeXStreams(
     )
     private val configStore = RemotePlayerConfigStore(
         httpClient = httpClient,
-        repository = PlayerConfigRepository.disabled(),
+        repository = UtmusicPlayerConfigRepository(appContext),
     )
     private val cipher = YouTubeCipherService(httpClient, configStore)
     private val healthMonitor = AdaptiveClientHealthMonitor()
@@ -269,11 +268,10 @@ class InnerTubeXStreams(
                 .flatMap { listOf(it, it.substringBefore("__")) }
                 .filter { it.isNotBlank() }
                 .toSet()
-            val stream = extractWithResilientFallback(
-                videoId = videoId,
-                audioQuality = audioQuality,
-                excludeProfiles = normalizedExcluded,
-            ) ?: return@withContext failure("NO_PLAYABLE_STREAM", "No playable audio for this track.")
+            // Something was already rejected during playback: reload the player config first.
+            if (excludeProfiles.isNotEmpty()) cipher.refreshAfterStreamRejection()
+            val stream = extractWithFallback(videoId, audioQuality, normalizedExcluded)
+                ?: return@withContext failure("NO_PLAYABLE_STREAM", "No playable audio for this track.")
 
             val transport = transportFor(stream)
             val bitrate = stream.bitrate ?: DEFAULT_BITRATE_BPS
@@ -353,13 +351,7 @@ class InnerTubeXStreams(
                     -> true
                     else -> false
                 }
-            failure(
-                reason = e.reason.name,
-                message = userMessageFor(e.reason),
-                retryable = retryable,
-                requiresAuth = e.reason == StreamResolveException.Reason.AGE_RESTRICTED &&
-                    appliedSession?.cookieHeader.isNullOrBlank(),
-            )
+            failure(e.reason.name, userMessageFor(e.reason), retryable = retryable)
         } catch (e: SabrProtocolException) {
             Log.w(TAG, "SABR protocol failure kind=${e.kind}")
             failure("UNSAFE_STREAM_URL", "YouTube didn't return a playable stream for this song.", retryable = false)
@@ -370,40 +362,29 @@ class InnerTubeXStreams(
         }
     }
 
-    private suspend fun extractWithResilientFallback(
+    /**
+     * Tries the normal client selection first. If that yields nothing, falls back to the clients
+     * that need no PO token, since token minting is the most fragile step.
+     */
+    private suspend fun extractWithFallback(
         videoId: String,
         audioQuality: AudioQuality,
-        excludeProfiles: Set<String>,
+        excluded: Set<String>,
     ): ExtractedStream? {
         var lastFailure: Throwable? = null
 
-        suspend fun attempt(
-            overrideClient: String?,
-            excluded: Set<String>,
-        ): ExtractedStream? =
+        suspend fun attempt(hints: ContentHints, skip: Set<String>): ExtractedStream? =
             try {
-                val hints =
-                    if (overrideClient == null) HINTS
-                    else HINTS.copy(playbackClientOverrideId = overrideClient)
-                extractor.extract(
-                    videoId,
-                    hints,
-                    excluded,
-                    audioQuality,
-                    generateClientPlaybackNonce(),
-                )
+                extractor.extract(videoId, hints, skip, audioQuality, generateClientPlaybackNonce())
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: StreamResolveException) {
+                if (e.reason == StreamResolveException.Reason.NETWORK) throw e
+                lastFailure = e
+                null
             } catch (e: Exception) {
                 lastFailure = e
                 null
-            }
-
-        fun isExcluded(client: String): Boolean =
-            excludeProfiles.any {
-                it.equals(client, ignoreCase = true) ||
-                    it.equals("${client}__nopo", ignoreCase = true) ||
-                    it.equals("${client}__po", ignoreCase = true)
             }
 
         fun tokenlessAllowedAfter(error: Throwable?): Boolean =
@@ -417,16 +398,12 @@ class InnerTubeXStreams(
             }
 
         suspend fun tokenlessAttempt(): ExtractedStream? {
-            val clients = buildList {
-                add(WebPoTokenHealth.TOKENLESS_AUDIO_CLIENT)
-                if (HINTS.allowProgressive) add(WebPoTokenHealth.TOKENLESS_PROGRESSIVE_CLIENT)
-            }
-            for (client in clients) {
-                if (isExcluded(client)) continue
+            for (client in TOKENLESS_CLIENTS) {
+                if (client in excluded) continue
                 val found =
                     try {
                         withTimeoutOrNull(TOKENLESS_ATTEMPT_TIMEOUT_MS) {
-                            attempt(client, emptySet())
+                            attempt(HINTS.copy(playbackClientOverrideId = client), emptySet())
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -434,30 +411,27 @@ class InnerTubeXStreams(
                         lastFailure = e
                         null
                     }
-                if (found != null) return found
+                if (found != null) {
+                    Log.i(TAG, "Resolved with tokenless client $client")
+                    return found
+                }
                 if (!tokenlessAllowedAfter(lastFailure)) return null
             }
             return null
         }
 
         if (WebPoTokenHealth.tokensRejected()) {
-            tokenlessAttempt()?.let {
-                Log.i(TAG, "Resolved with tokenless client profile=${it.profileId}")
-                return it
-            }
+            tokenlessAttempt()?.let { return it }
         }
 
-        val normal = attempt(null, excludeProfiles)
+        val normal = attempt(HINTS, excluded)
         if (normal != null) return normal
         if (!tokenlessAllowedAfter(lastFailure)) {
             lastFailure?.let { throw it }
             return null
         }
 
-        tokenlessAttempt()?.let {
-            Log.i(TAG, "Resolved with tokenless fallback profile=${it.profileId}")
-            return it
-        }
+        tokenlessAttempt()?.let { return it }
         lastFailure?.let { throw it }
         return null
     }
@@ -514,11 +488,10 @@ class InnerTubeXStreams(
         reason: String,
         message: String,
         retryable: Boolean = true,
-        requiresAuth: Boolean = false,
     ) = StreamResolutionResult.Error(
         reason = reason,
         userMessage = message,
-        requiresAuth = requiresAuth,
+        requiresAuth = false,
         retryable = retryable,
     )
 
@@ -526,6 +499,7 @@ class InnerTubeXStreams(
         private const val TAG = "InnerTubeXStreams"
         private const val DEFAULT_BITRATE_BPS = 128_000
         private const val TOKENLESS_ATTEMPT_TIMEOUT_MS = 8_000L
+        private val TOKENLESS_CLIENTS = listOf("VISIONOS_0_1", "IOS_PRODUCER")
         private const val MAX_LYRICS_JSON_BYTES = 4 * 1024 * 1024
         private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 
