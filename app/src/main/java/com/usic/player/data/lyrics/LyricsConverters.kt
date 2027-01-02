@@ -44,6 +44,7 @@ internal fun MlxDocument.toParsedDocument(): ParsedDocument =
         ignoreRetiming = meta.ignoreRetiming,
         sourceId = meta.sourceId,
         songwriters = song.songwriters,
+        agents = agents,
     )
 
 internal fun parseMlxDocument(text: String?): ParsedDocument? {

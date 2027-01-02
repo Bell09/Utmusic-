@@ -932,6 +932,18 @@ fun SettingsScreen(
                     }
                     item {
                         SettingsToggleRow(
+                            title = "Align lyrics by singer",
+                            subtitle = "Duet and group lines shift left, right or center from singer tags",
+                            checked = settings.respectAgentPositioning,
+                            accent = accent,
+                            onCheckedChange = { v ->
+                                onUpdateSettings { it.copy(respectAgentPositioning = v) }
+                            },
+                            testTag = "settings_lyrics_agent_alignment",
+                        )
+                    }
+                    item {
+                        SettingsToggleRow(
                             title = "Romanize lyrics",
                             subtitle = "Show romanized text under foreign-language lines",
                             checked = settings.lyricsRomanize,

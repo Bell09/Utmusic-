@@ -39,6 +39,8 @@ data class ParsedDocument(
     val ignoreRetiming: Boolean = false,
     val sourceId: String? = null,
     val songwriters: List<String> = emptyList(),
+    // Singer/agent metadata keyed by the agent ids referenced from ParsedLine.agent.
+    val agents: Map<String, AgentInfo> = emptyMap(),
 )
 
 enum class LyricsTimingKind {
@@ -143,7 +145,7 @@ internal fun ParsedDocument.toLyricLines(durationMs: Long): ConvertedLyrics {
                         ?: (start + 4_000L)
                     val words = buildUiWords(leadWords, line.text)
                     val text = line.text.ifBlank { words.joinToString(" ") { it.text } }
-                    result += LyricLine(start.coerceAtLeast(0L), max(start + 1L, end), text, words)
+                    result += LyricLine(start.coerceAtLeast(0L), max(start + 1L, end), text, words, agent = line.agent)
                 } else {
                     val start = line.startMs ?: 0L
                     val nextStart = sorted.getOrNull(index + 1)?.startMs
@@ -152,7 +154,7 @@ internal fun ParsedDocument.toLyricLines(durationMs: Long): ConvertedLyrics {
                         ?: (start + 4_000L)
                     val text = line.text.ifBlank { leadWords.joinToString(" ") { it.text } }
                     result += LyricTiming.retime(
-                        LyricLine(start.coerceAtLeast(0L), max(start + 1L, end), text),
+                        LyricLine(start.coerceAtLeast(0L), max(start + 1L, end), text, agent = line.agent),
                         forceEstimated = true,
                     )
                 }
@@ -169,7 +171,7 @@ internal fun ParsedDocument.toLyricLines(durationMs: Long): ConvertedLyrics {
                     ?: (start + 4_000L)
                 val text = line.text.ifBlank { line.words.filter { !it.isBackground }.joinToString(" ") { it.text } }
                 LyricTiming.retime(
-                    LyricLine(start, max(start + 1L, end), text),
+                    LyricLine(start, max(start + 1L, end), text, agent = line.agent),
                     forceEstimated = true,
                 )
             }
@@ -184,7 +186,7 @@ internal fun ParsedDocument.toLyricLines(durationMs: Long): ConvertedLyrics {
                 val end = start + step
                 val text = line.text.ifBlank { line.words.filter { !it.isBackground }.joinToString(" ") { it.text } }
                 LyricTiming.retime(
-                    LyricLine(start, end, text),
+                    LyricLine(start, end, text, agent = line.agent),
                     forceEstimated = true,
                 )
             }

@@ -26,6 +26,7 @@ data class CachedLyrics(
     val savedAtMs: Long = System.currentTimeMillis(),
     val wordSynced: Boolean = false,
     val cacheVersion: Int = 1,
+    val agents: Map<String, AgentInfo> = emptyMap(),
 )
 
 @Serializable
@@ -39,6 +40,7 @@ data class LyricsFetchResult(
     val provider: String,
     val offsetMs: Long,
     val wordSynced: Boolean = false,
+    val agents: Map<String, AgentInfo> = emptyMap(),
 )
 
 /**
@@ -141,7 +143,13 @@ class LyricsRepository(context: Context) {
         val lines = converted.lines.map { it.withSanitizedWords() }
         val wordSynced = converted.wordSynced
         val providerLabel = document.providerLabel().takeIf { it.isNotBlank() }.orEmpty()
-        return LyricsFetchResult(lines, providerLabel, offsetMs, wordSynced = wordSynced)
+        return LyricsFetchResult(
+            lines,
+            providerLabel,
+            offsetMs,
+            wordSynced = wordSynced,
+            agents = document.agents,
+        )
     }
 
     suspend fun fetch(
@@ -161,7 +169,13 @@ class LyricsRepository(context: Context) {
         if (cached != null && cached.cacheVersion >= CACHE_VERSION) {
             val resolved = (if (cached.wordSynced) cached.lines else cached.lines.map { LyricTiming.retime(it) })
                 .map { it.withSanitizedWords() }
-            return@withContext LyricsFetchResult(resolved, cached.provider, knownOffset, wordSynced = cached.wordSynced)
+            return@withContext LyricsFetchResult(
+                resolved,
+                cached.provider,
+                knownOffset,
+                wordSynced = cached.wordSynced,
+                agents = cached.agents,
+            )
         }
 
         val (cleanTitle, cleanArtist) = cleanQuery(track.title, track.artist)
@@ -261,6 +275,7 @@ class LyricsRepository(context: Context) {
                     savedAtMs = System.currentTimeMillis(),
                     wordSynced = finalWordSynced,
                     cacheVersion = CACHE_VERSION,
+                    agents = raceResult.agents,
                 )
                 if (updated.size > MAX_CACHE_ENTRIES) {
                     updated.entries
@@ -428,7 +443,7 @@ class LyricsRepository(context: Context) {
 
     private companion object {
         const val MAX_CACHE_ENTRIES = 200
-        const val CACHE_VERSION = 6
+        const val CACHE_VERSION = 7
         const val PROVIDER_TIMEOUT_MS = 6_000L
         const val LYPRIO_TIMEOUT_MS = 10_000L
         const val WORD_UPGRADE_WINDOW_MS = 2_200L

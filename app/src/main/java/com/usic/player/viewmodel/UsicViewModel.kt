@@ -148,6 +148,8 @@ data class UsicUiState(
     val playlistModalTracks: List<Track> = emptyList(),
 
     val lyrics: List<LyricLine> = emptyList(),
+    // Singer/agent metadata used for Metrolist-style per-line lyric alignment.
+    val lyricsAgents: Map<String, com.usic.player.data.lyrics.AgentInfo> = emptyMap(),
     val loadingLyrics: Boolean = false,
     val lyricOffsetMs: Long = 0L,
     val lyricsProvider: String? = null,
@@ -1897,6 +1899,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 lyrics = emptyList(),
+                lyricsAgents = emptyMap(),
                 loadingLyrics = true,
                 lyricOffsetMs = knownOffset,
                 lyricsProvider = null,
@@ -1922,6 +1925,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                         if (st.currentTrack?.id == track.id && interim.lines.isNotEmpty()) {
                             st.copy(
                                 lyrics = interim.lines,
+                                lyricsAgents = interim.agents,
                                 loadingLyrics = false,
                                 lyricsProvider = interim.provider.takeIf { it.isNotBlank() },
                                 lyricsWordSynced = interim.wordSynced,
@@ -1935,6 +1939,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 if (st.currentTrack?.id == track.id) {
                     st.copy(
                         lyrics = result.lines,
+                        lyricsAgents = result.agents,
                         loadingLyrics = false,
                         lyricsProvider = result.provider.takeIf { it.isNotBlank() },
                         lyricsWordSynced = result.wordSynced,
@@ -2629,6 +2634,7 @@ class UsicViewModel(application: Application) : AndroidViewModel(application) {
                 effectsOpen = false,
                 eqOpen = false,
                 lyrics = emptyList(),
+                lyricsAgents = emptyMap(),
                 loadingLyrics = false,
                 lyricOffsetMs = 0L,
                 lyricsProvider = null,

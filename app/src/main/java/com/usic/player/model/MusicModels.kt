@@ -119,6 +119,8 @@ data class LyricLine(
     val text: String,
     val words: List<LyricWord> = emptyList(),
     val backgroundText: String? = null,
+    // Singer/agent identifier from synced lyrics (duet, group/choir, backing vocals).
+    val agent: String? = null,
 )
 
 @Serializable
@@ -243,6 +245,8 @@ data class AppSettingsState(
     val contentFilterMinDurationSec: Int = 45,
     val lyricsTextSize: LyricsTextSize = LyricsTextSize.XLARGE,
     val lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
+    // Metrolist "Align lyrics by singer": per-line left/right/center placement from agent tags.
+    val respectAgentPositioning: Boolean = true,
     val lyricsAutoScroll: Boolean = true,
     val lyricsAnimationStyle: String = "APPLE",
     val lyricsTextZoom: Float = 1f,

@@ -83,6 +83,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.usic.player.data.lyrics.AgentInfo
+import com.usic.player.data.lyrics.assignLyricLineAlignments
 import com.usic.player.data.lyrics.sungFraction
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.LyricLine
@@ -136,6 +138,7 @@ fun InlineSyncedLyricsPanel(
     progressWaveColors: List<Color> = emptyList(),
     isDarkSurface: Boolean = true,
     activeIndices: List<Int> = emptyList(),
+    agents: Map<String, AgentInfo> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     val safeDurMs = durationMs.coerceAtLeast(1L)
@@ -175,6 +178,16 @@ fun InlineSyncedLyricsPanel(
     }
 
     val alignment = settings.lyricsAlignment
+
+    // Metrolist "Align lyrics by singer": per-line overrides from agent tags.
+    val lineAlignments = remember(lyrics, agents, settings.respectAgentPositioning, alignment) {
+        assignLyricLineAlignments(
+            lyrics = lyrics,
+            agents = agents,
+            respectAgentPositioning = settings.respectAgentPositioning,
+            base = alignment,
+        )
+    }
 
     val targetActiveFont = baseTextSizeSp
     val targetInactiveFont = baseTextSizeSp * 0.8f
@@ -580,6 +593,30 @@ fun InlineSyncedLyricsPanel(
                                         !it.equals(line.text.trim(), ignoreCase = true) &&
                                         it != translated
                                 }
+
+                            // Singer-aware per-line override; shadows the global alignment below.
+                            val lineAlignment = lineAlignments[idx] ?: alignment
+                            val boxAlign = when (lineAlignment) {
+                                LyricsAlignment.START -> Alignment.CenterStart
+                                LyricsAlignment.CENTER -> Alignment.Center
+                                LyricsAlignment.END -> Alignment.CenterEnd
+                            }
+                            val colAlign = when (lineAlignment) {
+                                LyricsAlignment.START -> Alignment.Start
+                                LyricsAlignment.CENTER -> Alignment.CenterHorizontally
+                                LyricsAlignment.END -> Alignment.End
+                            }
+                            val textAlign = when (lineAlignment) {
+                                LyricsAlignment.START -> TextAlign.Start
+                                LyricsAlignment.CENTER -> TextAlign.Center
+                                LyricsAlignment.END -> TextAlign.End
+                            }
+                            val originX = when (lineAlignment) {
+                                LyricsAlignment.START -> 0f
+                                LyricsAlignment.CENTER -> 0.5f
+                                LyricsAlignment.END -> 1f
+                            }
+                            val alignment = lineAlignment
 
                             Box(
                                 modifier = Modifier

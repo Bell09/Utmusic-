@@ -185,6 +185,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.usic.player.R
 import com.usic.player.audio.CrossfadeMath
+import com.usic.player.data.lyrics.AgentInfo
+import com.usic.player.data.lyrics.assignLyricLineAlignments
 import com.usic.player.data.lyrics.sungFraction
 import com.usic.player.model.AppSettingsState
 import com.usic.player.model.CROSSFADE_PRESETS_MS
@@ -1001,6 +1003,7 @@ fun NowPlayingSheet(
                                             progressTrackColor = progressCircleTrackColor,
                                             progressWaveColors = waveBarGradientColors,
                                             isDarkSurface = isDark,
+                                            agents = uiState.lyricsAgents,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(top = 2.dp, bottom = 4.dp),
@@ -1721,6 +1724,8 @@ fun NowPlayingSheet(
                             translating = uiState.lyricsTranslating,
                             textSize = settings.lyricsTextSize,
                             alignment = settings.lyricsAlignment,
+                            agents = uiState.lyricsAgents,
+                            respectAgentPositioning = settings.respectAgentPositioning,
                             provider = uiState.lyricsProvider,
                             wordSynced = uiState.lyricsWordSynced,
                             onRefreshLyrics = onRefreshLyrics,
@@ -2068,6 +2073,8 @@ private fun LyricsPane(
     translating: Boolean = false,
     textSize: LyricsTextSize = LyricsTextSize.MEDIUM,
     alignment: LyricsAlignment = LyricsAlignment.CENTER,
+    agents: Map<String, AgentInfo> = emptyMap(),
+    respectAgentPositioning: Boolean = true,
     autoScrollDefault: Boolean = true,
     activeIndices: List<Int> = emptyList(),
     provider: String? = null,
@@ -2153,6 +2160,16 @@ private fun LyricsPane(
         LyricsAlignment.START -> TextAlign.Start
         LyricsAlignment.CENTER -> TextAlign.Center
         LyricsAlignment.END -> TextAlign.End
+    }
+
+    // Metrolist "Align lyrics by singer": per-line overrides from agent tags.
+    val lineAlignments = remember(lyrics, agents, respectAgentPositioning, alignment) {
+        assignLyricLineAlignments(
+            lyrics = lyrics,
+            agents = agents,
+            respectAgentPositioning = respectAgentPositioning,
+            base = alignment,
+        )
     }
 
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -2512,11 +2529,30 @@ private fun LyricsPane(
                             } else null
                             val romanized = romanizations.getOrNull(idx)?.trim()
                                 ?.takeIf { it.isNotEmpty() && !it.equals(line.text.trim(), ignoreCase = true) && it != translated }
-                            val originX = when (alignment) {
+                            // Singer-aware per-line override; shadows the global alignment below.
+                            val lineAlignment = lineAlignments[idx] ?: alignment
+                            val originX = when (lineAlignment) {
                                 LyricsAlignment.START -> 0f
                                 LyricsAlignment.CENTER -> 0.5f
                                 LyricsAlignment.END -> 1f
                             }
+                            val boxAlign = when (lineAlignment) {
+                                LyricsAlignment.START -> Alignment.CenterStart
+                                LyricsAlignment.CENTER -> Alignment.Center
+                                LyricsAlignment.END -> Alignment.CenterEnd
+                            }
+                            val colAlign = when (lineAlignment) {
+                                LyricsAlignment.START -> Alignment.Start
+                                LyricsAlignment.CENTER -> Alignment.CenterHorizontally
+                                LyricsAlignment.END -> Alignment.End
+                            }
+                            val textAlign = when (lineAlignment) {
+                                LyricsAlignment.START -> TextAlign.Start
+                                LyricsAlignment.CENTER -> TextAlign.Center
+                                LyricsAlignment.END -> TextAlign.End
+                            }
+                            @Suppress("NAME_SHADOWING")
+                            val alignment = lineAlignment
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
