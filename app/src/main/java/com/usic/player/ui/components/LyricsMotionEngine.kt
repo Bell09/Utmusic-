@@ -770,7 +770,7 @@ fun LyricsAutoScrollEffect(
             withFrameNanos { }
             guard++
         }
-        val viewportH = viewport
+        val viewportH = viewportHeight
         if (viewportH <= 0f) return@LaunchedEffect
 
         val activeGroup = activeIndices.ifEmpty {
